@@ -111,11 +111,14 @@ https://services.planningcenteronline.com/live/{serviceId}
 ```
 
 Tokens: `{serviceId}`, `{displayType}`. Edit under **Settings**. Global
-defaults for display type and theme apply on selection (or **Apply to kiosk
-now**); per-service display type overrides the default.
+defaults for display type, theme, and countdown mode apply on selection (or
+**Apply to kiosk now**); per-service display type and countdown mode override
+the defaults.
 
 Known display types: `Normal Layout` · `Countdown Full` · `Countdown Lower` ·
-`Lower Third` · `Fullscreen Overview`. Themes: `light` / `dark`.
+`Lower Third` · `Fullscreen Overview`. Themes: `light` / `dark`. Countdown
+modes (how the countdown ends on the live page): `Full item length` ·
+`End item on time` · `End service on time`.
 
 ### TV power, auto-on, reboot
 
@@ -174,9 +177,10 @@ systemd: `/var/lib/kiosk/config.json`):
 | --- | --- | --- |
 | `GET` | `/api/state` | Full state |
 | `GET` | `/api/health` | Liveness + kiosk connection |
-| `PUT` | `/api/settings` | `{urlTemplate?, defaultDisplayType?, defaultTheme?}` |
+| `PUT` | `/api/settings` | `{urlTemplate?, defaultDisplayType?, defaultTheme?, defaultCountdownMode?}` |
 | `POST` | `/api/kiosk/settings/apply` | Apply defaults to the current page |
 | `POST` | `/api/kiosk/display-type` | Set display type on the kiosk now |
+| `POST` | `/api/kiosk/countdown` | Set countdown mode on the kiosk now |
 | `GET` / `POST` | `/api/tv/status` · `/on` · `/off` | HDMI-CEC TV power |
 | `POST` / `PUT` / `DELETE` | `/api/services` · `/:id` | Manage services |
 | `POST` | `/api/select` · `/api/deselect` | Switch TV / return to idle |

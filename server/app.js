@@ -8,7 +8,7 @@ const { spawn } = require('child_process');
 const { saveConfig } = require('./config');
 const { buildUrl } = require('./url');
 const { listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId, PcoError } = require('./pco');
-const { DISPLAY_TYPES, THEMES } = require('./kiosk');
+const { DISPLAY_TYPES, THEMES, COUNTDOWN_MODES } = require('./kiosk');
 const { CronExpressionParser } = require('cron-parser');
 const {
   canApplyUpdate,
@@ -89,8 +89,10 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       remote: { active: remoteActive },
       displayTypes: DISPLAY_TYPES,
       themes: THEMES,
+      countdownModes: COUNTDOWN_MODES,
       defaultDisplayType: config.defaultDisplayType,
       defaultTheme: config.defaultTheme,
+      defaultCountdownMode: config.defaultCountdownMode,
       tv: { available: cec.isAvailable(), autoOn: config.tv.autoOn, leadMinutes: config.tv.leadMinutes },
       reboot: { cron: config.reboot.cron },
       platform: { os: process.platform },
@@ -235,6 +237,13 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       }
       config.defaultTheme = value;
     }
+    if (body.defaultCountdownMode !== undefined) {
+      const value = body.defaultCountdownMode === null ? null : String(body.defaultCountdownMode);
+      if (value !== null && !COUNTDOWN_MODES.includes(value)) {
+        return res.status(400).json({ error: `unknown countdown mode "${value}"` });
+      }
+      config.defaultCountdownMode = value;
+    }
     if (body.tvAutoOn !== undefined) {
       config.tv.autoOn = !!body.tvAutoOn;
     }
@@ -272,6 +281,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       urlTemplate: config.urlTemplate,
       defaultDisplayType: config.defaultDisplayType,
       defaultTheme: config.defaultTheme,
+      defaultCountdownMode: config.defaultCountdownMode,
       tvAutoOn: config.tv.autoOn,
       tvLeadMinutes: config.tv.leadMinutes,
       rebootCron: config.reboot.cron,
@@ -396,7 +406,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   // Apply the saved defaults to the kiosk's current live page (no selection
   // needed). Best-effort per setting.
   app.post('/api/kiosk/settings/apply', async (req, res) => {
-    const applied = { displayType: null, theme: null };
+    const applied = { displayType: null, theme: null, countdownMode: null };
     try {
       if (config.defaultDisplayType) {
         await kiosk.setDisplayType(config.defaultDisplayType);
@@ -405,6 +415,10 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       if (config.defaultTheme) {
         await kiosk.setTheme(config.defaultTheme);
         applied.theme = config.defaultTheme;
+      }
+      if (config.defaultCountdownMode) {
+        await kiosk.setCountdownMode(config.defaultCountdownMode);
+        applied.countdownMode = config.defaultCountdownMode;
       }
       res.json({ ok: true, applied });
     } catch (err) {
@@ -422,6 +436,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       name: (typeof body.name === 'string' && body.name.trim()) || serviceId,
       serviceId,
       displayType: typeof body.displayType === 'string' ? body.displayType.trim() : '',
+      countdownMode: typeof body.countdownMode === 'string' ? body.countdownMode.trim() : '',
       serviceTypeId: null,
     };
     config.services.push(service);
@@ -457,6 +472,9 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     if (body.displayType !== undefined) {
       service.displayType = typeof body.displayType === 'string' ? body.displayType.trim() : '';
     }
+    if (body.countdownMode !== undefined) {
+      service.countdownMode = typeof body.countdownMode === 'string' ? body.countdownMode.trim() : '';
+    }
     if (!persist()) return res.status(500).json({ error: 'failed to save config' });
     res.json({ service });
   });
@@ -483,7 +501,9 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     const displayTypeValue = service.displayType || config.defaultDisplayType;
     const applyDisplayType = !!displayTypeValue;
     const applyTheme = !!config.defaultTheme;
-    const needsDesktop = applyDisplayType || applyTheme;
+    const countdownModeValue = service.countdownMode || config.defaultCountdownMode;
+    const applyCountdownMode = !!countdownModeValue;
+    const needsDesktop = applyDisplayType || applyTheme || applyCountdownMode;
 
     try {
       // The layout/theme controls only render at a desktop viewport. Emulate
@@ -500,8 +520,9 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       config.activeServiceId = service.id;
       if (!persist()) return res.status(500).json({ error: 'failed to save config' });
 
-      // Apply the display type (per-service override, else the saved default)
-      // and the default theme. Best-effort — never blocks the selection.
+      // Apply the display type (per-service override, else the saved default),
+      // the default theme, and the countdown mode. Best-effort — never blocks
+      // the selection.
       let displayType = null;
       if (applyDisplayType) {
         try {
@@ -519,7 +540,17 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
           logger.warn(`[kiosk] theme "${config.defaultTheme}" not applied: ${err.message}`);
         }
       }
-      res.json({ ok: true, url, activeServiceId: service.id, skipped: result.skipped, displayType });
+      let countdownMode = null;
+      if (applyCountdownMode) {
+        try {
+          await kiosk.setCountdownMode(countdownModeValue, { emulate: false, restoreViewport: false });
+          countdownMode = { value: countdownModeValue, applied: true, source: service.countdownMode ? 'service' : 'default' };
+        } catch (err) {
+          logger.warn(`[kiosk] countdown mode "${countdownModeValue}" not applied: ${err.message}`);
+          countdownMode = { value: countdownModeValue, applied: false, error: err.message };
+        }
+      }
+      res.json({ ok: true, url, activeServiceId: service.id, skipped: result.skipped, displayType, countdownMode });
     } catch (err) {
       config.activeServiceId = service.id;
       persist();
@@ -546,6 +577,20 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       res.json({ ok: true, value });
     } catch (err) {
       logger.error(`[kiosk] set display type failed: ${err.message}`);
+      res.status(502).json({ error: err.message });
+    }
+  });
+
+  // Set the kiosk's current live page countdown mode directly (used to
+  // experiment on the running page without editing a service).
+  app.post('/api/kiosk/countdown', async (req, res) => {
+    const value = (req.body || {}).value;
+    if (!value) return res.status(400).json({ error: 'value is required' });
+    try {
+      await kiosk.setCountdownMode(value);
+      res.json({ ok: true, value });
+    } catch (err) {
+      logger.error(`[kiosk] set countdown mode failed: ${err.message}`);
       res.status(502).json({ error: err.message });
     }
   });
@@ -619,6 +664,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
           name: `${plan.serviceTypeName} \u00b7 ${plan.shortDates || plan.sortDate || id}`,
           serviceId: id,
           displayType: '',
+          countdownMode: '',
           serviceTypeId: plan.serviceTypeId || null,
         };
         config.services.push(service);

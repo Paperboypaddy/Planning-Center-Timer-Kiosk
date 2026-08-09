@@ -13,6 +13,11 @@ const DISPLAY_TYPES = ['Normal Layout', 'Countdown Full', 'Countdown Lower', 'Lo
 // The light/dark theme toggle on the live controller toolbar.
 const THEMES = ['light', 'dark'];
 
+// How the countdown should end, chosen from the countdown dropdown in the PCO
+// live controller toolbar. Stored per-service in `countdownMode` or globally as
+// the default countdown mode.
+const COUNTDOWN_MODES = ['Full item length', 'End item on time', 'End service on time'];
+
 // Drives the kiosk's Chromium tab over the Chrome DevTools Protocol.
 //
 // Chromium runs with --remote-debugging-port=9222 (localhost only) and a
@@ -335,6 +340,52 @@ class KioskDriver extends EventEmitter {
     }
   }
 
+  // Set the live page's countdown mode (the countdown dropdown in the PCO live
+  // controller toolbar). Same viewport dance and dropdown logic as
+  // setDisplayType; the countdown dropdown is found by matching its menu items
+  // against the known countdown modes.
+  async setCountdownMode(value, { restoreViewport = true, emulate = true } = {}) {
+    if (!COUNTDOWN_MODES.includes(value)) {
+      throw new Error(`unknown countdown mode "${value}"; expected one of: ${COUNTDOWN_MODES.join(', ')}`);
+    }
+    const client = await this.connect();
+    if (emulate) await this.setDeviceMetrics(1920, 1080);
+    try {
+      const target = JSON.stringify(value);
+      const deadline = Date.now() + 15000;
+      for (;;) {
+        const r = await this.evaluate(`(() => {
+          const MODES = ${JSON.stringify(COUNTDOWN_MODES)};
+          const groups = [...document.querySelectorAll('.LiveToolbar-control.dropdown-group')];
+          const g = groups.find(x => [...x.querySelectorAll('.dropdown-menu li span')]
+            .some(s => MODES.includes((s.textContent || '').trim())));
+          if (!g) return { state: 'waiting' };
+          const trigger = ((g.querySelector('.dropdown-trigger') || {}).textContent || '').trim();
+          if (trigger === ${target}) return { state: 'done' };
+          const span = [...g.querySelectorAll('.dropdown-menu li span')]
+            .find(s => (s.textContent || '').trim() === ${target});
+          if (!span) return { state: 'bad-value', items: [...g.querySelectorAll('.dropdown-menu li span')].map(s => (s.textContent || '').trim()) };
+          span.click();
+          return { state: 'clicked' };
+        })()`);
+        if (r && r.state === 'done') return { ok: true };
+        if (r && r.state === 'bad-value') {
+          throw new Error(`countdown mode "${value}" not in the live page menu: ${(r.items || []).join(', ')}`);
+        }
+        if (Date.now() > deadline) {
+          throw new Error(
+            r && r.state === 'waiting'
+              ? 'live controller toolbar not available on this page'
+              : `could not set countdown mode "${value}"`
+          );
+        }
+        await sleep(500);
+      }
+    } finally {
+      if (emulate && restoreViewport) await this.clearDeviceMetrics();
+    }
+  }
+
   // Set the live page's light/dark theme (the radio switch in the live
   // controller toolbar). Same viewport dance as setDisplayType.
   async setTheme(theme, { restoreViewport = true, emulate = true } = {}) {
@@ -391,4 +442,4 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-module.exports = { KioskDriver, normalizeUrl, DISPLAY_TYPES, THEMES };
+module.exports = { KioskDriver, normalizeUrl, DISPLAY_TYPES, THEMES, COUNTDOWN_MODES };

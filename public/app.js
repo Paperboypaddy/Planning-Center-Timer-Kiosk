@@ -8,6 +8,7 @@
   const fName = document.getElementById('f-name');
   const fServiceId = document.getElementById('f-serviceid');
   const fDisplayType = document.getElementById('f-displaytype');
+  const fCountdownMode = document.getElementById('f-countdownmode');
   const templateInput = document.getElementById('url-template');
   const saveTemplateBtn = document.getElementById('save-template');
   const saveTemplateMsg = document.getElementById('save-template-msg');
@@ -220,6 +221,7 @@
     fName.value = s ? s.name : '';
     fServiceId.value = s ? s.serviceId : '';
     fDisplayType.value = s && s.displayType ? s.displayType : '';
+    fCountdownMode.value = s && s.countdownMode ? s.countdownMode : '';
     dialog.showModal();
     fName.focus();
   }
@@ -230,6 +232,7 @@
       name: fName.value.trim(),
       serviceId: fServiceId.value.trim(),
       displayType: fDisplayType.value.trim(),
+      countdownMode: fCountdownMode.value.trim(),
     };
     if (!payload.serviceId) { alert('PCO service/plan ID is required.'); return; }
     try {
@@ -255,10 +258,11 @@
     if (!urlTemplate) { saveTemplateMsg.textContent = 'Template cannot be empty.'; saveTemplateMsg.className = 'msg err'; return; }
     const defaultDisplayType = document.getElementById('default-display-type').value || null;
     const defaultTheme = document.getElementById('default-theme').value || null;
+    const defaultCountdownMode = document.getElementById('default-countdown-mode').value || null;
     try {
       await api('/api/settings', {
         method: 'PUT',
-        body: JSON.stringify({ urlTemplate, defaultDisplayType, defaultTheme }),
+        body: JSON.stringify({ urlTemplate, defaultDisplayType, defaultTheme, defaultCountdownMode }),
       });
       saveTemplateMsg.textContent = 'Settings saved.';
       saveTemplateMsg.className = 'msg ok';
@@ -820,8 +824,8 @@
     remoteStatus.className = 'msg' + (cls ? ' ' + cls : '');
   }
 
-  // Fill the display-type dropdowns (service dialog + settings default) from
-  // the server's known layout list.
+  // Fill the display-type and countdown-mode dropdowns (service dialog +
+  // settings defaults) from the server's known option lists.
   function populateDisplayTypes() {
     const types = (state && state.displayTypes) || [];
     for (const sel of [fDisplayType, document.getElementById('default-display-type')]) {
@@ -839,7 +843,24 @@
       }
       if (types.includes(current)) sel.value = current;
     }
+    const modes = (state && state.countdownModes) || [];
+    for (const sel of [fCountdownMode, document.getElementById('default-countdown-mode')]) {
+      const current = sel.value;
+      sel.innerHTML = '';
+      const blank = document.createElement('option');
+      blank.value = '';
+      blank.textContent = '(PCO default)';
+      sel.appendChild(blank);
+      for (const m of modes) {
+        const o = document.createElement('option');
+        o.value = m;
+        o.textContent = m;
+        sel.appendChild(o);
+      }
+      if (modes.includes(current)) sel.value = current;
+    }
     document.getElementById('default-theme').value = (state && state.defaultTheme) || '';
+    document.getElementById('default-countdown-mode').value = (state && state.defaultCountdownMode) || '';
   }
 
   document.getElementById('apply-kiosk-settings').addEventListener('click', async () => {
@@ -850,6 +871,7 @@
       const bits = [];
       if (r.applied.displayType) bits.push('display type: ' + r.applied.displayType);
       if (r.applied.theme) bits.push('theme: ' + r.applied.theme);
+      if (r.applied.countdownMode) bits.push('countdown: ' + r.applied.countdownMode);
       saveTemplateMsg.textContent = bits.length ? 'Applied ' + bits.join(', ') + '.' : 'Nothing set to apply yet.';
       saveTemplateMsg.className = 'msg ok';
     } catch (err) {
