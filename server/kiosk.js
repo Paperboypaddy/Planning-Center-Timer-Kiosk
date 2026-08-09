@@ -14,9 +14,14 @@ const DISPLAY_TYPES = ['Normal Layout', 'Countdown Full', 'Countdown Lower', 'Lo
 const THEMES = ['light', 'dark'];
 
 // How the countdown should end, chosen from the countdown dropdown in the PCO
-// live controller toolbar. Stored per-service in `countdownMode` or globally as
-// the default countdown mode.
-const COUNTDOWN_MODES = ['Full item length', 'End item on time', 'End service on time'];
+// live controller toolbar. Labels are the live page's exact menu text (each is
+// prefixed with "Countdown: "). Stored per-service in `countdownMode` or
+// globally as the default countdown mode.
+const COUNTDOWN_MODES = [
+  'Countdown: Full Item Length',
+  'Countdown: End Item on Time',
+  'Countdown: End Service on Time',
+];
 
 // Drives the kiosk's Chromium tab over the Chrome DevTools Protocol.
 //
@@ -292,6 +297,35 @@ class KioskDriver extends EventEmitter {
     await client.send('Page.reload', { ignoreCache: true });
   }
 
+  // Evaluate in the kiosk tab, returning null while a navigation is in flight
+  // (e.g. right after a mobile->desktop reload) instead of throwing.
+  async _safeEvaluate(expression) {
+    try {
+      return await this.evaluate(expression);
+    } catch {
+      return null;
+    }
+  }
+
+  // PCO's live page has two compositions: a desktop one (with the controller
+  // toolbar) and a mobile one (timeline + chat, no toolbar). If the SPA
+  // rendered the mobile composition — e.g. the kiosk window is narrower than
+  // PCO's desktop breakpoint — the toolbar never appears regardless of the
+  // emulated viewport. Reload the tab so it re-renders at the current
+  // (desktop) viewport before we look for the toolbar.
+  async _ensureDesktopComposition() {
+    let mobile = false;
+    try {
+      mobile = (await this.evaluate('!!document.querySelector(".LiveApp-composition--mobile")')) === true;
+    } catch {
+      // page mid-navigation; the setter loops keep polling for the toolbar
+    }
+    if (mobile) {
+      await this.reload();
+      await sleep(1500);
+    }
+  }
+
   // Set the live page's display type (the layout dropdown in the PCO live
   // controller toolbar). The dropdown only renders in a desktop-size
   // viewport, so we briefly emulate one, select the layout, then restore the
@@ -304,11 +338,12 @@ class KioskDriver extends EventEmitter {
     }
     const client = await this.connect();
     if (emulate) await this.setDeviceMetrics(1920, 1080);
+    await this._ensureDesktopComposition();
     try {
       const target = JSON.stringify(value);
       const deadline = Date.now() + 15000;
       for (;;) {
-        const r = await this.evaluate(`(() => {
+        const r = await this._safeEvaluate(`(() => {
           const LAYOUT = ${JSON.stringify(DISPLAY_TYPES)};
           const groups = [...document.querySelectorAll('.LiveToolbar-control.dropdown-group')];
           const g = groups.find(x => [...x.querySelectorAll('.dropdown-menu li span')]
@@ -350,11 +385,12 @@ class KioskDriver extends EventEmitter {
     }
     const client = await this.connect();
     if (emulate) await this.setDeviceMetrics(1920, 1080);
+    await this._ensureDesktopComposition();
     try {
       const target = JSON.stringify(value);
       const deadline = Date.now() + 15000;
       for (;;) {
-        const r = await this.evaluate(`(() => {
+        const r = await this._safeEvaluate(`(() => {
           const MODES = ${JSON.stringify(COUNTDOWN_MODES)};
           const groups = [...document.querySelectorAll('.LiveToolbar-control.dropdown-group')];
           const g = groups.find(x => [...x.querySelectorAll('.dropdown-menu li span')]
@@ -394,11 +430,12 @@ class KioskDriver extends EventEmitter {
     }
     const client = await this.connect();
     if (emulate) await this.setDeviceMetrics(1920, 1080);
+    await this._ensureDesktopComposition();
     try {
       const target = JSON.stringify(theme);
       const deadline = Date.now() + 15000;
       for (;;) {
-        const r = await this.evaluate(`(() => {
+        const r = await this._safeEvaluate(`(() => {
           const sw = document.querySelector('.theme-toggle-switch');
           if (!sw) return { state: 'waiting' };
           const checked = sw.querySelector('input:checked');

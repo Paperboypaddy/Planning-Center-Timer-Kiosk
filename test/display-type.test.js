@@ -165,7 +165,7 @@ test('POST /api/kiosk/countdown sets the countdown mode via a desktop viewport t
   mock.setEvaluateResult({ state: 'done' });
   const ctx = await startApp(mock.port);
   try {
-    const res = await ctx.send('/api/kiosk/countdown', 'POST', { value: 'End item on time' });
+    const res = await ctx.send('/api/kiosk/countdown', 'POST', { value: 'Countdown: End Item on Time' });
     assert.equal(res.status, 200);
     assert.equal(res.body.ok, true);
     const methods = mock.commandLog.map((c) => c.method);
@@ -192,13 +192,13 @@ test('select applies the service countdown mode and reports it', async () => {
     const res = await ctx.send('/api/services', 'POST', {
       name: 'Sunday',
       serviceId: '123',
-      countdownMode: 'End service on time',
+      countdownMode: 'Countdown: End Service on Time',
     });
-    assert.equal(res.body.service.countdownMode, 'End service on time');
+    assert.equal(res.body.service.countdownMode, 'Countdown: End Service on Time');
 
     const sel = await ctx.send('/api/select', 'POST', { id: res.body.service.id });
     assert.equal(sel.status, 200);
-    assert.equal(sel.body.countdownMode.value, 'End service on time');
+    assert.equal(sel.body.countdownMode.value, 'Countdown: End Service on Time');
     assert.equal(sel.body.countdownMode.applied, true);
     assert.equal(sel.body.countdownMode.source, 'service');
 
@@ -217,13 +217,13 @@ test('select applies the global default countdown mode', async () => {
   mock.setEvaluateResult({ state: 'done' });
   const ctx = await startApp(mock.port);
   try {
-    const setRes = await ctx.send('/api/settings', 'PUT', { defaultCountdownMode: 'Full item length' });
+    const setRes = await ctx.send('/api/settings', 'PUT', { defaultCountdownMode: 'Countdown: Full Item Length' });
     assert.equal(setRes.status, 200);
-    assert.equal(setRes.body.defaultCountdownMode, 'Full item length');
+    assert.equal(setRes.body.defaultCountdownMode, 'Countdown: Full Item Length');
 
     const res = await ctx.send('/api/services', 'POST', { name: 'Sun', serviceId: '777' });
     const sel = await ctx.send('/api/select', 'POST', { id: res.body.service.id });
-    assert.equal(sel.body.countdownMode.value, 'Full item length');
+    assert.equal(sel.body.countdownMode.value, 'Countdown: Full Item Length');
     assert.equal(sel.body.countdownMode.applied, true);
     assert.equal(sel.body.countdownMode.source, 'default');
 
@@ -241,10 +241,10 @@ test('settings/apply applies the default countdown mode to the current page', as
   mock.setEvaluateResult({ state: 'done' });
   const ctx = await startApp(mock.port);
   try {
-    await ctx.send('/api/settings', 'PUT', { defaultCountdownMode: 'End service on time' });
+    await ctx.send('/api/settings', 'PUT', { defaultCountdownMode: 'Countdown: End Service on Time' });
     const r = await ctx.send('/api/kiosk/settings/apply', 'POST');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.applied, { displayType: null, theme: null, countdownMode: 'End service on time' });
+    assert.deepEqual(r.body.applied, { displayType: null, theme: null, countdownMode: 'Countdown: End Service on Time' });
   } finally {
     await ctx.close();
     await mock.close();
