@@ -179,4 +179,12 @@ async function resolveServiceTypeId(planId, { apiKey, signal } = {}) {
   return null;
 }
 
-module.exports = { PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };
+async function listItems(plan, type, opts) {
+  const rows = await pagingGet(`/service_types/${type}/plans/${plan}/items`, opts);
+  return rows.map(row => row.attributes)
+    .filter(a => a.item_type !== 'header')
+    .sort((a,b) => a.sequence - b.sequence)
+    .map(a => ({ title: a.title || 'Untitled', seconds: Math.max(0, Number(a.length) || 0) }));
+}
+
+module.exports = { listItems, PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };

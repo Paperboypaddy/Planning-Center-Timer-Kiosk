@@ -62,7 +62,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   // heals after a Chromium crash/restart.
   function syncKiosk() {
     const active = config.services.find((s) => s.id === config.activeServiceId);
-    const url = active ? buildUrl(config.urlTemplate, active) : kiosk.idleUrl;
+    const url = timer.active() ? timer.url : active ? buildUrl(config.urlTemplate, active) : kiosk.idleUrl;
     return kiosk.navigate(url).catch((err) => {
       logger.error(`[kiosk] sync failed: ${err.message}`);
     });
@@ -197,6 +197,13 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   // Everything else under /api requires a session (loopback is always allowed,
   // so the kiosk window and local control keep working without a login).
   app.use('/api', requireAuth);
+
+  const timer = require('./timer')(app, { configPath, findService, pcoApiKey, kiosk,
+    activate(id) {
+      config.activeServiceId = id;
+      persist();
+    }
+  });
 
   // Idle page shown on the TV while no service is selected. Served locally by
   // this same server; the kiosk browser points at it.
@@ -484,6 +491,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     if (idx === -1) return res.status(404).json({ error: 'service not found' });
     const [removed] = config.services.splice(idx, 1);
     if (config.activeServiceId === removed.id) {
+      timer.close();
       config.activeServiceId = null;
       syncKiosk();
     }
@@ -517,6 +525,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
         // viewport we just emulated.
         await kiosk.reload();
       }
+      timer.close();
       config.activeServiceId = service.id;
       if (!persist()) return res.status(500).json({ error: 'failed to save config' });
 
@@ -552,6 +561,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       }
       res.json({ ok: true, url, activeServiceId: service.id, skipped: result.skipped, displayType, countdownMode });
     } catch (err) {
+      timer.close();
       config.activeServiceId = service.id;
       persist();
       res.status(502).json({
@@ -601,6 +611,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     } catch (err) {
       logger.warn(`[kiosk] deselect navigate failed: ${err.message}`);
     }
+    timer.close();
     config.activeServiceId = null;
     persist();
     res.json({ ok: true, activeServiceId: null });

@@ -4,9 +4,45 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 
-Drives the Planning Center Services live/countdown page on a wall TV from a
-small computer. Switch services from a phone or laptop on the same network —
-no SSH, no keyboard on the TV.
+## Local timer and Android controller (preview)
+
+The kiosk can run its own clock and TV display. Planning Center supplies the
+service order, durations and scheduled starts. Once a plan is loaded, the
+timer works without internet. Keep the kiosk powered and the controller on
+the same LAN. The kiosk clock should be set correctly.
+
+1. Run this version of the server with the existing kiosk browser and HTTPS
+   panel. An older installed kiosk needs updating or rebuilding first.
+   For local development run `npm ci`, `npm start` and, in another terminal,
+   `npm run kiosk`. Open http://127.0.0.1:3001 on that computer.
+2. In the panel configure the Planning Center API key and import upcoming
+   plans. No Planning Center Live browser login is needed for the local timer.
+3. On Android 8+ install the preview APK. Enter the panel hostname with
+   optional port. The app uses Android WebView and requires a matching HTTPS
+   certificate trusted by Android. For private PKI, install the verified
+   issuing CA on the phone. An untrusted self-signed kiosk certificate will
+   block the connection. Back returns to the address screen.
+4. Sign in to the kiosk panel. Choose **Open local timer**, select a saved
+   service, then **Load plan**. Loading replaces the previous snapshot and
+   displays the first item paused. The same controls work in a browser at
+   `/timer.html`. To preview the TV open `/timer.html?tv` on the kiosk.
+5. Press **Start** or choose a future start under **Service times & display**.
+   For a scheduled countdown press **Next** at service start to begin the
+   first item. All starts share the plan's order. Headers are omitted.
+   Item transitions are manual. Overtime appears in red with a plus sign.
+   Back, Next and tapping an item restart its duration, keeping the current
+   play/pause state. Reset pauses at the original duration. Adjust the
+   warning threshold or hide the next title in display settings.
+
+The current plan and deadline are saved beside the config in a
+`.timer.json` file. Restarting the kiosk restores the timer. Selecting
+a Live service or showing the idle screen exits local mode and clears it.
+Reload a plan to pick up edits. The Android app stores the kiosk address,
+not Planning Center credentials. To build a debug APK on Windows with JDK 17
+and Android SDK platform 34 and build tools 34.0.0, run
+`./android/build.ps1`. Output is `android/build/ServiceTimer.apk`.
+
+## Planning Center Live (legacy mode)
 
 **Platforms:** Linux (Debian/Ubuntu, Raspberry Pi, Orange Pi, x86 Mini PCs),
 [NixOS](docs/PLATFORMS.md#nixos-declarative-cagewayland), Windows, and macOS.
