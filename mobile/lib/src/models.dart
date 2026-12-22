@@ -1,0 +1,139 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+typedef Json = Map<String, dynamic>;
+
+String certificateId(List<int> der) => base64Encode(sha256.convert(der).bytes);
+
+String pairingSymbols(List<int> der, String nonce) {
+  const alphabet =
+      '🍎🍌🍇🍉🍍🍓🍒🥕🍕🍔🍩🍪🎂🍿🍦🥨🐶🐱🐸🐵🐷🐼🐰🦊🐧🐢🦋🐝🐙🐳🐘🦁🚗🚲🚀🚁🚂🚜⛵🏠🎈🎁🎸🎺🎯🎲⚽🏀🌈🌵🌻🌲🌙🔥⭐💎🔑🔔💡⏰👑👟🎩☕';
+  final pool = alphabet.runes.toList();
+  final bytes = sha256.convert([...der, ...base64Decode(nonce)]).bytes;
+  return List.generate(
+    5,
+    (i) => String.fromCharCode(pool.removeAt(bytes[i] % pool.length)),
+  ).join(' ');
+}
+
+Uri kioskAddress(String input) {
+  final trimmed = input.trim();
+  final raw = trimmed.contains('://') ? trimmed : 'https://$trimmed';
+  final uri = Uri.parse(raw);
+  if (uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      (uri.path.isNotEmpty && uri.path != '/') ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      uri.port < 1 ||
+      uri.port > 65535) {
+    throw const FormatException(
+      'Enter a kiosk hostname or IP address, optionally with a port.',
+    );
+  }
+  return Uri(scheme: 'https', host: uri.host, port: uri.port);
+}
+
+class Kiosk {
+  const Kiosk({required this.name, required this.address, required this.der});
+  final String name;
+  final Uri address;
+  final Uint8List der;
+  String get id => certificateId(der);
+}
+
+class SavedKiosk {
+  const SavedKiosk({
+    required this.id,
+    required this.name,
+    required this.address,
+    this.cookie,
+  });
+  final String id;
+  final String name;
+  final Uri address;
+  final String? cookie;
+  factory SavedKiosk.fromJson(Json data) => SavedKiosk(
+    id: data['id'] as String,
+    name: data['name'] as String,
+    address: kioskAddress(data['address'] as String),
+    cookie: data['cookie'] as String?,
+  );
+  Json toJson() => {
+    'id': id,
+    'name': name,
+    'address': address.toString(),
+    'cookie': cookie,
+  };
+  SavedKiosk withCookie(String? value) =>
+      SavedKiosk(id: id, name: name, address: address, cookie: value);
+}
+
+class TimerSnapshot {
+  TimerSnapshot(this.data)
+    : items = List.unmodifiable(jsonList(data['items'])),
+      times = List.unmodifiable(jsonList(data['times'])),
+      starts = List.unmodifiable(data['starts'] as List<dynamic>? ?? []),
+      _elapsed = Stopwatch()..start();
+  final Json data;
+  final Stopwatch _elapsed;
+  String get revision => data['revision'] as String? ?? '';
+  int get index => (data['index'] as num?)?.toInt() ?? -1;
+  String get name => data['name'] as String? ?? '';
+  bool get connected => data['connected'] == true;
+  bool get running => data['deadline'] != null;
+  bool get scheduled => data['schedule'] != null;
+  int get warning => (data['warning'] as num?)?.toInt() ?? 60;
+  bool get showNext => data['showNext'] != false;
+  final List<Json> items, times;
+  final List<dynamic> starts;
+  int remaining([int? elapsedMs]) {
+    if (!running) return (data['remaining'] as num?)?.toInt() ?? 0;
+    return (data['deadline'] as num).toInt() -
+        (data['now'] as num).toInt() -
+        (elapsedMs ?? _elapsed.elapsedMilliseconds);
+  }
+
+  String get title {
+    if (index < 0) {
+      return items.isNotEmpty && items.first['pre'] == true
+          ? 'Pre-service starts in'
+          : 'Service starts in';
+    }
+    return index < items.length
+        ? items[index]['title'] as String? ?? 'Untitled item'
+        : 'Service complete';
+  }
+
+  String? get nextTitle {
+    if (!showNext) return null;
+    for (var i = index + 1; i < items.length; i++) {
+      if (!scheduled || (items[i]['seconds'] as num? ?? 0) > 0) {
+        return items[i]['title'] as String?;
+      }
+    }
+    return null;
+  }
+
+  Json command(String action, [Json args = const {}]) => {
+    ...args,
+    'action': action,
+    'revision': revision,
+    'indexAtClick': index,
+  };
+}
+
+List<Json> jsonList(dynamic value) => value is List
+    ? value.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+    : [];
+
+String formatDuration(int seconds) {
+  final n = seconds.abs();
+  final hours = n ~/ 3600;
+  final minutes = (n ~/ 60 % 60).toString().padLeft(2, '0');
+  final remainder = (n % 60).toString().padLeft(2, '0');
+  return '${seconds < 0 ? '+' : ''}${hours > 0 ? '$hours:' : ''}$minutes:$remainder';
+}

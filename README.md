@@ -4,7 +4,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 
-## Local timer and Android controller (preview)
+## Local timer and mobile controller (preview)
 
 The kiosk can run its own clock and TV display. Planning Center supplies the
 service order, durations and scheduled starts. Once a plan is loaded, the
@@ -17,14 +17,16 @@ the same LAN. The kiosk clock should be set correctly.
    `npm run kiosk`. Open http://127.0.0.1:3001 on that computer.
 2. In the panel configure the Planning Center API key and import upcoming
    plans. No Planning Center Live browser login is needed for the local timer.
-3. Install the same Android APK on each phone (Android 8+). Join the
+3. Install the Flutter controller on Android 8+ or iOS 15+ (see
+   [mobile build and testing](mobile/README.md)). Join the
    kiosk network, open Service Timer and tap a kiosk. Compare the five emojis
    with the bottom-right corner of the TV. If the order matches, tap **They
    match** within 30 seconds and sign in. Otherwise cancel. The prompt works
-   on both the idle and active timer views. **Switch** opens the list without
-   interrupting playback. Hold a paired kiosk to identify the TV or forget
-   it. **Settings** also includes **Identify TV**.
-4. Tap **Services**, select a saved service or import an upcoming plan,
+   on both the idle and active timer views. **Switch kiosk** opens the list
+   without interrupting playback. Open the paired kiosk options to identify
+   the TV or forget it. **Settings** also includes **Identify TV**.
+4. Tap **Choose service** or the current service name, select a saved service
+   or import an upcoming plan,
    and confirm the load. The first item starts paused. **Settings** includes
    display preferences, Show on TV, the idle screen and sign-out.
    The backup browser controller is at `/timer.html` and the TV view at
@@ -42,9 +44,9 @@ The current plan and deadline are saved beside the config in a
 `.timer.json` file. Restarting restores the timer. Showing the idle screen clears it.
 Reload a plan to pick up edits.
 
-### Native Android and LAN discovery
+### Native mobile controller and LAN discovery
 
-Android renders the controls and countdown with native views. The Pi owns
+Flutter renders the controls and countdown on Android and iOS. The Pi owns
 the clock and order. Phones poll the JSON API, use server time plus elapsed
 device time and send commands with a revision. Losing a phone leaves playback
 running. The app keeps a kiosk session in private storage. The Planning Center
@@ -76,13 +78,18 @@ trusted network. Only one prompt is active at a time. Requests are limited
 to five per two minutes. Cancellation, confirmation or expiry clears the
 prompt. The display endpoint is available only to the local kiosk.
 
-Build on Windows with JDK 17, Android platform 34 and build tools 34.0.0:
+The Flutter app is in [`mobile/`](mobile/). Build and test with the pinned
+Flutter toolchain described in [mobile/README.md](mobile/README.md).
+
+The original Android Java controller remains in `android/` as a migration
+reference. Its legacy Windows build uses JDK 17, Android platform 34 and
+build tools 34.0.0:
 
 ```powershell
 ./android/build.ps1
 ```
 
-Output is `android/build/ServiceTimer.apk`. Keep the debug signing key for
+Legacy output is `android/build/ServiceTimer.apk`. Keep its debug signing key for
 upgrades. The APK contains no kiosk-specific certificates or credentials.
 
 **Platforms:** Linux (Debian/Ubuntu, Raspberry Pi, Orange Pi, x86 Mini PCs),
