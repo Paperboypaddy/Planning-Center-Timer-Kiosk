@@ -277,6 +277,10 @@ EOF
 systemctl enable caddy
 systemctl restart caddy
 
+# DNS-SD announcement for local controllers. No credentials in the record.
+install -Dm644 "$DEST_DIR/kiosk/service-timer.service" /etc/avahi/services/service-timer.service
+systemctl enable --now avahi-daemon
+
 # --- Tailscale (optional, for remote access) -----------------------------------
 # The panel stays available on the local wifi/ethernet network; Tailscale is
 # just for reaching the Pi remotely. Prompt unless KIOSK_TAILSCALE is set.

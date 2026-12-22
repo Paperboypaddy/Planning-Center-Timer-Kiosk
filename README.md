@@ -17,15 +17,14 @@ the same LAN. The kiosk clock should be set correctly.
    `npm run kiosk`. Open http://127.0.0.1:3001 on that computer.
 2. In the panel configure the Planning Center API key and import upcoming
    plans. No Planning Center Live browser login is needed for the local timer.
-3. On Android 8+ install the preview APK. Enter the panel hostname with
-   optional port. The app uses Android WebView and requires a matching HTTPS
-   certificate trusted by Android. For private PKI, install the verified
-   issuing CA on the phone. An untrusted self-signed kiosk certificate will
-   block the connection. Back returns to the address screen.
-4. Sign in to the kiosk panel. Choose **Open local timer**, select a saved
-   service, then **Load plan**. Loading replaces the previous snapshot and
-   displays the first item paused. The same controls work in a browser at
-   `/timer.html`. To preview the TV open `/timer.html?tv` on the kiosk.
+3. Install the paired Android APK on Android 8 or newer. Join the kiosk
+   network and open Service Timer. It discovers the display and checks
+   its certificate automatically. Use the kiosk account to sign in.
+4. Tap **Services**, select a saved service or import an upcoming plan,
+   and confirm the load. The first item starts paused. **Settings** includes
+   display preferences, Show on TV, the idle screen and sign-out.
+   The backup browser controller is at `/timer.html` and the TV view at
+   `/timer.html?tv`.
 5. Choose **Follow scheduled time** to run automatically. The first during-service
    item starts at the selected time. Pre-service items count back from that
    time. Each timed item begins when the previous one ends. The timer skips
@@ -37,10 +36,37 @@ the same LAN. The kiosk clock should be set correctly.
 
 The current plan and deadline are saved beside the config in a
 `.timer.json` file. Restarting restores the timer. Showing the idle screen clears it.
-Reload a plan to pick up edits. The Android app stores the kiosk address,
-not Planning Center credentials. To build a debug APK on Windows with JDK 17
-and Android SDK platform 34 and build tools 34.0.0, run
-`./android/build.ps1`. Output is `android/build/ServiceTimer.apk`.
+Reload a plan to pick up edits.
+
+### Native Android and LAN discovery
+
+Android renders the controls and countdown with native views. The Pi owns
+the clock and order. Phones poll the JSON API, use server time plus elapsed
+device time and send commands with a revision. Losing a phone leaves playback
+running. The app keeps a kiosk session in private storage. The Planning Center
+key stays on the Pi.
+
+The Linux installer publishes `_servicetimer._tcp` on port 443 via Avahi.
+To enable this on an existing Pi, copy `kiosk/service-timer.service` to
+`/etc/avahi/services/` and enable avahi-daemon. This is a DNS-SD record,
+not a systemd unit. Discovery requires multicast DNS between devices and
+a reachable HTTPS port. Guest Wi-Fi isolation or separate VLANs may require
+network changes. The last verified address is retried alongside discovery.
+An address can also be entered manually.
+
+For this preview, each APK is paired with one kiosk's public TLS certificate.
+Obtain only the public `/etc/caddy/kiosk-cert.pem` from the Pi over verified
+SSH and check its fingerprint. Keep the private key on the Pi. With JDK 17,
+Android platform 34 and build tools 34.0.0 on Windows, run:
+
+```powershell
+./android/build.ps1 -KioskCertificate C:\path\to\kiosk-cert.pem
+```
+
+Output is `android/build/ServiceTimer.apk`. An IP change requires no rebuild.
+A replacement certificate requires rebuilding and installing the paired APK.
+Keep the debug signing key for upgrades. The certificate and signing key
+are excluded from source control when kept in `android/build/`.
 
 **Platforms:** Linux (Debian/Ubuntu, Raspberry Pi, Orange Pi, x86 Mini PCs),
 [NixOS](docs/PLATFORMS.md#nixos-declarative-cagewayland), Windows, and macOS.
