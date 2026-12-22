@@ -18,11 +18,12 @@ the same LAN. The kiosk clock should be set correctly.
 2. In the panel configure the Planning Center API key and import upcoming
    plans. No Planning Center Live browser login is needed for the local timer.
 3. Install the same Android APK on each phone (Android 8+). Join the
-   kiosk network, open Service Timer and tap a kiosk. Compare all five groups
-   of the pairing code with the idle TV or **Settings** on the trusted web
-   panel. Confirm only a matching code, then sign in with that kiosk's account.
-   **Switch** opens the list without interrupting playback. Hold a paired
-   entry to remove the pairing and local session from this phone.
+   kiosk network, open Service Timer and tap a kiosk. Compare the five emojis
+   with the bottom-right corner of the TV. If the order matches, tap **They
+   match** within 30 seconds and sign in. Otherwise cancel. The prompt works
+   on both the idle and active timer views. **Switch** opens the list without
+   interrupting playback. Hold a paired kiosk to identify the TV or forget
+   it. **Settings** also includes **Identify TV**.
 4. Tap **Services**, select a saved service or import an upcoming plan,
    and confirm the load. The first item starts paused. **Settings** includes
    display preferences, Show on TV, the idle screen and sign-out.
@@ -58,17 +59,22 @@ network changes. The last verified address is retried alongside discovery.
 An address can also be entered manually.
 
 Pairing uses the kiosk's public HTTPS certificate. Discovery checks the
-certificate without sending an HTTP request. The comparison code is the
-first ten bytes of its SHA-256 fingerprint. The phone remembers the full
-fingerprint and keeps a separate login session for each certificate. Give
-each kiosk its own certificate, key and a distinctive hostname. Do not clone
-certificates between kiosks. If a certificate changes, compare the new code
-before pairing again. No APK rebuild is required. Renew expired certificates
-and check device clocks if a kiosk is missing. Kiosks without an accessible
-certificate file at `/etc/caddy/kiosk-cert.pem` can set `KIOSK_CERT` to its
-public certificate path. To check a code directly on a trusted Pi, run
-`openssl x509 -in /etc/caddy/kiosk-cert.pem -noout -fingerprint -sha256`
-and compare the first 20 hex characters.
+certificate without sending an HTTP request. Each request uses a fresh random
+nonce. Phone and display independently derive the same five symbols from
+the certificate and nonce. Matching helps identify the screen. It grants
+no access to timer controls. Each certificate has a separate local pairing
+and kiosk login session. Use unique certificates, keys and hostnames.
+After replacing a certificate, verify the emojis again. No APK rebuild
+is required. Renew expired certificates and check device clocks if a
+kiosk is missing. Kiosks without an accessible certificate file at
+`/etc/caddy/kiosk-cert.pem` can set `KIOSK_CERT` to its public certificate
+path. For existing Debian kiosks install `fonts-noto-color-emoji` and
+restart Chromium for color emoji support.
+
+A LAN client can request a temporary prompt before signing in. Use a
+trusted network. Only one prompt is active at a time. Requests are limited
+to five per two minutes. Cancellation, confirmation or expiry clears the
+prompt. The display endpoint is available only to the local kiosk.
 
 Build on Windows with JDK 17, Android platform 34 and build tools 34.0.0:
 

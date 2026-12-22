@@ -66,7 +66,7 @@ function transition(state, { action, index, seconds, showNext, start, timeId }, 
 
 module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, kiosk, activate }) {
   const file = configPath && configPath + '.timer.json';
-  const url = new URL('/timer.html?tv&v=2', kiosk.idleUrl).href;
+  const url = new URL('/timer.html?tv&v=3', kiosk.idleUrl).href;
   let state = { revision: randomUUID() };
   if (file && fs.existsSync(file)) state = JSON.parse(fs.readFileSync(file, 'utf8'));
 

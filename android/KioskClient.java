@@ -51,7 +51,6 @@ final class KioskClient {
         return new KioskClient(context, probe.leaf);
     }
 
-    final String code;
     private KioskClient(Context context, X509Certificate cert) throws Exception {
         identity = cert;
         KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
@@ -65,12 +64,21 @@ final class KioskClient {
         prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE);
         byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(identity.getEncoded());
         cookieKey = android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP);
-        StringBuilder display = new StringBuilder();
-        for (int i=0; i<10; i++) {
-            if (i>0 && i%2==0) display.append(' ');
-            display.append(String.format(java.util.Locale.ROOT, "%02X",hash[i]));
+    }
+
+    String emojis(String nonce) throws Exception {
+        java.security.MessageDigest hash = java.security.MessageDigest.getInstance("SHA-256");
+        hash.update(identity.getEncoded());
+        byte[] bytes = hash.digest(android.util.Base64.decode(nonce, android.util.Base64.DEFAULT));
+        String alphabet = "🍎🍌🍇🍉🍍🍓🍒🥕🍕🍔🍩🍪🎂🍿🍦🥨🐶🐱🐸🐵🐷🐼🐰🦊🐧🐢🦋🐝🐙🐳🐘🦁🚗🚲🚀🚁🚂🚜⛵🏠🎈🎁🎸🎺🎯🎲⚽🏀🌈🌵🌻🌲🌙🔥⭐💎🔑🔔💡⏰👑👟🎩☕";
+        java.util.ArrayList<Integer> pool = new java.util.ArrayList<>();
+        alphabet.codePoints().forEach(pool::add);
+        StringBuilder result = new StringBuilder();
+        for (int i=0; i<5; i++) {
+            if (i>0) result.append(' ');
+            result.appendCodePoint(pool.remove((bytes[i] & 255) % pool.size()));
         }
-        code = display.toString();
+        return result.toString();
     }
 
     String id() { return cookieKey; }
@@ -93,7 +101,8 @@ final class KioskClient {
     }
 
     JSONObject request(String origin, String path, JSONObject body) throws Exception {
-        if (!known()) throw new SSLPeerUnverifiedException("Pair first");
+        boolean pairing = path.equals("pairing/start") || path.equals("pairing/finish");
+        if (!pairing && !known()) throw new SSLPeerUnverifiedException("Pair first");
         identity.checkValidity();
         HttpsURLConnection c = (HttpsURLConnection) new URL(origin + "/api/" + path).openConnection();
         try {
@@ -102,8 +111,8 @@ final class KioskClient {
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setConnectTimeout(3000);
-            c.setReadTimeout(path.startsWith("pco/") || body != null ? 30000 : 5000);
-            String session = prefs.getString(cookieKey, "");
+            c.setReadTimeout(path.startsWith("pco/") || (body != null && !pairing) ? 30000 : 5000);
+            String session = pairing ? "" : prefs.getString(cookieKey, "");
             if (!session.isEmpty()) c.setRequestProperty("Cookie", session);
             if (body != null) {
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
@@ -115,8 +124,8 @@ final class KioskClient {
             }
             int status = c.getResponseCode();
             String cookie = c.getHeaderField("Set-Cookie");
-            if (status == 401 || path.equals("auth/logout")) forget();
-            else if (cookie != null && cookie.startsWith("kiosk_session="))
+            if (!pairing && (status == 401 || path.equals("auth/logout"))) forget();
+            else if (!pairing && cookie != null && cookie.startsWith("kiosk_session="))
                 prefs.edit().putString(cookieKey, cookie.split(";", 2)[0]).apply();
             if (status >= 300 && status < 400) throw new IOException("Unexpected redirect");
             InputStream stream = status >= 400 ? c.getErrorStream() : c.getInputStream();

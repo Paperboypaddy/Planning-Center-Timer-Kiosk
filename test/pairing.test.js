@@ -1,0 +1,48 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+const fs = require('node:fs');
+const path = require('node:path');
+const { once } = require('node:events');
+const { mountPairing, symbols } = require('../server/pairing');
+
+test('only the local display sees the random sequence, and matching, cancel and expiry clear it', async t => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'emoji-'));
+  t.after(() => fs.rmSync(dir, { recursive:true }));
+  const file = path.join(dir, 'kiosk.pem');
+  const { cert } = await require('selfsigned').generate([{name:'commonName',value:'kiosk.local'}]);
+  fs.writeFileSync(file,cert);
+  let clock = 0;
+  const app = express();
+  app.use(express.json());
+  mountPairing(app, { file, now:()=>clock });
+  const server = app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{ server.close(); server.closeAllConnections(); });
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/pairing/';
+  const post = (route,body={})=>fetch(base+route,{method:'POST',
+    headers:{'Content-Type':'application/json','X-Forwarded-For':'192.168.1.7'},body:JSON.stringify(body)});
+  const display = async()=> (await fetch(base+'display')).json();
+  const first = await (await post('start')).json();
+  assert.equal(first.emojis,undefined);
+  assert.equal((await post('start')).status,409);
+  assert.equal((await fetch(base+'display',{headers:{'X-Forwarded-For':'192.168.1.7'}})).status,403);
+  const prompt = await display();
+  assert.equal(new Set(prompt.emojis.split(' ')).size,5);
+  assert.equal(prompt.emojis,symbols(new (require('crypto').X509Certificate)(cert),Buffer.from(first.nonce,'base64')));
+  assert.equal((await post('finish',{id:'wrong'})).status,409);
+  assert.equal((await post('finish',{id:first.id,confirm:true})).status,200);
+  assert.deepEqual(await display(),{});
+  assert.equal((await post('start')).status,429);
+  clock += 5000;
+  const next = await (await post('start')).json();
+  assert.notEqual(next.nonce,first.nonce);
+  assert.equal((await post('finish',{id:next.id,confirm:false})).status,200);
+  assert.deepEqual(await display(),{});
+  clock += 5000;
+  const last = await (await post('start')).json();
+  clock += 30000;
+  assert.deepEqual(await display(),{});
+  assert.equal((await post('finish',{id:last.id,confirm:true})).status,409);
+});

@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         active = true;
-        if (scanning) scan();
+        if (scanning && !busy) scan();
         nextPoll = 0;
         ui.post(loop);
     }
@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
         public void run() {
             if (!active) return;
             long now = SystemClock.elapsedRealtime();
-            if (scanning && now >= nextScan) scan();
+            if (scanning && !busy && now >= nextScan) scan();
             if (timer != null && !busy && !polling && now >= nextPoll) poll();
             if (clock != null) tick(now);
             ui.postDelayed(this,150);
@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
                     } else note("Check the kiosk address.");
                 }).setNegativeButton("Cancel",null));
         });
-        label(content,"Only pair when the code matches the display or trusted kiosk panel. Hold a paired kiosk to forget it.",14,DIM);
+        label(content,"Match the emojis in the bottom-right corner of the TV. Hold a paired kiosk to identify or forget it.",14,DIM);
         if(active) scan();
     }
     private void stopDiscovery() {
@@ -230,7 +230,7 @@ public class MainActivity extends Activity {
             String id=key.substring(7);
             String name=prefs.getString(key,"Kiosk");
             Button b=button(devices,name+"\nChecking connection…",false,()->note("Waiting for the kiosk to respond."));
-            b.setOnLongClickListener(v->{forgetDevice(id,name);return true;});
+            b.setOnLongClickListener(v->{if(!busy) forgetDevice(id,name);return true;});
             visible.put(id,b);
             String url=prefs.getString("url:"+id,"");
             if(!url.isEmpty()) probe(url,name);
@@ -272,14 +272,22 @@ public class MainActivity extends Activity {
                     b.setText(title+"\n"+(paired?"Paired":"Tap to pair")+"   ·   "+url.substring(8));
                     b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
                     b.setPadding(dp(16),dp(14),dp(16),dp(14));
+                    if(paired) b.setOnLongClickListener(v->{
+                        if(!busy) {
+                            reconnectId=null;
+                            show(new AlertDialog.Builder(this).setTitle(title)
+                                .setItems(new String[]{"Identify TV","Forget kiosk"},(d,i)->{
+                                    if(i==0) match(client,url,title);
+                                    else forgetDevice(id,title);
+                                }).setNegativeButton("Cancel",null));
+                        }
+                        return true;
+                    });
                     b.setOnClickListener(v->{
+                        if(busy) return;
                         reconnectId=null;
                         if(paired) select(client,url,title);
-                        else show(new AlertDialog.Builder(this).setTitle("Pair with "+title+"?")
-                            .setMessage("Compare this code with the idle TV or Settings in the trusted kiosk panel.\n\n"
-                                +client.code+"\n\nIf it differs, cancel.")
-                            .setNegativeButton("Cancel",null)
-                            .setPositiveButton("Codes match",(d,w)->select(client,url,title)));
+                        else match(client,url,title);
                     });
                     int n=endpoints.size();
                     scanStatus.setText(n+(n==1?" kiosk online":" kiosks online"));
@@ -290,6 +298,84 @@ public class MainActivity extends Activity {
             }
         });
     }
+    private void match(KioskClient client,String address,String name) {
+        if (busy) return;
+        reconnectId=null;
+        busy=true;
+        note("Look at the bottom-right of the TV…");
+        int stamp=generation;
+        long started=SystemClock.elapsedRealtime();
+        worker.execute(()->{
+            try {
+                JSONObject result=client.request(address,"pairing/start",json());
+                String id=result.getString("id");
+                String icons=client.emojis(result.getString("nonce"));
+                long expires=started+Math.min(30000,result.getLong("ttl"));
+                ui.post(()->{
+                    if(stamp!=generation || isDestroyed()) return;
+                    note("");
+                    LinearLayout box=new LinearLayout(this);
+                    box.setOrientation(LinearLayout.VERTICAL);
+                    box.setPadding(dp(16),dp(8),dp(16),dp(4));
+                    TextView emojis=label(box,icons,36,INK);
+                    emojis.setGravity(Gravity.CENTER);
+                    emojis.setHeight(dp(62));
+                    emojis.setMaxLines(1);
+                    emojis.setAutoSizeTextTypeUniformWithConfiguration(16,40,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+                    TextView hint=label(box,"",15,DIM);
+                    hint.setGravity(Gravity.CENTER);
+                    show(new AlertDialog.Builder(this).setTitle("Match the TV")
+                        .setView(box).setNegativeButton("Cancel",(d,w)->finishMatch(client,address,name,id,false))
+                        .setOnCancelListener(d->finishMatch(client,address,name,id,false))
+                        .setPositiveButton("They match",(d,w)->finishMatch(client,address,name,id,true)));
+                    AlertDialog prompt=dialog;
+                    Runnable countdown=new Runnable() {
+                        public void run() {
+                            if(!prompt.isShowing() || stamp!=generation) return;
+                            long left=expires-SystemClock.elapsedRealtime();
+                            if(left<=0) {
+                                prompt.dismiss();
+                                busy=false;
+                                note("Pairing expired. Try again.");
+                                return;
+                            }
+                            hint.setText("Same emojis in the same order?\n"+((left+999)/1000)+" seconds left");
+                            ui.postDelayed(this,300);
+                        }
+                    };
+                    countdown.run();
+                });
+            } catch(Exception e) {
+                ui.post(()->{
+                    if(stamp!=generation || isDestroyed()) return;
+                    busy=false;
+                    note(e instanceof KioskClient.ApiError ? e.getMessage() : "Could not start pairing. Check the kiosk connection and software.");
+                });
+            }
+        });
+    }
+
+    private void finishMatch(KioskClient client,String address,String name,String id,boolean confirm) {
+        int stamp=generation;
+        worker.execute(()->{
+            try {
+                client.request(address,"pairing/finish",json("id",id,"confirm",confirm));
+                ui.post(()->{
+                    if(stamp!=generation || isDestroyed()) return;
+                    busy=false;
+                    if(confirm && scanning) select(client,address,name);
+                    else if(confirm) note("TV verified.");
+                });
+            } catch(Exception e) {
+                ui.post(()->{
+                    if(stamp!=generation || isDestroyed()) return;
+                    busy=false;
+                    if(confirm) note(e instanceof KioskClient.ApiError ? e.getMessage() : "Could not confirm pairing. Try again.");
+                });
+            }
+        });
+    }
+
     private void select(KioskClient client,String address,String name) {
         stopDiscovery();
         scanning=false;
@@ -532,8 +618,9 @@ public class MainActivity extends Activity {
         note("Getting upcoming plans…");
     }
     private void settings() {
-        String[] actions={"Display settings","Show on TV","Show idle screen","Switch kiosk","Sign out"};
+        String[] actions={"Display settings","Show on TV","Show idle screen","Switch kiosk","Sign out","Identify TV"};
         show(new AlertDialog.Builder(this).setTitle(kiosk).setItems(actions,(d,i)->{
+            if(i==5) { match(api,origin,kiosk); return; }
             if(i==3) { search(); return; }
             if(i==4) { request("auth/logout",json(),r->login(false)); return; }
             if(timer.isNull("items")) { note("Choose a service first."); return; }

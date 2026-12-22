@@ -162,11 +162,6 @@
   }
 
   function render() {
-    const pairing = document.getElementById('pairing-code');
-    if (pairing) {
-      pairing.hidden = !state.pairingCode;
-      pairing.textContent = 'Pair device  ' + state.pairingCode;
-    }
     updateStatus();
     renderPco();
     syncTvSettings();

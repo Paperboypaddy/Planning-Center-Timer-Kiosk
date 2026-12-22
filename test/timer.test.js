@@ -84,6 +84,6 @@ test('import, operate offline, reject stale commands and recover on restart', as
   assert.equal((await post(plan.revision, 'pause')).status, 409);
   tv = null;
   await boot();
-  assert.match(tv, /timer\.html\?tv&v=2$/);
+  assert.match(tv, /timer\.html\?tv&v=3$/);
   assert.equal((await (await fetch(url)).json()).deadline, running.deadline);
 });

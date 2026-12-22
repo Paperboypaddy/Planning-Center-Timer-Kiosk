@@ -68,7 +68,7 @@ if [[ "${KIOSK_SKIP_PACKAGES:-}" != "1" ]]; then
   apt-get update -qq
   apt-get install -y -qq curl ca-certificates git gnupg \
     xorg lightdm xinit x11-xserver-utils unclutter \
-    matchbox-window-manager xauth avahi-daemon \
+    matchbox-window-manager xauth avahi-daemon fonts-noto-color-emoji \
     || { echo "error: failed to install X/kiosk packages" >&2; exit 1; }
 
   # Node.js (>= 18 required). Use the distro package if it's new enough,
