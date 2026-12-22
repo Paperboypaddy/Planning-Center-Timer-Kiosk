@@ -19,9 +19,12 @@
   <article class="control" hidden>
     <div class="row"><button id="prev">Back</button><button id="play">Start</button><button id="next">Next</button></div>
     <div class="row"><button id="minus">−1 min</button><button id="reset">Reset</button><button id="plus">+1 min</button></div>
+    <h2>Follow scheduled time</h2>
+    <p id="mode"></p>
+    <div id="times"></div>
     <details>
-      <summary>Service times &amp; display</summary>
-      <div id="times"></div>
+      <summary>Display settings</summary>
+
       <label>Warning in seconds <input id="warning" type="number" min="0" max="3600"></label>
       <label>Show next item <input type="checkbox" id="showNext"></label>
       <div class="row"><button id="settings">Save settings</button><button id="display">Show on TV</button></div>

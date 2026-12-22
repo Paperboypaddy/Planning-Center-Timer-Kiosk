@@ -12,8 +12,8 @@ function tmpFile(name) {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-')), name);
 }
 
-test('defaults has the verified PCO live URL template', () => {
-  assert.equal(DEFAULT_TEMPLATE, 'https://services.planningcenteronline.com/live/{serviceId}');
+test('defaults has the local TV page', () => {
+  assert.equal(DEFAULT_TEMPLATE, '/timer.html?tv');
   assert.deepEqual(defaults(), {
     urlTemplate: DEFAULT_TEMPLATE,
     activeServiceId: null,

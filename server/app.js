@@ -6,7 +6,6 @@ const express = require('express');
 const { spawn } = require('child_process');
 
 const { saveConfig } = require('./config');
-const { buildUrl } = require('./url');
 const { listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId, PcoError } = require('./pco');
 const { DISPLAY_TYPES, THEMES, COUNTDOWN_MODES } = require('./kiosk');
 const { CronExpressionParser } = require('cron-parser');
@@ -56,13 +55,8 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     }
   }
 
-  // Point the kiosk tab at whatever should be showing right now: the active
-  // service's countdown page, or the idle "now playing" page when nothing is
-  // selected. Runs on startup and after every (re)connection so the TV self-
-  // heals after a Chromium crash/restart.
   function syncKiosk() {
-    const active = config.services.find((s) => s.id === config.activeServiceId);
-    const url = timer.active() ? timer.url : active ? buildUrl(config.urlTemplate, active) : kiosk.idleUrl;
+    const url = timer.active() ? timer.url : kiosk.idleUrl;
     return kiosk.navigate(url).catch((err) => {
       logger.error(`[kiosk] sync failed: ${err.message}`);
     });
@@ -70,23 +64,15 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
 
   kiosk.on('connect', () => {
     syncKiosk();
-    // If we were streaming the kiosk when it restarted, resume the screencast
-    // on the fresh connection once the tab has settled.
-    if (remoteActive) {
-      setTimeout(() => {
-        kiosk.startScreencast().catch((err) => logger.warn(`[remote] auto-restart failed: ${err.message}`));
-      }, 750);
-    }
   });
 
   function state() {
     return {
       urlTemplate: config.urlTemplate,
-      activeServiceId: config.activeServiceId,
+      activeServiceId: timer.active() ? config.activeServiceId : null,
       services: config.services,
       kiosk: { connected: kiosk.connected, idleUrl: kiosk.idleUrl },
       pco: { configured: !!pcoApiKey(), viaEnv: !!process.env.KIOSK_PCO_API_KEY },
-      remote: { active: remoteActive },
       displayTypes: DISPLAY_TYPES,
       themes: THEMES,
       countdownModes: COUNTDOWN_MODES,
@@ -213,44 +199,8 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
 
   app.get('/api/state', (req, res) => res.json(state()));
   app.get('/api/health', (req, res) => res.json({ ok: true, kiosk: { connected: kiosk.connected } }));
-
-  app.put('/api/url-template', (req, res) => {
-    const urlTemplate = typeof (req.body || {}).urlTemplate === 'string' ? req.body.urlTemplate.trim() : '';
-    if (!urlTemplate) return res.status(400).json({ error: 'urlTemplate is required' });
-    config.urlTemplate = urlTemplate;
-    if (!persist()) return res.status(500).json({ error: 'failed to save config' });
-    res.json({ urlTemplate: config.urlTemplate });
-  });
-
-  // Save panel settings: URL template, default display type, default theme.
   app.put('/api/settings', (req, res) => {
     const body = req.body || {};
-    if (body.urlTemplate !== undefined) {
-      const urlTemplate = typeof body.urlTemplate === 'string' ? body.urlTemplate.trim() : '';
-      if (!urlTemplate) return res.status(400).json({ error: 'urlTemplate cannot be empty' });
-      config.urlTemplate = urlTemplate;
-    }
-    if (body.defaultDisplayType !== undefined) {
-      const value = body.defaultDisplayType === null ? null : String(body.defaultDisplayType);
-      if (value !== null && !DISPLAY_TYPES.includes(value)) {
-        return res.status(400).json({ error: `unknown display type "${value}"` });
-      }
-      config.defaultDisplayType = value;
-    }
-    if (body.defaultTheme !== undefined) {
-      const value = body.defaultTheme;
-      if (value !== null && value !== 'light' && value !== 'dark') {
-        return res.status(400).json({ error: 'defaultTheme must be "light", "dark" or null' });
-      }
-      config.defaultTheme = value;
-    }
-    if (body.defaultCountdownMode !== undefined) {
-      const value = body.defaultCountdownMode === null ? null : String(body.defaultCountdownMode);
-      if (value !== null && !COUNTDOWN_MODES.includes(value)) {
-        return res.status(400).json({ error: `unknown countdown mode "${value}"` });
-      }
-      config.defaultCountdownMode = value;
-    }
     if (body.tvAutoOn !== undefined) {
       config.tv.autoOn = !!body.tvAutoOn;
     }
@@ -410,30 +360,6 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     res.json({ ok: true });
   });
 
-  // Apply the saved defaults to the kiosk's current live page (no selection
-  // needed). Best-effort per setting.
-  app.post('/api/kiosk/settings/apply', async (req, res) => {
-    const applied = { displayType: null, theme: null, countdownMode: null };
-    try {
-      if (config.defaultDisplayType) {
-        await kiosk.setDisplayType(config.defaultDisplayType);
-        applied.displayType = config.defaultDisplayType;
-      }
-      if (config.defaultTheme) {
-        await kiosk.setTheme(config.defaultTheme);
-        applied.theme = config.defaultTheme;
-      }
-      if (config.defaultCountdownMode) {
-        await kiosk.setCountdownMode(config.defaultCountdownMode);
-        applied.countdownMode = config.defaultCountdownMode;
-      }
-      res.json({ ok: true, applied });
-    } catch (err) {
-      logger.error(`[kiosk] apply settings failed: ${err.message}`);
-      res.status(502).json({ error: err.message, applied });
-    }
-  });
-
   app.post('/api/services', (req, res) => {
     const body = req.body || {};
     const serviceId = typeof body.serviceId === 'string' ? body.serviceId.trim() : '';
@@ -497,112 +423,6 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     }
     if (!persist()) return res.status(500).json({ error: 'failed to save config' });
     res.json({ ok: true });
-  });
-
-  // Select a service: record it as active and navigate the kiosk tab there.
-  // If the kiosk is unreachable we still record the selection so that the
-  // next connection self-heals, and report 502 so the UI can warn.
-  app.post('/api/select', async (req, res) => {
-    const service = findService((req.body || {}).id);
-    if (!service) return res.status(404).json({ error: 'service not found' });
-    const url = buildUrl(config.urlTemplate, service);
-    const displayTypeValue = service.displayType || config.defaultDisplayType;
-    const applyDisplayType = !!displayTypeValue;
-    const applyTheme = !!config.defaultTheme;
-    const countdownModeValue = service.countdownMode || config.defaultCountdownMode;
-    const applyCountdownMode = !!countdownModeValue;
-    const needsDesktop = applyDisplayType || applyTheme || applyCountdownMode;
-
-    try {
-      // The layout/theme controls only render at a desktop viewport. Emulate
-      // one BEFORE navigating so the TV never shows the emulated (zoomed)
-      // view — it lands inside the loading screen instead.
-      if (needsDesktop) await kiosk.setDeviceMetrics(1920, 1080);
-      const result = await kiosk.navigate(url);
-      if (needsDesktop && result.skipped) {
-        // The tab was already on this URL (loaded at its native viewport, so
-        // no controller controls). Reload it so it re-renders at the desktop
-        // viewport we just emulated.
-        await kiosk.reload();
-      }
-      timer.close();
-      config.activeServiceId = service.id;
-      if (!persist()) return res.status(500).json({ error: 'failed to save config' });
-
-      // Apply the display type (per-service override, else the saved default),
-      // the default theme, and the countdown mode. Best-effort — never blocks
-      // the selection.
-      let displayType = null;
-      if (applyDisplayType) {
-        try {
-          await kiosk.setDisplayType(displayTypeValue, { emulate: false, restoreViewport: false });
-          displayType = { value: displayTypeValue, applied: true, source: service.displayType ? 'service' : 'default' };
-        } catch (err) {
-          logger.warn(`[kiosk] display type "${displayTypeValue}" not applied: ${err.message}`);
-          displayType = { value: displayTypeValue, applied: false, error: err.message };
-        }
-      }
-      if (applyTheme) {
-        try {
-          await kiosk.setTheme(config.defaultTheme, { emulate: false, restoreViewport: false });
-        } catch (err) {
-          logger.warn(`[kiosk] theme "${config.defaultTheme}" not applied: ${err.message}`);
-        }
-      }
-      let countdownMode = null;
-      if (applyCountdownMode) {
-        try {
-          await kiosk.setCountdownMode(countdownModeValue, { emulate: false, restoreViewport: false });
-          countdownMode = { value: countdownModeValue, applied: true, source: service.countdownMode ? 'service' : 'default' };
-        } catch (err) {
-          logger.warn(`[kiosk] countdown mode "${countdownModeValue}" not applied: ${err.message}`);
-          countdownMode = { value: countdownModeValue, applied: false, error: err.message };
-        }
-      }
-      res.json({ ok: true, url, activeServiceId: service.id, skipped: result.skipped, displayType, countdownMode });
-    } catch (err) {
-      timer.close();
-      config.activeServiceId = service.id;
-      persist();
-      res.status(502).json({
-        error: 'kiosk unreachable',
-        detail: err.message,
-        url,
-        activeServiceId: service.id,
-      });
-    } finally {
-      if (needsDesktop) {
-        try { await kiosk.clearDeviceMetrics(); } catch { /* kiosk may be down */ }
-      }
-    }
-  });
-
-  // Set the kiosk's current live page display type directly (used by the
-  // panel's remote-control section to experiment without editing a service).
-  app.post('/api/kiosk/display-type', async (req, res) => {
-    const value = (req.body || {}).value;
-    if (!value) return res.status(400).json({ error: 'value is required' });
-    try {
-      await kiosk.setDisplayType(value);
-      res.json({ ok: true, value });
-    } catch (err) {
-      logger.error(`[kiosk] set display type failed: ${err.message}`);
-      res.status(502).json({ error: err.message });
-    }
-  });
-
-  // Set the kiosk's current live page countdown mode directly (used to
-  // experiment on the running page without editing a service).
-  app.post('/api/kiosk/countdown', async (req, res) => {
-    const value = (req.body || {}).value;
-    if (!value) return res.status(400).json({ error: 'value is required' });
-    try {
-      await kiosk.setCountdownMode(value);
-      res.json({ ok: true, value });
-    } catch (err) {
-      logger.error(`[kiosk] set countdown mode failed: ${err.message}`);
-      res.status(502).json({ error: err.message });
-    }
   });
 
   app.post('/api/deselect', async (req, res) => {
@@ -726,119 +546,6 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     }
   });
 
-  // --- Remote control of the kiosk tab (screencast + input forwarding) ---
-  // Used for the one-time PCO login from a phone: the panel streams the kiosk
-  // tab and forwards taps/keystrokes, so the session cookie lands in the
-  // kiosk's own Chromium profile. These routes sit behind requireAuth, so LAN
-  // clients must be logged in (loopback stays exempt for the kiosk window).
-  const sseClients = new Set();
-  let remoteActive = false;
-  let lastFrameMeta = null;
-
-  kiosk.on('frame', (params) => {
-    lastFrameMeta = params.metadata || lastFrameMeta;
-    const payload = `data: ${JSON.stringify({ data: params.data, meta: params.metadata })}\n\n`;
-    for (const client of sseClients) client.write(payload);
-  });
-
-  // Map a point in the screencast frame (device pixels of the JPEG) to CSS
-  // page coordinates for Input.dispatchMouseEvent.
-  function frameToPage(x, y) {
-    const meta = lastFrameMeta || {};
-    const scale = meta.pageScaleFactor || 1;
-    return {
-      x: (x - (meta.offsetX || 0)) / scale + (meta.scrollOffsetX || 0),
-      y: (y - (meta.offsetY || 0)) / scale + (meta.scrollOffsetY || 0),
-    };
-  }
-
-  // keyCode matches what KioskDriver.key() forwards as windowsVirtualKeyCode.
-  const KEYMAP = {
-    Enter: { key: 'Enter', code: 'Enter', text: '\r', keyCode: 13 },
-    Backspace: { key: 'Backspace', code: 'Backspace', keyCode: 8 },
-    Tab: { key: 'Tab', code: 'Tab', keyCode: 9 },
-    Escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
-  };
-
-  app.post('/api/remote/start', async (req, res) => {
-    const url = (req.body || {}).url;
-    try {
-      if (url) {
-        await kiosk.navigate(url);
-        // Let the renderer finish navigating/loading before asking Chrome for
-        // a screencast, otherwise Page.startScreencast fails with
-        // "Not attached to an active page".
-        await kiosk.waitForPageLoad();
-      }
-      await kiosk.startScreencast();
-      remoteActive = true;
-      res.json({ ok: true });
-    } catch (err) {
-      logger.error(`[remote] start failed: ${err.message}`);
-      res.status(502).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/remote/stop', async (req, res) => {
-    remoteActive = false;
-    await kiosk.stopScreencast();
-    lastFrameMeta = null;
-    for (const client of sseClients) client.end();
-    sseClients.clear();
-    res.json({ ok: true });
-  });
-
-  app.post('/api/remote/input', async (req, res) => {
-    const body = req.body || {};
-    try {
-      if (body.type === 'mouse') {
-        const p = frameToPage(Number(body.x) || 0, Number(body.y) || 0);
-        const ev = body.event; // move | down | up
-        const isDown = ev === 'down';
-        const isUp = ev === 'up';
-        const type = isDown ? 'mousePressed' : isUp ? 'mouseReleased' : 'mouseMoved';
-        await kiosk.dispatchMouse({
-          type,
-          x: Math.round(p.x),
-          y: Math.round(p.y),
-          button: body.button || 'left',
-          buttons: isDown ? 1 : 0,
-          clickCount: isDown ? 1 : 1,
-        });
-      } else if (body.type === 'text' && typeof body.text === 'string') {
-        await kiosk.insertText(body.text);
-      } else if (body.type === 'key' && KEYMAP[body.key]) {
-        const spec = KEYMAP[body.key];
-        // Only the char event carries `text`; down/up get key identity + keyCode.
-        await kiosk.key({ type: 'rawKeyDown', key: spec.key, code: spec.code, keyCode: spec.keyCode });
-        if (spec.text !== undefined) {
-          await kiosk.key({ type: 'char', key: spec.key, code: spec.code, text: spec.text, keyCode: spec.keyCode });
-        }
-        await kiosk.key({ type: 'keyUp', key: spec.key, code: spec.code, keyCode: spec.keyCode });
-      } else {
-        return res.status(400).json({ error: 'unsupported input' });
-      }
-      res.json({ ok: true });
-    } catch (err) {
-      logger.error(`[remote] input failed: ${err.message}`);
-      res.status(502).json({ error: err.message });
-    }
-  });
-
-  // Server-Sent Events stream of screencast frames (one-way; inputs go over
-  // POST /api/remote/input).
-  app.get('/api/remote/stream', (req, res) => {
-    res.set({
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.flushHeaders();
-    res.write(`data: ${JSON.stringify({ connected: kiosk.connected, active: remoteActive })}\n\n`);
-    sseClients.add(res);
-    req.on('close', () => sseClients.delete(res));
-  });
 
   // --- Background scheduler (auto-on + daily reboot) ---
   let scheduler = null;

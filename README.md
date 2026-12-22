@@ -26,94 +26,25 @@ the same LAN. The kiosk clock should be set correctly.
    service, then **Load plan**. Loading replaces the previous snapshot and
    displays the first item paused. The same controls work in a browser at
    `/timer.html`. To preview the TV open `/timer.html?tv` on the kiosk.
-5. Press **Start** or choose a future start under **Service times & display**.
-   For a scheduled countdown press **Next** at service start to begin the
-   first item. All starts share the plan's order. Headers are omitted.
-   Item transitions are manual. Overtime appears in red with a plus sign.
-   Back, Next and tapping an item restart its duration, keeping the current
-   play/pause state. Reset pauses at the original duration. Adjust the
-   warning threshold or hide the next title in display settings.
+5. Choose **Follow scheduled time** to run automatically. The first during-service
+   item starts at the selected time. Pre-service items count back from that
+   time. Each timed item begins when the previous one ends. The timer skips
+   excluded and untimed items and shows overtime after the last timed item.
+   Joining late goes straight to the current item. Pause, adjust, reset or
+   jump to take manual control. Choose the same time to rejoin the schedule.
+   Press **Start** instead for manual advancement from the beginning.
+   Adjust the warning threshold or hide the next title in display settings.
 
 The current plan and deadline are saved beside the config in a
-`.timer.json` file. Restarting the kiosk restores the timer. Selecting
-a Live service or showing the idle screen exits local mode and clears it.
+`.timer.json` file. Restarting restores the timer. Showing the idle screen clears it.
 Reload a plan to pick up edits. The Android app stores the kiosk address,
 not Planning Center credentials. To build a debug APK on Windows with JDK 17
 and Android SDK platform 34 and build tools 34.0.0, run
 `./android/build.ps1`. Output is `android/build/ServiceTimer.apk`.
 
-## Planning Center Live (legacy mode)
-
 **Platforms:** Linux (Debian/Ubuntu, Raspberry Pi, Orange Pi, x86 Mini PCs),
 [NixOS](docs/PLATFORMS.md#nixos-declarative-cagewayland), Windows, and macOS.
 See [docs/PLATFORMS.md](docs/PLATFORMS.md) for setup and feature differences.
-
----
-
-## How it works
-
-```mermaid
-flowchart LR
-  Phone["Phone / laptop<br/>control panel"]
-  Caddy["Caddy<br/>HTTPS :443"]
-  Server["Control server<br/>Express · 127.0.0.1:3001"]
-  Browser["Kiosk browser<br/>TV · CDP :9222"]
-
-  Phone -->|"HTTPS + login"| Caddy
-  Caddy -->|HTTP| Server
-  Server -->|"CDP Page.navigate"| Browser
-```
-
-> [!NOTE]
-> On Windows the Electron app serves HTTPS itself (no Caddy). On every
-> platform the TV tab is a **real top-level navigation** via the Chrome
-> DevTools Protocol — not an iframe — because Planning Center blocks embedding.
-
-| Piece | Role |
-| --- | --- |
-| **Control server** (`server/`) | Stores services + config; drives the kiosk over CDP |
-| **Control panel** (`public/`) | Mobile-friendly UI — one tap per service |
-| **Kiosk launcher** (`kiosk/`) | Chromium/Edge in kiosk mode with a persistent profile |
-| **Idle page** (`/nowplaying`) | What the TV shows when nothing is selected |
-
-### Why CDP instead of an iframe?
-
-Planning Center sends `X-Frame-Options` / CSP that block embedding. Navigating
-the real browser tab via CDP sidesteps that entirely.
-
-### Logging in to Planning Center
-
-The TV has no keyboard, so the panel includes a **remote control**: it streams
-the kiosk tab (screencast) and forwards taps/keystrokes. Tap **Start remote
-control**, log in once (including 2FA on your phone), and the session cookie
-lives in the kiosk's persistent profile across reboots.
-
-> [!TIP]
-> This is a one-time setup. Do not automate PCO credentials — use the real
-> login flow so 2FA/SSO work normally.
-
----
-
-## Quick start (development)
-
-Requires Node.js ≥ 18 and a Chromium-based browser.
-
-```bash
-npm install
-npm start                 # http://127.0.0.1:3001
-npm test                  # no browser or network needed
-```
-
-Simulate the kiosk in another terminal:
-
-```bash
-chromium --kiosk --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/kiosk-chromium" \
-  http://127.0.0.1:3001/nowplaying
-```
-
-Add a service in the panel, tap it, and the kiosk navigates to
-`https://services.planningcenteronline.com/live/<planId>`.
 
 ---
 
@@ -130,31 +61,11 @@ Full walkthrough: **[docs/SETUP.md](docs/SETUP.md)** · platform matrix:
 **[docs/PLATFORMS.md](docs/PLATFORMS.md)** · pilot checklist:
 **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**
 
-After install: create the admin account on first panel visit, do the one-time
-PCO login via remote control, then add services.
+Create the panel admin account, configure the API key and import services.
 
 ---
 
 ## Features
-
-### URL template & display
-
-Each service stores a PCO plan ID (`serviceId`) and optional `displayType`.
-The target URL comes from a configurable template (default):
-
-```text
-https://services.planningcenteronline.com/live/{serviceId}
-```
-
-Tokens: `{serviceId}`, `{displayType}`. Edit under **Settings**. Global
-defaults for display type, theme, and countdown mode apply on selection (or
-**Apply to kiosk now**); per-service display type and countdown mode override
-the defaults.
-
-Known display types: `Normal Layout` · `Countdown Full` · `Countdown Lower` ·
-`Lower Third` · `Fullscreen Overview`. Themes: `light` / `dark`. Countdown
-modes (how the countdown ends on the live page): `Full item length` ·
-`End item on time` · `End service on time`.
 
 ### TV power, auto-on, reboot
 
@@ -182,10 +93,7 @@ systemd: `/var/lib/kiosk/config.json`):
 
 ```json
 {
-  "urlTemplate": "https://services.planningcenteronline.com/live/{serviceId}",
   "activeServiceId": null,
-  "defaultDisplayType": null,
-  "defaultTheme": null,
   "tv": { "autoOn": false, "leadMinutes": 30 },
   "reboot": { "cron": null },
   "services": [
@@ -213,21 +121,15 @@ systemd: `/var/lib/kiosk/config.json`):
 | --- | --- | --- |
 | `GET` | `/api/state` | Full state |
 | `GET` | `/api/health` | Liveness + kiosk connection |
-| `PUT` | `/api/settings` | `{urlTemplate?, defaultDisplayType?, defaultTheme?, defaultCountdownMode?}` |
-| `POST` | `/api/kiosk/settings/apply` | Apply defaults to the current page |
-| `POST` | `/api/kiosk/display-type` | Set display type on the kiosk now |
-| `POST` | `/api/kiosk/countdown` | Set countdown mode on the kiosk now |
+| `PUT` | `/api/settings` | TV, reboot and update preferences |
 | `GET` / `POST` | `/api/tv/status` · `/on` · `/off` | HDMI-CEC TV power |
 | `POST` / `PUT` / `DELETE` | `/api/services` · `/:id` | Manage services |
-| `POST` | `/api/select` · `/api/deselect` | Switch TV / return to idle |
+| `GET` / `POST` | `/api/timer` | Current timer and revision-checked commands |
+| `POST` | `/api/deselect` | Return to idle |
 | `GET` / `PUT` / `POST` | `/api/pco/*` | Status, key, plans, import |
 | `GET` / `POST` | `/api/wifi/*` | Status, scan, connect (SBCs) |
 | `GET` | `/api/update/progress` | Update progress (public across restarts) |
-| `POST` / `GET` | `/api/remote/*` | Screencast start/stop/input + SSE stream |
 
-`POST /api/select` returns `skipped: true` when already on that URL, and `502`
-when the kiosk is unreachable (selection is still saved; the TV catches up on
-reconnect).
 
 </details>
 
@@ -274,7 +176,7 @@ to the release for a manual reinstall. NixOS: bump the flake input and
   log in.
 - The control user is unprivileged; sudo is limited to reboot (+ update on
   Linux).
-- Remote control and the optional PCO API key stay on the trusted LAN; prefer
+- Keep the panel on a trusted LAN. Prefer
   `KIOSK_PCO_API_KEY` over storing the key in config when possible.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full pre-flight checklist.

@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULT_TEMPLATE = 'https://services.planningcenteronline.com/live/{serviceId}';
+const DEFAULT_TEMPLATE = '/timer.html?tv';
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));

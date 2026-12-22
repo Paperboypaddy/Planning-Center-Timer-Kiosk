@@ -180,11 +180,28 @@ async function resolveServiceTypeId(planId, { apiKey, signal } = {}) {
 }
 
 async function listItems(plan, type, opts) {
-  const rows = await pagingGet(`/service_types/${type}/plans/${plan}/items`, opts);
-  return rows.map(row => row.attributes)
+  const rows = [];
+  const exclusions = new Map();
+  for (let offset = 0; ; offset += 100) {
+    const page = await pcoFetch(`/service_types/${type}/plans/${plan}/items?include=item_times&per_page=100&offset=${offset}`, opts);
+    rows.push(...page.data);
+    for (const time of page.included || []) {
+      if (time.type !== 'ItemTime' || !time.attributes.exclude) continue;
+      const id = time.relationships.item.data.id;
+      if (!exclusions.has(id)) exclusions.set(id, []);
+      exclusions.get(id).push(time.relationships.plan_time.data.id);
+    }
+    if (!page.meta?.next) break;
+    if (!page.data.length || offset >= 9900) throw new PcoError('Unable to read the full service order');
+  }
+  return rows.map(row => ({ ...row.attributes, excluded: exclusions.get(row.id) }))
     .filter(a => a.item_type !== 'header')
     .sort((a,b) => a.sequence - b.sequence)
-    .map(a => ({ title: a.title || 'Untitled', seconds: Math.max(0, Number(a.length) || 0) }));
+    .map(a => ({
+      title: a.title || 'Untitled', seconds: Math.max(0, Number(a.length) || 0),
+      ...(a.service_position === 'pre' && { pre: true }),
+      ...(a.excluded && { excluded: a.excluded })
+    }));
 }
 
 module.exports = { listItems, PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };

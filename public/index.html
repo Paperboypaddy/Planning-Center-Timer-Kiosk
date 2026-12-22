@@ -11,7 +11,7 @@
 <header>
   <div class="brand">
     <h1>Kiosk Control</h1>
-    <span class="tagline">Planning Center countdown</span>
+    <span class="tagline">Local service timer</span>
   </div>
   <div class="header-actions">
     <button id="logout" class="btn btn-ghost hidden">Log out</button>
@@ -40,7 +40,7 @@
   <a class="btn btn-primary btn-block" href="/timer.html">Open local timer</a>
   <section>
     <div class="section-head">
-      <h2>Planning Center Live</h2>
+      <h2>Saved services</h2>
       <button id="add-service" class="btn btn-primary">+ Add service</button>
     </div>
     <div id="service-grid" class="grid"></div>
@@ -51,29 +51,6 @@
     <div class="section-head">
       <h2>Settings</h2>
     </div>
-    <label for="url-template">URL template</label>
-    <input id="url-template" type="text" spellcheck="false" autocomplete="off">
-    <p class="hint">The PCO plan ID replaces <code>{serviceId}</code>. The optional <code>{displayType}</code> token is replaced with each service's display type.</p>
-
-    <label for="default-display-type">Default display type</label>
-    <select id="default-display-type">
-      <option value="">(PCO default)</option>
-    </select>
-    <p class="hint">Applied to every service you load. Per-service display types override it.</p>
-
-    <label for="default-theme">Default theme</label>
-    <select id="default-theme">
-      <option value="">(don't change)</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
-    <p class="hint">Applied to every service you load, using the toggle on the PCO live page.</p>
-
-    <label for="default-countdown-mode">Default countdown mode</label>
-    <select id="default-countdown-mode">
-      <option value="">(PCO default)</option>
-    </select>
-    <p class="hint">How the countdown ends on the PCO live page. Per-service countdown modes override it.</p>
 
     <div id="panel-password-form">
       <label for="panel-current">Current password</label>
@@ -83,12 +60,6 @@
       <button id="save-panel-password" class="btn btn-ghost">Change password</button>
       <div id="panel-password-msg" class="msg" role="status"></div>
     </div>
-
-    <div class="settings-actions">
-      <button id="apply-kiosk-settings" class="btn btn-ghost">Apply to kiosk now</button>
-      <button id="save-template" class="btn btn-primary">Save settings</button>
-    </div>
-    <div id="save-template-msg" class="msg" role="status"></div>
   </section>
 
   <section class="settings">
@@ -110,22 +81,6 @@
     </div>
   </section>
 
-  <section class="settings">
-    <div class="section-head">
-      <h2>Kiosk remote control</h2>
-    </div>
-    <p class="hint">Stream the kiosk browser and drive it from here — use it for the one-time Planning Center login. The session cookie is saved in the kiosk's own browser profile, so it survives reboots.</p>
-    <div class="remote-actions">
-      <button id="remote-start" class="btn btn-primary">Start remote control</button>
-      <button id="remote-stop" class="btn btn-ghost">Stop</button>
-    </div>
-    <div id="remote-status" class="msg" role="status"></div>
-    <div id="remote-view" class="hidden">
-      <img id="kiosk-view" alt="kiosk screen">
-      <input id="kiosk-type" type="text" autocomplete="off" placeholder="Tap a field in the kiosk, then type here\u2026">
-      <p class="hint">Tap/drag the kiosk screen to click. Type in the bar to send keystrokes; Enter submits the form.</p>
-    </div>
-  </section>
 
   <section class="settings" id="tv-section">
     <div class="section-head">
@@ -227,7 +182,7 @@
     <div id="update-hint" class="hint hidden"></div>
   </section>
 
-  <p class="footer">Open <code>/nowplaying</code> on the TV's browser to see the current state.</p>
+  <p class="footer">Open <code>/timer.html?tv</code> on the TV's browser to see the current state.</p>
 </main>
 
 <dialog id="service-dialog">
@@ -237,14 +192,6 @@
     <input id="f-name" type="text" placeholder="e.g. Sunday 9am" autocomplete="off" required>
     <label for="f-serviceid">PCO service/plan ID</label>
     <input id="f-serviceid" type="text" inputmode="numeric" placeholder="e.g. 90197325" autocomplete="off" required>
-    <label for="f-displaytype">Display type <em>(optional — set on the PCO live page)</em></label>
-    <select id="f-displaytype">
-      <option value="">(PCO default)</option>
-    </select>
-    <label for="f-countdownmode">Countdown mode <em>(optional — how the countdown ends)</em></label>
-    <select id="f-countdownmode">
-      <option value="">(PCO default)</option>
-    </select>
     <div class="dialog-actions">
       <button type="button" id="dialog-cancel" class="btn btn-ghost">Cancel</button>
       <button type="submit" class="btn btn-primary">Save</button>

@@ -4,7 +4,28 @@ const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const pco = require('./pco');
 
-function transition(state, { action, index, seconds, showNext, start }, now) {
+// The published start anchors the first in-service item. Recompute from
+// absolute timestamps so restarts and late joins never stretch the schedule.
+function scheduled(state, now) {
+  if (!state.schedule) return state;
+  const time = state.times.find(t => t.id === state.schedule);
+  const items = state.order.filter(item => !item.excluded?.includes(time.id));
+  const pre = items.reduce((sum, item) => sum + (item.pre ? item.seconds : 0), 0);
+  let cursor = Date.parse(time.startsAt) - pre * 1000;
+  const starts = items.map(item => {
+    const start = cursor;
+    cursor += item.seconds * 1000;
+    return start;
+  });
+  let index = -1;
+  for (let i = 0; i < items.length && starts[i] <= now; i++) {
+    if (items[i].seconds) index = i;
+  }
+  const deadline = index < 0 ? starts[0] : starts[index] + items[index].seconds * 1000;
+  return { ...state, items, starts, index, deadline, remaining: deadline - now };
+}
+
+function transition(state, { action, index, seconds, showNext, start, timeId }, now) {
   const remaining = state.deadline == null ? state.remaining : state.deadline - now;
   switch (action) {
     case 'start':
@@ -32,18 +53,20 @@ function transition(state, { action, index, seconds, showNext, start }, now) {
         return { warning: seconds, showNext };
       }
       break;
-    case 'until':
-      if (state.times.some(t => t.startsAt === start) && Date.parse(start) > now) {
-        return { index: -1, deadline: Date.parse(start), remaining: Date.parse(start) - now };
-      }
+    case 'schedule': {
+      const time = state.times.find(t => t.id === timeId);
+      if (!time || !state.order || !Date.parse(time.startsAt)) break;
+      const view = scheduled({ ...state, schedule: timeId }, now);
+      if (view.items.some(item => item.seconds)) return { schedule: timeId };
       break;
+    }
   }
   return null;
 }
 
 module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, kiosk, activate }) {
   const file = configPath && configPath + '.timer.json';
-  const url = new URL('/timer.html?tv', kiosk.idleUrl).href;
+  const url = new URL('/timer.html?tv&v=2', kiosk.idleUrl).href;
   let state = { revision: randomUUID() };
   if (file && fs.existsSync(file)) state = JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -59,7 +82,9 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
     if (state.items) save({});
   }
   function send(res) {
-    res.set('Cache-Control', 'no-store').json({ ...state, now: Date.now(), connected: kiosk.connected });
+    const now = Date.now();
+    const { order, ...view } = scheduled(state, now);
+    res.set('Cache-Control', 'no-store').json({ ...view, canSchedule: !!order, now, connected: kiosk.connected });
   }
   app.get('/api/timer', (req, res) => send(res));
   app.post('/api/timer', async (req, res) => {
@@ -83,16 +108,21 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
         ]);
         if (!items.length) return res.status(422).json({ error: 'This plan has no items.' });
         if (stale() || findService(body.id)?.serviceId !== plan) return conflict();
-        save({ id: service.id, name: service.name, items, times: times.filter(t => Date.parse(t.startsAt)),
+        save({ id: service.id, name: service.name, items, order: items,
+          times: times.filter(t => Date.parse(t.startsAt)).sort((a,b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)),
           index: 0, remaining: items[0].seconds * 1000, deadline: null,
           warning: state.warning ?? 60, showNext: state.showNext ?? true });
         activate(service.id);
       } else {
         if (!state.items) return res.status(400).json({ error: 'Load a service first.' });
         if (body.action !== 'display') {
-          const change = transition(state, body, Date.now());
+          const now = Date.now();
+          const view = scheduled(state, now);
+          if (state.schedule && body.action !== 'schedule' && body.action !== 'settings' && body.indexAtClick !== view.index) return conflict();
+          const change = transition(view, body, now);
           if (!change) return res.status(400).json({ error: 'Invalid command or start time.' });
-          save({ ...state, ...change });
+          if (body.action === 'settings' || body.action === 'schedule') save({ ...state, ...change });
+          else save({ ...view, schedule: null, starts: null, ...change });
           return send(res);
         }
       }
@@ -106,3 +136,4 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
   return { url, active: () => !!state.items, close };
 };
 module.exports.transition = transition;
+module.exports.scheduled = scheduled;

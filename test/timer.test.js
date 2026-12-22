@@ -8,7 +8,7 @@ const http = require('node:http');
 const { once, EventEmitter } = require('node:events');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
-const { transition } = require('../server/timer');
+const { transition, scheduled } = require('../server/timer');
 
 test('deadline, overtime, adjustments, reset and scheduled start', () => {
   const s = { items: [{ seconds: 10 }, { seconds: 25 }], index: 0, remaining: 10000,
@@ -26,9 +26,18 @@ test('deadline, overtime, adjustments, reset and scheduled start', () => {
   run('reset', 22500);
   assert.equal(s.deadline, null);
   assert.equal(s.remaining, 25000);
-  run('until', 23000, { start:s.times[0].startsAt });
-  assert.equal(s.index, -1);
-  assert.equal(s.deadline, Date.parse(s.times[0].startsAt));
+});
+
+test('service start follows pre-roll, skips exclusions and untimed rows, then holds overtime', () => {
+  const start = Date.parse('2030-01-01T00:00:00Z');
+  const state = { times:[{ id:'a', startsAt:new Date(start).toISOString() }],
+    order:[{pre:true,seconds:360},{seconds:10},{seconds:5,excluded:['a']},{seconds:0},{seconds:20},{seconds:0}] };
+  Object.assign(state, transition(state, { action:'schedule', timeId:'a' }, start));
+  assert.equal(scheduled(state,start-361000).deadline,start-360000);
+  assert.equal(scheduled(state,start-1000).index,0);
+  assert.equal(scheduled(state,start).index,1);
+  assert.equal(scheduled(state,start+10000).index,3);
+  assert.equal(scheduled(state,start+35000).remaining,-5000);
 });
 
 test('import, operate offline, reject stale commands and recover on restart', async t => {
@@ -75,6 +84,6 @@ test('import, operate offline, reject stale commands and recover on restart', as
   assert.equal((await post(plan.revision, 'pause')).status, 409);
   tv = null;
   await boot();
-  assert.match(tv, /timer\.html\?tv$/);
+  assert.match(tv, /timer\.html\?tv&v=2$/);
   assert.equal((await (await fetch(url)).json()).deadline, running.deadline);
 });

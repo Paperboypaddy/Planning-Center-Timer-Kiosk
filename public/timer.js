@@ -22,7 +22,7 @@ function tick() {
 }
 
 function update(data) {
-  const changed = state?.revision !== data.revision;
+  const changed = state?.revision !== data.revision || state?.index !== data.index;
   state = data;
   received = performance.now();
   if (!changed) return;
@@ -31,8 +31,9 @@ function update(data) {
     return;
   }
   const { index, items, deadline } = data;
+  if (!tv && !new URLSearchParams(location.search).has('service') && !el('service').dataset.edited && el('service').options.length) el('service').value = data.id;
   el('plan').textContent = data.name;
-  el('title').textContent = items[index]?.title ?? 'Service starts in';
+  el('title').textContent = items[index]?.title ?? (items[0].pre ? 'Pre-service starts in' : 'Service starts in');
   el('up').textContent = data.showNext && items[index + 1] ? 'Next Â· ' + items[index + 1].title : '';
   tick();
   if (tv) return;
@@ -43,11 +44,15 @@ function update(data) {
   el('play').textContent = deadline == null ? 'Start' : 'Pause';
   el('warning').value = data.warning;
   el('showNext').checked = data.showNext;
+  el('mode').textContent = !data.canSchedule ? 'Reload the plan to import scheduled times.' :
+    data.schedule ? 'Following the clock. Pause, adjust or jump to take manual control.' :
+    'Manual control. Choose a start to follow the clock automatically. Untimed items are skipped.';
   el('order').replaceChildren(...items.map((item, i) => {
     const button = document.createElement('button');
-    button.textContent = (i + 1) + '. ' + item.title;
+    const at = data.starts ? new Date(data.starts[i]).toLocaleTimeString() + ' · ' : '';
+    button.textContent = at + (item.pre ? 'Pre-service · ' : '') + item.title;
     const time = document.createElement('span');
-    time.textContent = format(item.seconds);
+    time.textContent = item.seconds ? format(item.seconds) : 'Untimed';
     button.append(time);
     if (i === index) button.className = 'current';
     button.onclick = () => command('jump', { index: i });
@@ -55,9 +60,15 @@ function update(data) {
   }));
   el('times').replaceChildren(...data.times.map(t => {
     const button = document.createElement('button');
-    button.textContent = 'Count down to ' + t.timeType + ' Â· ' + new Date(t.startsAt).toLocaleString();
-    button.disabled = Date.parse(t.startsAt) <= data.now;
-    button.onclick = () => command('until', { start: t.startsAt });
+    const when = new Date(t.startsAt).toLocaleString();
+    button.textContent = (data.schedule && data.schedule === t.id ? 'Following ' : 'Follow ') + t.timeType + ' · ' + when;
+    if (data.schedule === t.id) button.className = 'current';
+    button.disabled = !data.canSchedule || data.schedule === t.id;
+    button.onclick = () => {
+      if (confirm('Switch to automatic timing for ' + when + '? This replaces the current countdown.')) {
+        command('schedule', { timeId:t.id });
+      }
+    };
     return button;
   }));
 }
@@ -79,7 +90,7 @@ async function command(action, args) {
   epoch++;
   el('message').textContent = action === 'load' ? 'Loading serviceâ€¦' : '';
   try {
-    update(await request('timer', { action, revision:state.revision, ...args }));
+    update(await request('timer', { action, revision:state.revision, indexAtClick:state.index, ...args }));
     if (!state.connected) el('message').textContent = 'TV disconnected';
   } catch (err) {
     el('message').textContent = err.message;
@@ -103,8 +114,11 @@ async function poll() {
 if (!tv) {
   request('state').then(({ services }) => {
     for (const s of services) el('service').add(new Option(s.name, s.id));
+    const requested = new URLSearchParams(location.search).get('service') || state?.id;
+    if (services.some(s => s.id === requested)) el('service').value = requested;
     if (!services.length) el('message').textContent = 'Import a service in the kiosk panel first.';
   }).catch(err => el('message').textContent = err.message);
+  el('service').onchange = () => { el('service').dataset.edited = '1'; };
   el('load').onclick = () => {
     if (!state?.items || confirm('Replace the current timer with a fresh plan?')) command('load', { id:el('service').value });
   };
