@@ -18,7 +18,9 @@ public class MainActivity extends Activity {
         else connect(host);
     }
 
-    private void setup() {
+    private void setup() { setup(""); }
+
+    private void setup(String error) {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(48, 96, 48, 48);
@@ -26,13 +28,19 @@ public class MainActivity extends Activity {
         label.setText("Service Timer\n\nEnter the kiosk HTTPS hostname or IP address");
         label.setTextSize(20);
         form.addView(label);
+        if (!error.isEmpty()) {
+            TextView message = new TextView(this);
+            message.setText(error);
+            message.setPadding(0, 32, 0, 32);
+            form.addView(message);
+        }
         EditText field = new EditText(this);
         field.setSingleLine();
         field.setHint("kiosk.local");
         field.setText(getPreferences(0).getString("host", ""));
         form.addView(field);
         Button open = new Button(this);
-        open.setText("Connect");
+        open.setText(error.isEmpty() ? "Connect" : "Retry");
         open.setOnClickListener(v -> {
             String host = field.getText().toString().trim().replaceFirst("^https://", "").replaceFirst("/$", "");
             if (!host.matches("[A-Za-z0-9.-]+(:[0-9]{1,5})?")) {
@@ -53,6 +61,28 @@ public class MainActivity extends Activity {
         page.getSettings().setAllowFileAccess(false);
         page.setWebChromeClient(new WebChromeClient());
         page.setWebViewClient(new WebViewClient() {
+            private void fail(WebView view, String message) {
+                view.post(() -> {
+                    if (page != view) return;
+                    page = null;
+                    setup(message);
+                    view.destroy();
+                });
+            }
+
+            @Override public void onReceivedSslError(WebView view, SslErrorHandler handler,
+                    android.net.http.SslError error) {
+                handler.cancel();
+                fail(view, "Cannot verify the certificate for " + host +
+                    ". Check the address and the kiosk certificate.");
+            }
+
+            @Override public void onReceivedError(WebView view, WebResourceRequest request,
+                    WebResourceError error) {
+                if (request.isForMainFrame()) fail(view, "Could not connect to " + host +
+                    ". Check Wi-Fi and the kiosk address. " + error.getDescription());
+            }
+
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri dest = request.getUrl();
                 return !"https".equals(dest.getScheme()) || !host.equalsIgnoreCase(dest.getAuthority());

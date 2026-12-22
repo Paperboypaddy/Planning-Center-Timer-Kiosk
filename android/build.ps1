@@ -1,3 +1,4 @@
+param([string]$KioskCertificate, [string]$KioskHost)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $sdk = "$env:LOCALAPPDATA\Android\Sdk"
@@ -11,7 +12,18 @@ New-Item -ItemType Directory -Force build | Out-Null
 Invoke-BuildTool javac -source 8 -target 8 -classpath $jar -d build MainActivity.java
 $classPaths = (Get-ChildItem build/com -Recurse -Filter *.class).FullName
 Invoke-BuildTool "$tools\d8.bat" --lib $jar --min-api 26 --output build @classPaths
-Invoke-BuildTool "$tools\aapt.exe" package -f -M AndroidManifest.xml -S res -I $jar -F build/raw.apk
+$resources = 'res'
+if ($KioskCertificate) {
+  if ($KioskHost -notmatch '^[a-zA-Z0-9.-]+$') { throw 'Specify the kiosk hostname or IP' }
+  $resources = 'build/paired'
+  New-Item -ItemType Directory -Force "$resources/raw","$resources/xml" | Out-Null
+  $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path $KioskCertificate).Path)
+  [IO.File]::WriteAllBytes("$PSScriptRoot/build/paired/raw/kiosk.der", $cert.RawData)
+  $scope = "<domain-config><domain>$KioskHost</domain><trust-anchors><certificates src='@raw/kiosk'/></trust-anchors></domain-config>"
+  (Get-Content res/xml/network.xml -Raw).Replace('</network-security-config>', "$scope</network-security-config>") |
+    Set-Content "$resources/xml/network.xml" -Encoding utf8
+}
+Invoke-BuildTool "$tools\aapt.exe" package -f -M AndroidManifest.xml -S $resources -I $jar -F build/raw.apk
 Push-Location build
 try {
   Invoke-BuildTool "$tools\aapt.exe" add raw.apk classes.dex
