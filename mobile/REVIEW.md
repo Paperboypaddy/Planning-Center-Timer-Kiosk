@@ -57,3 +57,37 @@ The prior screenshot-reviewed manifest was compared with the final source. The c
 - Earlier native-storage integration and unsigned release builds preceded this UI redesign. Real-device LAN discovery, physical accessibility validation and production signing remain follow-up work.
 
 Astra redesign build-input manifest SHA-256: `b5b9e41eaccf9bdbb5df85f0861423735c3bb98cbf1ed91a8f0f688e4fcccf3a`. The owner approved the screenshot walkthrough for PR submission.
+
+## v0.6.0 operator enhancements
+
+The owner requested all 20 operator improvements and delegated UI/UX decisions to Astra. This is a mobile-only follow-up to PR #6 (`bf23fdd13788552d85777b57ffd623796d20c537`). The existing kiosk backend, Linux installer, web interface, CI workflows and Java reference remain unchanged.
+
+| Improvement | Implemented behavior and verification |
+| --- | --- |
+| Focus mode | Full-screen stage with essential transport controls; demo focus/exit widget test. |
+| Haptics | Confirmed timer-action, threshold and overtime signals with preference; core feedback test. |
+| Control lock | Local lock with intentional unlock confirmation; controller guard, widget and real-API regression tests. |
+| Quick adjustments | Configurable live ±1/2/5 minute actions, sequential revision-checked writes and conflict stop; demo ±15/30 seconds; core and real-API tests. |
+| Timeline | Timed service-order progress, estimated completion and current-item context; console and stage previews. |
+| Observer view | Local read-only preference enforced in UI and controller; core and widget tests. |
+| Home widgets | Native Android AppWidget and iOS WidgetKit extension, opt-in latest synced count/next-item snapshot with no session credentials; widget payload and native bridge tests. |
+| Onboarding | First-run guided discovery and symbol verification with optional demo; widget test. |
+| Demo | Separate in-memory API/discovery/storage, synthetic service plans, practice pairing, setup and playback; core and widget tests. |
+| Search/filter | Service name search and plan date/type filtering; widget tests select and import a filtered plan. |
+| Favorites | Saved kiosks starred and sorted first, persisted by local certificate ID; core and widget tests. |
+| Themes | Dark, light, AMOLED and system preference; settings test and light tablet preview. |
+| Landscape | Control desk optimized for wide phone and tablet, with timeline beside the countdown; layout widget tests/previews. |
+| Accessibility | Large-text layouts, status labels/icons, optional distinct palette, reduced motion and semantics; narrow Korean 2× text test. |
+| Connection quality | Actual kiosk round-trip latency and synchronization time, status indicator and retry; core and widget tests. |
+| Reconnection | Retain the timer during transient errors, backoff, rediscover pinned kiosk after repeated failure and revalidate on foreground; core and real-API tests. |
+| Biometric unlock | Native local-auth plugin with explicit enrollment/authentication, foreground lock and system-device-credential recovery; fake-auth gate and native plugin availability tests. |
+| Diagnostics | Local connection/discovery/pairing counts, last sync, latency and storage/widget status; credential-free core and UI tests. |
+| Adaptive polling | 800 ms running, 2 s paused, 4 s idle, bounded retry backoff and stop while backgrounded; core tests. |
+| Localization | English/Korean UI with local date/time formats, Korean widget metadata and source wording for service titles/unknown server messages; Korean large-text UI test. |
+
+The existing API only permits ±60-second adjustments. Subminute changes are consequently supported in demo mode only. Observer mode is local to the app, and widgets are cached and read-only (no background kiosk connection). The iOS extension uses an App Group; physical builds require the distribution owner's signing team to provision it. The Android home-screen widget was installed through the emulator launcher, received a real synthetic-kiosk snapshot, and visibly counted down from 01:59 to 01:55 while the Flutter app was backgrounded. The iOS WidgetKit extension was embedded and the native widget bridge verified. Physical biometric enrollment, LAN multicast, screen-reader testing, iOS widget-host rendering and owner signing remain device-pilot checks.
+
+Final verification: Flutter analysis clean; 28 automated unit/widget tests pass. Two Android API 36 and two iOS 27.2 integration cases pass against the unchanged Express server with synthetic data, including native preferences/widget bridge, live multi-step adjustment, local control lock, and foreground synchronization. Normal debug builds installed and launched on both simulators. Android APK signature passed and the iOS simulator app contains a v0.6.0 WidgetKit extension.
+
+
+Final v0.6.0 build-input source manifest SHA-256 `26ee9de8ff3f01a84b0a803373221b3c1b9e82dee6ac187b631b17f8f229e8dc`.

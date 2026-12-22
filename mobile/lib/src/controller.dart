@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'models.dart';
+import 'operator.dart';
 import 'platform.dart';
 
 enum Page { kiosks, login, timer }
@@ -21,7 +22,131 @@ class PairPrompt {
 }
 
 class TimerController extends ChangeNotifier {
-  TimerController(this.api, this.device);
+  TimerController(
+    this.api,
+    this.device, {
+    OperatorSettings? operatorSettings,
+    this.demoMode = false,
+  }) : operatorSettings = operatorSettings ?? OperatorSettings() {
+    this.operatorSettings.addListener(_operatorChanged);
+  }
+  final OperatorSettings operatorSettings;
+  final bool demoMode;
+  bool Function()? controlsRestricted;
+  DateTime? lastSynchronized;
+  Duration? roundTripTime;
+  int _failedPolls = 0;
+  bool? _discoveryAvailable;
+  bool _initialized = false;
+  bool _widgetWasEnabled = false;
+  bool _wasLocked = false;
+  bool _operatorActive = false;
+  bool _needsRevalidation = false;
+  int? _lastFeedbackBand;
+  String? _lastFeedbackItem;
+  bool get reconnecting =>
+      _needsRevalidation || _reconnectId != null || _failedPolls > 0;
+  ConnectionQuality get connectionQuality {
+    if (reconnecting) {
+      return _failedPolls >= 3 || page == Page.kiosks
+          ? ConnectionQuality.offline
+          : ConnectionQuality.reconnecting;
+    }
+    final latency = roundTripTime;
+    if (latency == null) return ConnectionQuality.unknown;
+    if (latency.inMilliseconds <= 150) return ConnectionQuality.excellent;
+    if (latency.inMilliseconds <= 500) return ConnectionQuality.good;
+    return ConnectionQuality.poor;
+  }
+
+  Map<String, Object?> get diagnostics => {
+    'quality': connectionQuality.name,
+    'lastSynchronized': lastSynchronized?.toIso8601String(),
+    'latencyMs': roundTripTime?.inMilliseconds,
+    'failedPolls': _failedPolls,
+    'pairedKiosks': saved.length,
+    'visibleKiosks': online.length,
+    'scanning': scanning,
+    'reconnecting': reconnecting,
+    'demo': demoMode,
+    'discoveryAvailable': _discoveryAvailable,
+    'widgetError': operatorSettings.widgetError,
+    'settingsError': operatorSettings.settingsError,
+  };
+
+  bool get _restricted =>
+      operatorSettings.controlsLocked ||
+      operatorSettings.observerMode ||
+      operatorSettings.locked ||
+      controlsRestricted?.call() == true;
+  bool get _available => !operatorSettings.locked && _active && !_disposed;
+
+  void _operatorChanged() {
+    if (_disposed) return;
+    final locked = operatorSettings.locked;
+    if (locked && !_wasLocked) {
+      _poll?.cancel();
+      _rescan?.cancel();
+      _scanTimeout?.cancel();
+      unawaited(device.stopDiscovery().catchError((_) {}));
+    } else if (!locked &&
+        _wasLocked &&
+        _initialized &&
+        _operatorActive &&
+        _active) {
+      unawaited(lifecycle(true));
+    }
+    _wasLocked = locked;
+    if (operatorSettings.widgetEnabled != _widgetWasEnabled) {
+      _widgetWasEnabled = operatorSettings.widgetEnabled;
+      _publishWidget();
+    }
+    notifyListeners();
+  }
+
+  void _publishWidget({bool clear = false, bool? connected}) {
+    if (demoMode || !_operatorActive) return;
+    unawaited(
+      operatorSettings.publishWidget(
+        clear ? null : timer,
+        connected:
+            connected ?? (_failedPolls == 0 && page == Page.timer && _active),
+        kioskName: selected?.name,
+        synchronizedAt: lastSynchronized,
+      ),
+    );
+  }
+
+  void _acceptTimer(Json data, {Duration? latency}) {
+    final current = TimerSnapshot(data);
+    timer = current;
+    lastSynchronized = DateTime.now();
+    if (latency != null) roundTripTime = latency;
+    _failedPolls = 0;
+    _needsRevalidation = false;
+    _reconnectId = null;
+    final remaining = current.remaining();
+    final band = remaining < 0
+        ? 2
+        : current.warning > 0 && remaining <= current.warning * 1000
+        ? 1
+        : 0;
+    final item =
+        '${selected?.id}:${current.name}:${current.index}:${current.title}';
+    if (_lastFeedbackItem == item &&
+        current.running &&
+        band > (_lastFeedbackBand ?? 0)) {
+      unawaited(
+        operatorSettings.feedback(
+          band == 2 ? OperatorFeedback.overtime : OperatorFeedback.warning,
+        ),
+      );
+    }
+    _lastFeedbackItem = item;
+    _lastFeedbackBand = band;
+    _publishWidget();
+  }
+
   final KioskApi api;
   final DevicePlatform device;
   final Map<String, Kiosk> online = {};
@@ -57,6 +182,11 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
+    if (_initialized) return;
+    _initialized = true;
+    _operatorActive = true;
+    await operatorSettings.initialize();
+    if (_disposed) return;
     try {
       for (final kiosk in await device.load()) {
         saved[kiosk.id] = kiosk;
@@ -75,10 +205,12 @@ class TimerController extends ChangeNotifier {
     _discovery = device.discoveries.listen(
       (event) {
         if (event['error'] != null) {
+          _discoveryAvailable = false;
           _notice(
             'Local discovery is unavailable. You can enter an address manually.',
           );
-        } else if (page == Page.kiosks && _active) {
+        } else if (page == Page.kiosks && _available) {
+          _discoveryAvailable = true;
           try {
             _enqueue(
               kioskAddress(event['address'] as String),
@@ -90,7 +222,16 @@ class TimerController extends ChangeNotifier {
       onError: (_) =>
           _notice('Local discovery is unavailable. Enter an address manually.'),
     );
-    await findKiosks();
+    if (!operatorSettings.locked) {
+      if (demoMode && saved.isNotEmpty) {
+        final entry = saved.values.first;
+        final kiosk = await api.inspect(entry.address, entry.name);
+        online[kiosk.id] = kiosk;
+        await select(kiosk);
+      } else {
+        await findKiosks();
+      }
+    }
   }
 
   Future<void> _save() {
@@ -132,6 +273,13 @@ class TimerController extends ChangeNotifier {
   Future<void> lifecycle(bool active) async {
     _active = active;
     if (!active) {
+      if (page == Page.timer) _needsRevalidation = true;
+      _publishWidget(connected: false);
+      notifyListeners();
+    }
+    _operatorActive = active;
+
+    if (!active) {
       _poll?.cancel();
       _rescan?.cancel();
       _scanTimeout?.cancel();
@@ -139,7 +287,7 @@ class TimerController extends ChangeNotifier {
       await device.keepAwake(false).catchError((_) {});
       return;
     }
-    if (_disposed) return;
+    if (_disposed || operatorSettings.locked) return;
     if (page == Page.kiosks && !busy) {
       await scan();
     }
@@ -155,6 +303,17 @@ class TimerController extends ChangeNotifier {
   }) async {
     _generation++;
     _reconnectId = reconnectId;
+    if (reconnectId == null) {
+      _needsRevalidation = false;
+      _failedPolls = 0;
+      roundTripTime = null;
+      lastSynchronized = null;
+      _lastFeedbackBand = null;
+      _lastFeedbackItem = null;
+      _publishWidget(clear: true);
+    } else {
+      _publishWidget(connected: false);
+    }
     _poll?.cancel();
     _rescan?.cancel();
     _scanTimeout?.cancel();
@@ -165,7 +324,7 @@ class TimerController extends ChangeNotifier {
     busy = false;
     _polling = false;
     if (!keepMessage) message = null;
-    if (_active) {
+    if (_available) {
       await scan();
     } else {
       notifyListeners();
@@ -173,7 +332,7 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> scan() async {
-    if (!_active || _disposed || page != Page.kiosks || busy) return;
+    if (!_available || page != Page.kiosks || busy) return;
     final stamp = ++_scanGeneration;
     _queue.clear();
     _seen.clear();
@@ -184,7 +343,9 @@ class TimerController extends ChangeNotifier {
     if (stamp != _scanGeneration || _disposed || page != Page.kiosks) return;
     try {
       await device.startDiscovery();
+      _discoveryAvailable = true;
     } catch (_) {
+      _discoveryAvailable = false;
       _notice('Discovery is unavailable. Enter an address manually.');
     }
     for (final kiosk in saved.values) {
@@ -194,7 +355,7 @@ class TimerController extends ChangeNotifier {
       _enqueue(entry.key, entry.value);
     }
     _rescan?.cancel();
-    _rescan = Timer(const Duration(seconds: 30), () {
+    _rescan = Timer(Duration(seconds: _reconnectId == null ? 30 : 4), () {
       if (page == Page.kiosks) unawaited(scan());
     });
     _scanTimeout?.cancel();
@@ -208,6 +369,7 @@ class TimerController extends ChangeNotifier {
   }
 
   void manualAddress(String text) {
+    if (!_available) return;
     try {
       final address = kioskAddress(text);
       if (_manualAddresses.length >= 16 &&
@@ -245,8 +407,7 @@ class TimerController extends ChangeNotifier {
     while (_probes < 3 &&
         _queue.isNotEmpty &&
         page == Page.kiosks &&
-        _active &&
-        !_disposed) {
+        _available) {
       final (address, name, manual) = _queue.removeFirst();
       final stamp = _scanGeneration;
       _probes++;
@@ -278,7 +439,6 @@ class TimerController extends ChangeNotifier {
           online[kiosk.id] = candidates.first;
           notifyListeners();
           if (_reconnectId == kiosk.id && !busy) {
-            _reconnectId = null;
             await select(online[kiosk.id]!);
           }
         } catch (_) {
@@ -299,7 +459,7 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<PairPrompt?> beginPair(Kiosk kiosk) async {
-    if (busy || _disposed) return null;
+    if (busy || !_available) return null;
     _poll?.cancel();
     _polling = false;
     final stamp = ++_generation;
@@ -390,7 +550,7 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> select(Kiosk kiosk) async {
-    if (busy || !saved.containsKey(kiosk.id)) return;
+    if (busy || !_available || !saved.containsKey(kiosk.id)) return;
     final entry = saved[kiosk.id]!;
     final candidates = <Uri, Kiosk>{
       kiosk.address: kiosk,
@@ -451,10 +611,16 @@ class TimerController extends ChangeNotifier {
         await _openTimer();
       } else {
         setupRequired = state['setupRequired'] == true;
+        _reconnectId = null;
+        _failedPolls = 0;
+        _needsRevalidation = false;
       }
     });
-    if (!verified && !_disposed && page == Page.login) {
-      await findKiosks(keepMessage: true);
+    if ((!verified ||
+            (_reconnectId != null && saved[kiosk.id]?.cookie != null)) &&
+        !_disposed &&
+        page == Page.login) {
+      await findKiosks(reconnectId: _reconnectId, keepMessage: true);
     }
   }
 
@@ -469,8 +635,10 @@ class TimerController extends ChangeNotifier {
   Future<void> _openTimer() async {
     final response = await _request('state');
     services = jsonList(response['services']);
-    timer = TimerSnapshot(await _request('timer'));
+    final elapsed = Stopwatch()..start();
+    final data = await _request('timer');
     page = Page.timer;
+    _acceptTimer(data, latency: elapsed.elapsed);
     unawaited(device.keepAwake(_active).catchError((_) {}));
   }
 
@@ -502,8 +670,13 @@ class TimerController extends ChangeNotifier {
         if (stamp == _generation) {
           page = Page.login;
           timer = null;
+          _needsRevalidation = false;
+          _failedPolls = 0;
+          _reconnectId = null;
+          _publishWidget(clear: true);
           setupRequired = false;
           unawaited(device.keepAwake(false).catchError((_) {}));
+          notifyListeners();
         }
       }
       rethrow;
@@ -511,7 +684,7 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> _action(Future<void> Function() action) async {
-    if (busy || _disposed) return;
+    if (busy || !_available) return;
     final stamp = ++_generation;
     _poll?.cancel();
     _polling = false;
@@ -536,30 +709,68 @@ class TimerController extends ChangeNotifier {
     }
   }
 
-  void _schedulePoll([Duration delay = const Duration(milliseconds: 800)]) {
+  Duration get nextPollDelay {
+    if (_failedPolls > 0) {
+      return Duration(seconds: [1, 2, 4, 8, 15][_failedPolls.clamp(1, 5) - 1]);
+    }
+    if (timer?.running == true) return const Duration(milliseconds: 800);
+    return timer?.items.isNotEmpty == true
+        ? const Duration(seconds: 2)
+        : const Duration(seconds: 4);
+  }
+
+  void _schedulePoll([Duration? delay]) {
     _poll?.cancel();
-    if (_active && !_disposed && page == Page.timer && !busy) {
-      _poll = Timer(delay, _pollOnce);
+    if (_available && page == Page.timer && !busy) {
+      _poll = Timer(delay ?? nextPollDelay, _pollOnce);
+    }
+  }
+
+  Future<void> retryConnection() async {
+    if (busy || !_available) return;
+    if (page == Page.kiosks) {
+      await scan();
+      return;
+    }
+    if (page == Page.timer) {
+      _poll?.cancel();
+      await _pollOnce();
     }
   }
 
   Future<void> _pollOnce() async {
-    if (_polling || busy || !_active || page != Page.timer) return;
+    if (_polling || busy || !_available || page != Page.timer) return;
     final stamp = _generation;
+    final elapsed = Stopwatch()..start();
     _polling = true;
     try {
       final data = await _request('timer');
       if (stamp == _generation) {
-        timer = TimerSnapshot(data);
+        final wasReconnecting = _failedPolls > 0;
+        _acceptTimer(data, latency: elapsed.elapsed);
+        if (wasReconnecting) message = null;
         notifyListeners();
       }
     } on ApiException catch (e) {
-      if (stamp == _generation) _notice(e.message);
+      if (stamp == _generation && page == Page.timer) {
+        _failedPolls++;
+        _publishWidget(connected: false);
+        if (_failedPolls >= 3) {
+          await findKiosks(reconnectId: selected?.id, keepMessage: true);
+        } else {
+          _notice(e.message);
+        }
+      }
     } catch (_) {
       if (stamp == _generation) {
-        final id = selected?.id;
+        _failedPolls++;
+        _publishWidget(connected: false);
         message = 'Connection lost. Looking for the kiosk…';
-        await findKiosks(reconnectId: id, keepMessage: true);
+        if (_failedPolls >= 3) {
+          await findKiosks(reconnectId: selected?.id, keepMessage: true);
+        } else {
+          notifyListeners();
+        }
       }
     } finally {
       if (stamp == _generation) {
@@ -569,14 +780,49 @@ class TimerController extends ChangeNotifier {
     }
   }
 
-  Future<void> command(String name, [Json args = const {}]) =>
-      _action(() async {
+  Future<void> command(String name, [Json args = const {}]) async {
+    if (_restricted || reconnecting) return;
+    await _action(() async {
+      final current = timer;
+      if (current == null || _restricted) return;
+      final data = await _request('timer', body: current.command(name, args));
+      _acceptTimer(data);
+      unawaited(operatorSettings.feedback(OperatorFeedback.command));
+    });
+  }
+
+  Future<void> adjustTime(int seconds) async {
+    final accepted = demoMode ? [15, 30, 60, 120, 300] : [60, 120, 300];
+    if (!accepted.contains(seconds.abs()) || _restricted || reconnecting) {
+      return;
+    }
+    if (demoMode || seconds.abs() == 60) {
+      await command('adjust', {'seconds': seconds});
+      return;
+    }
+    await _action(() async {
+      final original = timer;
+      if (original == null) return;
+      for (var step = 0; step < seconds.abs() ~/ 60; step++) {
         final current = timer;
-        if (current == null) return;
-        timer = TimerSnapshot(
-          await _request('timer', body: current.command(name, args)),
+        if (current == null ||
+            current.index != original.index ||
+            current.name != original.name ||
+            _restricted ||
+            !_available) {
+          return;
+        }
+        final data = await _request(
+          'timer',
+          body: current.command('adjust', {'seconds': seconds.sign * 60}),
         );
-      });
+        _acceptTimer(data);
+        notifyListeners();
+      }
+      unawaited(operatorSettings.feedback(OperatorFeedback.command));
+    });
+  }
+
   Future<void> refreshServices() => _action(() async {
     services = jsonList((await _request('state'))['services']);
   });
@@ -594,23 +840,41 @@ class TimerController extends ChangeNotifier {
     return result;
   }
 
-  Future<void> importPlan(String id) => _action(() async {
-    await _request(
-      'pco/import',
-      body: {
-        'planIds': [id],
-      },
-    );
-    services = jsonList((await _request('state'))['services']);
-  });
-  Future<void> idle() => _action(() async {
-    await _request('deselect', body: {});
-    timer = TimerSnapshot(await _request('timer'));
-  });
+  Future<void> importPlan(String id) async {
+    if (_restricted || reconnecting) return;
+    await _action(() async {
+      await _request(
+        'pco/import',
+        body: {
+          'planIds': [id],
+        },
+      );
+      services = jsonList((await _request('state'))['services']);
+    });
+  }
+
+  Future<void> idle() async {
+    if (_restricted || reconnecting) return;
+    await _action(() async {
+      await _request('deselect', body: {});
+      _acceptTimer(await _request('timer'));
+      unawaited(operatorSettings.feedback(OperatorFeedback.command));
+    });
+  }
+
+  Future<void> practicePairing() async {
+    if (!demoMode || busy || !_available) return;
+    if (selected != null && saved.containsKey(selected!.id)) await logout();
+    saved.clear();
+    await _save();
+    await findKiosks();
+  }
+
   Future<void> logout() => _action(() async {
     await _request('auth/logout', body: {});
     page = Page.login;
     timer = null;
+    _publishWidget(clear: true);
     setupRequired = false;
     unawaited(device.keepAwake(false).catchError((_) {}));
   });
@@ -619,6 +883,7 @@ class TimerController extends ChangeNotifier {
       error is ApiException ? error.message : fallback;
   @override
   void dispose() {
+    operatorSettings.removeListener(_operatorChanged);
     _disposed = true;
     _generation++;
     _scanGeneration++;

@@ -5,6 +5,7 @@ import 'package:servicetimer/main.dart';
 import 'package:servicetimer/src/api.dart';
 import 'package:servicetimer/src/controller.dart' as app;
 import 'package:servicetimer/src/models.dart';
+import 'package:servicetimer/src/operator.dart';
 import 'package:servicetimer/src/platform.dart';
 
 const address = String.fromEnvironment(
@@ -84,8 +85,12 @@ void main() {
     expect(controller.timer!.title, 'Welcome');
     await controller.command('start');
     expect(controller.timer!.running, true);
-    await controller.command('adjust', {'seconds': 60});
-    expect(controller.timer!.remaining(), greaterThan(100000));
+    await controller.adjustTime(120);
+    expect(controller.timer!.remaining(), greaterThan(160000));
+    await controller.operatorSettings.setControlsLocked(true);
+    await controller.command('pause');
+    expect(controller.timer!.running, true);
+    await controller.operatorSettings.setControlsLocked(false);
     await controller.command('pause');
     expect(controller.timer!.running, false);
     await controller.command('jump', {'index': 1});
@@ -99,7 +104,7 @@ void main() {
     expect(controller.message, isNull);
     await controller.lifecycle(false);
     await controller.lifecycle(true);
-    await tester.pump(const Duration(milliseconds: 100));
+    await waitUntil(tester, () => !controller.reconnecting);
     await controller.idle();
     expect(controller.timer!.items, isEmpty);
     await controller.logout();
@@ -113,5 +118,53 @@ void main() {
     expect((await device.load()).any((entry) => entry.id == kiosk.id), false);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
+  });
+  testWidgets('native operator preferences and home widget bridge', (
+    tester,
+  ) async {
+    final platform = OperatorPlatform();
+    final original = await platform.loadPreferences();
+    final settings = OperatorSettings(platform: platform);
+    await settings.initialize();
+    try {
+      await settings.setTheme(OperatorTheme.light);
+      await settings.setLocale('ko');
+      await settings.setAdjustmentSeconds(300);
+      await settings.setHaptics(false);
+      final restored = OperatorSettings(platform: platform);
+      await restored.initialize();
+      expect(restored.theme, OperatorTheme.light);
+      expect(restored.locale, 'ko');
+      expect(restored.adjustmentSeconds, 300);
+      expect(restored.haptics, false);
+      expect(await platform.biometricAvailable(), isA<bool>());
+      final timer = TimerSnapshot({
+        'name': 'Synthetic widget service',
+        'index': 0,
+        'now': 0,
+        'deadline': 120000,
+        'items': [
+          {'title': 'Synthetic countdown', 'seconds': 120},
+          {'title': 'Synthetic next item', 'seconds': 60},
+        ],
+      });
+      await restored.setWidgetEnabled(true);
+      await restored.publishWidget(
+        timer,
+        connected: true,
+        kioskName: 'Synthetic kiosk',
+      );
+      expect(restored.widgetError, false);
+      await restored.setWidgetEnabled(false);
+      await restored.publishWidget(
+        timer,
+        connected: true,
+        kioskName: 'Synthetic kiosk',
+      );
+      expect(restored.widgetError, false);
+    } finally {
+      await platform.writeWidget(null);
+      await platform.savePreferences(original);
+    }
   });
 }

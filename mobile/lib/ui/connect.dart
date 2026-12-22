@@ -8,76 +8,116 @@ class _Discovery extends StatelessWidget {
     final count = c.online.length;
     final newDevices = c.online.values.where((k) => !c.saved.containsKey(k.id));
     final empty = count == 0 && c.saved.isEmpty;
+    final savedKiosks = c.saved.values.toList();
+    final favorites = context.prefs.favoriteIds;
+    savedKiosks.sort((a, b) {
+      if (favorites.contains(a.id) == favorites.contains(b.id)) {
+        return a.name.compareTo(b.name);
+      }
+      return favorites.contains(a.id) ? -1 : 1;
+    });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (empty || MediaQuery.sizeOf(context).height >= 680)
           const _Spotlight(),
         const SizedBox(height: 16),
-        const _Heading(
-          'Choose a kiosk',
-          detail: 'Connect to the same Wi-Fi or local network as the TV.',
+        _Heading(
+          context.tr('Choose a kiosk'),
+          detail: context.tr(
+            c.demoMode
+                ? 'Select the practice kiosk to compare symbols with a simulated TV.'
+                : 'Connect to the same Wi-Fi or local network as the TV.',
+          ),
         ),
-        const SizedBox(height: 22),
+        if (!c.demoMode && !context.prefs.onboardingSeen && savedKiosks.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: _Option(
+              title: context.tr('Connection guide'),
+              icon: Icons.help_outline_rounded,
+              onTap: c.busy ? null : () => _guide(context, c),
+            ),
+          ),
+        const SizedBox(height: 14),
         Row(
           children: [
             Icon(
               c.scanning ? Icons.wifi_find_rounded : Icons.wifi_rounded,
               size: 21,
-              color: _accent,
+              color: context.accent,
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 count > 0
-                    ? '$count kiosk${count == 1 ? '' : 's'} online'
+                    ? context.korean
+                          ? '온라인 키오스크 $count대'
+                          : '$count kiosk${count == 1 ? '' : 's'} online'
                     : c.scanning
-                    ? 'Searching nearby…'
-                    : 'No kiosks online',
-                style: _type(15, color: _accent, weight: FontWeight.w600),
+                    ? context.tr('Searching nearby…')
+                    : context.tr('No kiosks online'),
+                style: _type(
+                  15,
+                  color: context.accent,
+                  weight: FontWeight.w600,
+                ),
               ),
             ),
             IconButton(
-              tooltip: 'Search again',
+              tooltip: context.tr('Search again'),
               onPressed: c.busy ? null : c.scan,
               icon: const Icon(Icons.refresh_rounded),
             ),
           ],
         ),
-        if (empty) ...[
-          const Divider(height: 1, color: _line),
+        if (empty && !c.demoMode) ...[
+          Divider(height: 1, color: context.line),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text(
               c.scanning
-                  ? 'Your kiosks will appear here. You can also connect by hostname or IP address.'
-                  : 'Make sure the kiosk is running and local network access is allowed. You can also enter its address below.',
-              style: _type(15, color: _muted, height: 1.45),
+                  ? context.tr(
+                      'Your kiosks will appear here. You can also connect by hostname or IP address.',
+                    )
+                  : context.tr(
+                      'Make sure the kiosk is running and local network access is allowed. You can also enter its address below.',
+                    ),
+              style: _type(15, color: context.muted, height: 1.45),
             ),
           ),
         ],
-        for (final saved in c.saved.values)
+        for (final saved in savedKiosks)
           _KioskRow(c, c.online[saved.id], saved),
         for (final kiosk in newDevices) _KioskRow(c, kiosk, null),
         if (!empty) const SizedBox(height: 10),
-        OutlinedButton.icon(
-          onPressed: c.busy
-              ? null
-              : () async {
-                  final address = await _sheet<String>(
-                    context,
-                    'Enter an address',
-                    const _Address(),
-                  );
-                  if (address != null &&
-                      context.mounted &&
-                      c.page == app.Page.kiosks) {
-                    c.manualAddress(address);
-                  }
-                },
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('Enter an address'),
-        ),
+        if (!c.demoMode)
+          OutlinedButton.icon(
+            onPressed: c.busy
+                ? null
+                : () async {
+                    final address = await _sheet<String>(
+                      context,
+                      'Enter an address',
+                      const _Address(),
+                    );
+                    if (address != null &&
+                        context.mounted &&
+                        c.page == app.Page.kiosks) {
+                      c.manualAddress(address);
+                    }
+                  },
+            icon: const Icon(Icons.add_rounded),
+            label: Text(context.tr('Enter an address')),
+          ),
+        if (!c.demoMode) ...[
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: c.busy ? null : context.session.toggleDemo,
+            icon: const Icon(Icons.play_circle_outline_rounded),
+            label: Text(context.tr('Try the demo')),
+          ),
+        ],
       ],
     );
   }
@@ -92,22 +132,23 @@ class _KioskRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final kiosk = device;
     final paired = saved;
+    final favorite = context.prefs.favoriteIds.contains(paired?.id);
     final name = _shortName(paired?.name ?? kiosk!.name);
     final host = kiosk?.address.authority;
     final status = kiosk == null
-        ? 'Offline'
+        ? context.tr('Offline')
         : paired == null
-        ? 'Tap to pair'
-        : 'Paired';
+        ? context.tr('Tap to pair')
+        : context.tr('Paired');
     final color = kiosk == null
-        ? _muted
+        ? context.muted
         : paired == null
-        ? _accent
-        : _mint;
+        ? context.accent
+        : context.mint;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
-        color: _panel,
+        color: context.panel,
         borderRadius: BorderRadius.circular(20),
         clipBehavior: Clip.antiAlias,
         child: Row(
@@ -123,7 +164,14 @@ class _KioskRow extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(16, 18, 8, 18),
                   child: Row(
                     children: [
-                      Icon(Icons.tv_rounded, size: 28, color: color),
+                      Icon(
+                        favorite ? Icons.star_rounded : Icons.tv_rounded,
+                        size: 28,
+                        color: favorite ? context.amber : color,
+                        semanticLabel: favorite
+                            ? context.tr('Favorite kiosk')
+                            : null,
+                      ),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
@@ -148,19 +196,24 @@ class _KioskRow extends StatelessWidget {
                         ),
                       ),
                       if (paired == null)
-                        const Icon(Icons.chevron_right_rounded, color: _muted),
+                        Icon(Icons.chevron_right_rounded, color: context.muted),
                     ],
                   ),
                 ),
               ),
             ),
-            if (paired != null)
+            if (paired != null && !c.demoMode)
               PopupMenuButton<String>(
-                tooltip: 'Kiosk options',
+                tooltip: context.tr('Kiosk options'),
                 enabled: !c.busy,
                 icon: const Icon(Icons.more_horiz_rounded),
-                color: _layer,
+                color: context.layer,
                 onSelected: (action) async {
+                  final prefs = context.prefs;
+                  if (action == 'favorite') {
+                    await context.prefs.toggleFavorite(paired.id);
+                    return;
+                  }
                   if (action == 'identify' && kiosk != null) {
                     await _pair(context, c, kiosk, identify: true);
                   }
@@ -168,23 +221,37 @@ class _KioskRow extends StatelessWidget {
                       context.mounted &&
                       await _confirm(
                         context,
-                        'Forget $name?',
+                        context.korean ? '$name 연결을 삭제할까요?' : 'Forget $name?',
                         'Remove this pairing and its session from this phone.',
                         action: 'Forget',
                         destructive: true,
                       )) {
                     await c.forget(paired.id);
+                    if (prefs.favoriteIds.contains(paired.id)) {
+                      await prefs.toggleFavorite(paired.id);
+                    }
                   }
                 },
                 itemBuilder: (_) => [
-                  if (kiosk != null)
-                    const PopupMenuItem(
-                      value: 'identify',
-                      child: Text('Identify TV'),
+                  PopupMenuItem(
+                    value: 'favorite',
+                    child: Text(
+                      context.tr(
+                        favorite ? 'Remove favorite' : 'Add to favorites',
+                      ),
                     ),
-                  const PopupMenuItem(
+                  ),
+                  if (kiosk != null && !context.restricted)
+                    PopupMenuItem(
+                      value: 'identify',
+                      child: Text(context.tr('Identify TV')),
+                    ),
+                  PopupMenuItem(
                     value: 'forget',
-                    child: Text('Forget kiosk', style: TextStyle(color: _rose)),
+                    child: Text(
+                      context.tr('Forget kiosk'),
+                      style: TextStyle(color: context.rose),
+                    ),
                   ),
                 ],
               ),
@@ -215,7 +282,9 @@ class _AddressState extends State<_Address> {
       kioskAddress(field.text);
     } on FormatException {
       setState(
-        () => error = 'Enter a hostname or IP address, with an optional port.',
+        () => error = context.tr(
+          'Enter a hostname or IP address, with an optional port.',
+        ),
       );
       return;
     }
@@ -235,15 +304,17 @@ class _AddressState extends State<_Address> {
         textInputAction: TextInputAction.go,
         onSubmitted: (_) => submit(),
         decoration: InputDecoration(
-          fillColor: _ink,
-          labelText: 'Hostname or IP',
+          fillColor: context.ink,
+          labelText: context.tr('Hostname or IP'),
           hintText: 'kiosk.local',
-          helperText: 'For example, 192.168.1.50 or kiosk.local:8443',
+          helperText: context.tr(
+            'For example, 192.168.1.50 or kiosk.local:8443',
+          ),
           errorText: error,
         ),
       ),
       const SizedBox(height: 20),
-      FilledButton(onPressed: submit, child: const Text('Connect')),
+      FilledButton(onPressed: submit, child: Text(context.tr('Connect'))),
     ],
   );
 }
@@ -260,8 +331,11 @@ Future<void> _pair(
       context.mounted &&
       await showDialog<bool>(
             context: context,
+            animationStyle: MediaQuery.disableAnimationsOf(context)
+                ? AnimationStyle.noAnimation
+                : null,
             barrierDismissible: false,
-            builder: (_) => _Match(prompt),
+            builder: (_) => _Match(prompt, demo: c.demoMode),
           ) ==
           true;
   await c.finishPair(
@@ -272,7 +346,8 @@ Future<void> _pair(
 }
 
 class _Match extends StatefulWidget {
-  const _Match(this.prompt);
+  const _Match(this.prompt, {required this.demo});
+  final bool demo;
   final app.PairPrompt prompt;
   @override
   State<_Match> createState() => _MatchState();
@@ -311,19 +386,52 @@ class _MatchState extends State<_Match> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _Heading(
-              'Match the TV',
-              detail: 'Check the bottom-right corner of the TV. Continue only if all five symbols match in order.',
+            _Heading(
+              context.tr('Match the TV'),
+              detail: context.tr(
+                widget.demo
+                    ? 'Compare the practice TV with your phone. Confirm only if all five symbols match in order.'
+                    : 'Check the bottom-right corner of the TV. Continue only if all five symbols match in order.',
+              ),
             ),
             const SizedBox(height: 22),
+            if (widget.demo) ...[
+              Text(
+                context.tr('Practice TV'),
+                style: _type(14, color: context.muted),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                decoration: BoxDecoration(
+                  border: Border.all(color: context.accent, width: 2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.all(12),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    prompt.symbols,
+                    style: const TextStyle(fontSize: 32),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                context.tr('This phone'),
+                style: _type(14, color: context.muted),
+              ),
+              const SizedBox(height: 8),
+            ],
             Container(
               decoration: BoxDecoration(
-                color: _ink,
+                color: context.ink,
                 borderRadius: BorderRadius.circular(16),
               ),
               padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 10),
               child: Semantics(
-                label: 'Pairing symbols: ${prompt.symbols}',
+                label: context.korean
+                    ? '페어링 기호 ${prompt.symbols}'
+                    : 'Pairing symbols: ${prompt.symbols}',
                 excludeSemantics: true,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -340,18 +448,22 @@ class _MatchState extends State<_Match> {
                 Expanded(
                   child: LinearProgressIndicator(
                     value: prompt.seconds / 30,
-                    backgroundColor: _line,
-                    color: prompt.seconds < 6 ? _amber : _accent,
+                    backgroundColor: context.line,
+                    color: prompt.seconds < 6 ? context.amber : context.accent,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
                 const SizedBox(width: 16),
                 Text(
-                  '${prompt.seconds}s left',
-                  semanticsLabel: '${prompt.seconds} seconds left',
+                  context.korean
+                      ? '${prompt.seconds}초 남음'
+                      : '${prompt.seconds}s left',
+                  semanticsLabel: context.korean
+                      ? '${prompt.seconds}초 남음'
+                      : '${prompt.seconds} seconds left',
                   style: _type(
                     14,
-                    color: _muted,
+                    color: context.muted,
                   ).copyWith(fontFeatures: _digits),
                 ),
               ],
@@ -359,11 +471,11 @@ class _MatchState extends State<_Match> {
             const SizedBox(height: 24),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('They match'),
+              child: Text(context.tr('They match')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
           ],
         ),
@@ -399,6 +511,30 @@ class _LoginState extends State<_Login> {
   @override
   Widget build(BuildContext context) {
     final setup = widget.c.setupRequired;
+    if (widget.c.demoMode) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 28),
+          _Heading(
+            context.tr(setup ? 'Create administrator' : 'Sign in'),
+            detail: context.tr(
+              'Use the sample account to practice. Your own credentials stay private.',
+            ),
+          ),
+          const SizedBox(height: 22),
+          FilledButton.icon(
+            onPressed: widget.c.busy
+                ? null
+                : () => widget.c.login('demo-operator', 'practice-only'),
+            icon: const Icon(Icons.person_outline_rounded),
+            label: Text(
+              context.tr(setup ? 'Create demo account' : 'Sign in to demo'),
+            ),
+          ),
+        ],
+      );
+    }
     return AutofillGroup(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -410,10 +546,14 @@ class _LoginState extends State<_Login> {
           ),
           const SizedBox(height: 24),
           _Heading(
-            setup ? 'Create administrator' : 'Sign in',
+            setup ? context.tr('Create administrator') : context.tr('Sign in'),
             detail: setup
-                ? 'Set a username and password to manage this kiosk.'
-                : 'Use the account for this kiosk, separate from your Planning Center account.',
+                ? context.tr(
+                    'Set a username and password to manage this kiosk.',
+                  )
+                : context.tr(
+                    'Use the account for this kiosk, separate from your Planning Center account.',
+                  ),
           ),
           const SizedBox(height: 28),
           TextField(
@@ -421,9 +561,9 @@ class _LoginState extends State<_Login> {
             autofillHints: const [AutofillHints.username],
             autocorrect: false,
             textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: 'Username',
-              prefixIcon: Icon(Icons.person_outline_rounded),
+            decoration: InputDecoration(
+              labelText: context.tr('Username'),
+              prefixIcon: const Icon(Icons.person_outline_rounded),
             ),
           ),
           const SizedBox(height: 16),
@@ -438,10 +578,12 @@ class _LoginState extends State<_Login> {
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => submit(),
             decoration: InputDecoration(
-              labelText: 'Password',
+              labelText: context.tr('Password'),
               prefixIcon: const Icon(Icons.lock_outline_rounded),
               suffixIcon: IconButton(
-                tooltip: hidden ? 'Show password' : 'Hide password',
+                tooltip: hidden
+                    ? context.tr('Show password')
+                    : context.tr('Hide password'),
                 onPressed: () => setState(() => hidden = !hidden),
                 icon: Icon(
                   hidden
@@ -454,7 +596,9 @@ class _LoginState extends State<_Login> {
           const SizedBox(height: 24),
           FilledButton(
             onPressed: widget.c.busy ? null : submit,
-            child: Text(setup ? 'Create account' : 'Sign in'),
+            child: Text(
+              setup ? context.tr('Create account') : context.tr('Sign in'),
+            ),
           ),
         ],
       ),
@@ -468,27 +612,32 @@ class _Spotlight extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: MediaQuery.sizeOf(context).height < 680 ? 100 : 164,
-    child: const FittedBox(
-      child: CustomPaint(size: Size(340, 164), painter: _SpotlightPainter()),
+    child: FittedBox(
+      child: CustomPaint(
+        size: const Size(340, 164),
+        painter: _SpotlightPainter(context.palette),
+      ),
     ),
   );
 }
 
 class _SpotlightPainter extends CustomPainter {
-  const _SpotlightPainter();
+  const _SpotlightPainter(this.palette);
+  final ColorScheme palette;
   @override
   void paint(Canvas canvas, Size size) {
     const center = Offset(170, 82);
     canvas.drawRect(
       Offset.zero & size,
       Paint()
-        ..shader = const RadialGradient(colors: [Color(0xff363969), _ink])
-            .createShader(Rect.fromCircle(center: center, radius: 82)),
+        ..shader = RadialGradient(
+          colors: [palette.surfaceContainerHighest, palette.surface],
+        ).createShader(Rect.fromCircle(center: center, radius: 82)),
     );
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2
-      ..color = _line;
+      ..color = palette.outlineVariant;
     for (final r in [104.0, 131.0, 159.0]) {
       canvas.drawOval(
         Rect.fromCenter(center: center, width: r * 2, height: r),
@@ -503,7 +652,7 @@ class _SpotlightPainter extends CustomPainter {
       canvas.drawCircle(
         point,
         3,
-        Paint()..color = point.dx < 50 ? _mint : _accent,
+        Paint()..color = point.dx < 50 ? palette.secondary : palette.primary,
       );
     }
     void slab(
@@ -528,20 +677,20 @@ class _SpotlightPainter extends CustomPainter {
       );
     }
 
-    slab(153, 110, 18, 19, 2, _line, _accent);
-    slab(133, 128, 58, 2, 1, _accent, _accent);
-    slab(83, 20, 158, 95, 10, _ink, _accent);
+    slab(153, 110, 18, 19, 2, palette.outlineVariant, palette.primary);
+    slab(133, 128, 58, 2, 1, palette.primary, palette.primary);
+    slab(83, 20, 158, 95, 10, palette.surface, palette.primary);
     canvas.save();
     canvas.translate(139, 40);
-    const _MarkPainter().paint(canvas, const Size.square(46));
+    _MarkPainter(palette).paint(canvas, const Size.square(46));
     canvas.restore();
-    slab(114, 97, 96, 1, 1, _line, _line);
-    slab(114, 97, 58, 1, 1, _accent, _accent);
-    slab(218, 68, 45, 79, 9, _panel, _paper);
-    slab(232, 74, 17, 1, 1, _muted, _muted);
-    slab(227, 126, 27, 10, 5, _accent, _accent);
+    slab(114, 97, 96, 1, 1, palette.outlineVariant, palette.outlineVariant);
+    slab(114, 97, 58, 1, 1, palette.primary, palette.primary);
+    slab(218, 68, 45, 79, 9, palette.surfaceContainerHigh, palette.onSurface);
+    slab(232, 74, 17, 1, 1, palette.onSurfaceVariant, palette.onSurfaceVariant);
+    slab(227, 126, 27, 10, 5, palette.primary, palette.primary);
     final signal = Paint()
-      ..color = _mint
+      ..color = palette.secondary
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3;
@@ -554,9 +703,14 @@ class _SpotlightPainter extends CustomPainter {
         signal,
       );
     }
-    canvas.drawCircle(const Offset(240, 109), 2.2, Paint()..color = _mint);
+    canvas.drawCircle(
+      const Offset(240, 109),
+      2.2,
+      Paint()..color = palette.secondary,
+    );
   }
 
   @override
-  bool shouldRepaint(_SpotlightPainter oldDelegate) => false;
+  bool shouldRepaint(_SpotlightPainter oldDelegate) =>
+      oldDelegate.palette != palette;
 }

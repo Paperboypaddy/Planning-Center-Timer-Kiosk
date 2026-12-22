@@ -19,15 +19,15 @@ class _Option extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tone = destructive
-        ? _rose
+        ? context.rose
         : highlight
-        ? _mint
-        : _accent;
+        ? context.mint
+        : context.accent;
     final row = Semantics(
       button: true,
       enabled: onTap != null,
       child: Material(
-        color: highlight ? _layer : _panel,
+        color: highlight ? context.layer : context.panel,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -46,12 +46,14 @@ class _Option extends StatelessWidget {
                         title,
                         style: _type(
                           16,
-                          color: destructive || highlight ? tone : _paper,
+                          color: destructive || highlight
+                              ? tone
+                              : context.paper,
                           weight: FontWeight.w600,
                         ),
                       ),
                       if (detail != null)
-                        Text(detail!, style: _type(14, color: _muted)),
+                        Text(detail!, style: _type(14, color: context.muted)),
                     ],
                   ),
                 ),
@@ -59,7 +61,7 @@ class _Option extends StatelessWidget {
                 Icon(
                   highlight ? Icons.check_rounded : trailing,
                   size: 22,
-                  color: highlight ? tone : _muted,
+                  color: highlight ? tone : context.muted,
                 ),
               ],
             ),
@@ -76,6 +78,9 @@ Future<T?> _sheet<T>(
   String title,
   Widget body,
 ) => showModalBottomSheet<T>(
+  sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+      ? AnimationStyle.noAnimation
+      : null,
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
@@ -96,13 +101,13 @@ Future<T?> _sheet<T>(
                   child: Semantics(
                     header: true,
                     child: Text(
-                      title,
+                      context.tr(title),
                       style: _type(24, weight: FontWeight.w700, spacing: -.6),
                     ),
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Close',
+                  tooltip: context.tr('Close'),
                   icon: const Icon(Icons.close_rounded),
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -125,23 +130,26 @@ Future<bool> _confirm(
   bool destructive = false,
 }) async =>
     await showDialog<bool>(
+      animationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
         insetPadding: const EdgeInsets.all(18),
-        title: Text(title),
-        content: Text(text, style: _type(16, color: _muted)),
+        title: Text(context.tr(title)),
+        content: Text(context.tr(text), style: _type(16, color: context.muted)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             style: destructive
-                ? FilledButton.styleFrom(backgroundColor: _rose)
+                ? FilledButton.styleFrom(backgroundColor: context.rose)
                 : null,
             onPressed: () => Navigator.pop(context, true),
-            child: Text(action),
+            child: Text(context.tr(action)),
           ),
         ],
       ),
@@ -168,13 +176,15 @@ Future<void> _schedule(
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
             child: Text(
-              'Choose a start time to advance through timed items automatically.',
-              style: _type(16, color: _muted),
+              context.tr(
+                'Choose a start time to advance through timed items automatically.',
+              ),
+              style: _type(16, color: context.muted),
             ),
           ),
           for (final time in timer.times)
             _Option(
-              title: time['timeType']?.toString() ?? 'Service',
+              title: time['timeType']?.toString() ?? context.tr('Service'),
               detail: _date(context, time['startsAt']),
               icon: Icons.schedule_rounded,
               highlight: timer.data['schedule'] == time['id'],
@@ -190,7 +200,9 @@ Future<void> _schedule(
   if (await _confirm(
         context,
         'Follow schedule?',
-        'The countdown will follow the plan starting ${_date(context, choice['startsAt'])}. This replaces the current countdown.',
+        context.korean
+            ? '${_date(context, choice['startsAt'])}에 시작하는 일정으로 현재 카운트다운을 바꿉니다.'
+            : 'The countdown will follow the plan starting ${_date(context, choice['startsAt'])}. This replaces the current countdown.',
         action: 'Follow',
       ) &&
       context.mounted) {
@@ -205,37 +217,7 @@ Future<void> _services(BuildContext context, app.TimerController c) async {
     final choice = await _sheet<String>(
       context,
       'Choose service',
-      Builder(
-        builder: (sheet) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            FilledButton.icon(
-              onPressed: () => Navigator.pop(sheet, '+'),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text(
-                'Import from Planning Center',
-                textAlign: TextAlign.center,
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (c.services.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  'No saved services yet. Import a plan to get started.',
-                  style: _type(16, color: _muted),
-                ),
-              ),
-            for (final service in c.services)
-              _Option(
-                title: service['name']?.toString() ?? 'Untitled service',
-                icon: Icons.event_note_rounded,
-                detail: service['id'] == c.timer?.data['id'] ? 'Loaded' : null,
-                onTap: () => Navigator.pop(sheet, service['id'].toString()),
-              ),
-          ],
-        ),
-      ),
+      _PlanPicker(c.services, loadedId: c.timer?.data['id']),
     );
     if (choice == null || !context.mounted || c.page != app.Page.timer) return;
     if (choice == '+') {
@@ -244,28 +226,7 @@ Future<void> _services(BuildContext context, app.TimerController c) async {
       final id = await _sheet<String>(
         context,
         'Upcoming plans',
-        Builder(
-          builder: (sheet) => Column(
-            children: [
-              if (plans.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(
-                    'No new upcoming plans.',
-                    style: _type(16, color: _muted),
-                  ),
-                ),
-              for (final plan in plans)
-                _Option(
-                  icon: Icons.event_available_rounded,
-                  title: plan['typeName']?.toString() ?? 'Service',
-                  detail: (plan['shortDates'] ?? plan['sortDate'])?.toString(),
-                  trailing: Icons.add_rounded,
-                  onTap: () => Navigator.pop(sheet, plan['id'].toString()),
-                ),
-            ],
-          ),
-        ),
+        _PlanPicker(plans, importing: true),
       );
       if (!context.mounted || id == null || c.page != app.Page.timer) return;
       await c.importPlan(id);
@@ -277,7 +238,9 @@ Future<void> _services(BuildContext context, app.TimerController c) async {
     if (service != null &&
         await _confirm(
           context,
-          'Load ${service['name']}?',
+          context.korean
+              ? '${service['name']}을(를) 불러올까요?'
+              : 'Load ${service['name']}?',
           'The first item will appear paused on the TV, replacing the current countdown.',
           action: 'Load',
         ) &&
@@ -296,18 +259,28 @@ Future<void> _settings(BuildContext context, app.TimerController c) async {
       builder: (sheet) => Column(
         children: [
           for (final (id, title, icon) in [
-            if (c.timer?.items.isNotEmpty == true) ...[
+            if (!context.restricted &&
+                !c.reconnecting &&
+                c.timer?.items.isNotEmpty == true) ...[
               ('displaySettings', 'Display settings', Icons.tune_rounded),
               ('display', 'Show on TV', Icons.tv_rounded),
               ('idle', 'Show idle screen', Icons.bedtime_outlined),
             ],
-            ('identify', 'Identify TV', Icons.verified_outlined),
-            ('switch', 'Switch kiosk', Icons.swap_horiz_rounded),
-            ('logout', 'Sign out', Icons.logout_rounded),
+            ('preferences', 'App preferences', Icons.settings_outlined),
+            ('diagnostics', 'Connection details', Icons.network_check_rounded),
+            if (!c.demoMode && !context.restricted)
+              ('identify', 'Identify TV', Icons.verified_outlined),
+            if (c.demoMode && !context.restricted)
+              ('practice', 'Practice pairing', Icons.phonelink_setup_rounded),
+            if (c.demoMode) ('exit', 'Exit demo', Icons.close_rounded),
+            if (!c.demoMode) ...[
+              ('switch', 'Switch kiosk', Icons.swap_horiz_rounded),
+              ('logout', 'Sign out', Icons.logout_rounded),
+            ],
           ]) ...[
-            if (id == 'switch') const Divider(color: _line),
+            if (id == 'switch') Divider(color: context.line),
             _Option(
-              title: title,
+              title: context.tr(title),
               icon: icon,
               destructive: id == 'logout',
               onTap: () => Navigator.pop(sheet, id),
@@ -319,6 +292,14 @@ Future<void> _settings(BuildContext context, app.TimerController c) async {
   );
   if (!context.mounted || c.page != app.Page.timer || action == null) return;
   switch (action) {
+    case 'preferences':
+      await _preferences(context, c);
+    case 'diagnostics':
+      await _diagnostics(context, c);
+    case 'practice':
+      await c.practicePairing();
+    case 'exit':
+      context.session.toggleDemo();
     case 'displaySettings':
       final t = c.timer;
       if (t == null) return;
@@ -376,7 +357,7 @@ class _DisplayState extends State<_Display> {
   void submit() {
     final seconds = int.tryParse(warning.text);
     if (seconds == null || seconds < 0 || seconds > 3600) {
-      setState(() => error = 'Enter 0–3600 seconds.');
+      setState(() => error = context.tr('Enter 0–3600 seconds.'));
       return;
     }
     Navigator.pop(context, {'seconds': seconds, 'showNext': showNext});
@@ -391,22 +372,23 @@ class _DisplayState extends State<_Display> {
         keyboardType: TextInputType.number,
         onSubmitted: (_) => submit(),
         decoration: InputDecoration(
-          fillColor: _ink,
-          labelText: 'Warning in seconds',
-          helperText:
-              'Highlight the countdown with this much time left (0–3600).',
+          fillColor: context.ink,
+          labelText: context.tr('Warning in seconds'),
+          helperText: context.tr(
+            'Highlight the countdown with this much time left (0–3600).',
+          ),
           errorText: error,
         ),
       ),
       const SizedBox(height: 12),
       SwitchListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-        title: const Text('Show next item'),
+        title: Text(context.tr('Show next item')),
         value: showNext,
         onChanged: (value) => setState(() => showNext = value),
       ),
       const SizedBox(height: 20),
-      FilledButton(onPressed: submit, child: const Text('Save')),
+      FilledButton(onPressed: submit, child: Text(context.tr('Save'))),
     ],
   );
 }

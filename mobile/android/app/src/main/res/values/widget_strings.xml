@@ -1,0 +1,4 @@
+<resources>
+    <string name="service_timer_widget_name">Service Timer</string>
+    <string name="service_timer_widget_description">View the latest synced countdown and next service item.</string>
+</resources>

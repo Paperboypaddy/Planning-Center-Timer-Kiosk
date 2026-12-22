@@ -14,16 +14,21 @@ class _Console extends StatelessWidget {
         children: [
           const _Spotlight(),
           const SizedBox(height: 24),
-          const _Heading(
-            'Ready for service',
-            detail: 'Load a saved service or import an upcoming plan from Planning Center.',
+          _Heading(
+            context.tr('Ready for service'),
+            detail: context.tr(
+              'Load a saved service or import an upcoming plan from Planning Center.',
+            ),
           ),
           const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: c.busy ? null : () => _services(context, c),
-            icon: const Icon(Icons.event_note_rounded),
-            label: const Text('Choose service'),
-          ),
+          if (context.restricted || c.reconnecting)
+            _Restriction(c)
+          else
+            FilledButton.icon(
+              onPressed: c.busy ? null : () => _services(context, c),
+              icon: const Icon(Icons.event_note_rounded),
+              label: Text(context.tr('Choose service')),
+            ),
         ],
       );
     }
@@ -33,22 +38,23 @@ class _Console extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Option(
-          title: t.name.isEmpty ? 'Choose service' : t.name,
-          icon: Icons.event_note_rounded,
-          trailing: Icons.expand_more_rounded,
-          tip: 'Services',
-          onTap: c.busy ? null : () => _services(context, c),
-        ),
+        if (!context.restricted && !c.reconnecting)
+          _Option(
+            title: t.name.isEmpty ? context.tr('Choose service') : t.name,
+            icon: Icons.event_note_rounded,
+            trailing: Icons.expand_more_rounded,
+            tip: context.tr('Services'),
+            onTap: c.busy ? null : () => _services(context, c),
+          ),
         const SizedBox(height: 16),
         DecoratedBox(
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xff252944), Color(0xff171b2b)],
+              colors: [context.layer, context.panel],
             ),
-            border: Border.all(color: _line),
+            border: Border.all(color: context.line),
             borderRadius: BorderRadius.circular(26),
           ),
           child: Padding(
@@ -63,8 +69,8 @@ class _Console extends StatelessWidget {
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: 'Up next   ',
-                          style: _type(15, color: _muted),
+                          text: context.tr('Up next   '),
+                          style: _type(15, color: context.muted),
                         ),
                         TextSpan(
                           text: next,
@@ -80,13 +86,16 @@ class _Console extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        _Transport(c, t),
-        if (t.times.isNotEmpty) ...[
+        if (context.restricted || c.reconnecting)
+          _Restriction(c)
+        else
+          _Transport(c, t),
+        if (!context.restricted && !c.reconnecting && t.times.isNotEmpty) ...[
           const SizedBox(height: 16),
           _Option(
             title: schedule == null
-                ? 'Follow scheduled time'
-                : 'Following schedule',
+                ? context.tr('Follow scheduled time')
+                : context.tr('Following schedule'),
             detail: schedule == null
                 ? null
                 : _date(context, schedule['startsAt']),
@@ -98,8 +107,10 @@ class _Console extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Text(
-                'Using timer controls or selecting an item returns to manual timing.',
-                style: _type(14, color: _muted),
+                context.tr(
+                  'Using timer controls or selecting an item returns to manual timing.',
+                ),
+                style: _type(14, color: context.muted),
               ),
             ),
         ],
@@ -110,7 +121,8 @@ class _Console extends StatelessWidget {
 }
 
 class _Clock extends StatefulWidget {
-  const _Clock(this.timer);
+  const _Clock(this.timer, {this.stage = false});
+  final bool stage;
   final TimerSnapshot timer;
   @override
   State<_Clock> createState() => _ClockState();
@@ -155,24 +167,24 @@ class _ClockState extends State<_Clock> {
     final overtime = ms < 0;
     final warning = ms <= t.warning * 1000;
     final tone = overtime
-        ? _rose
+        ? context.rose
         : warning
-        ? _amber
+        ? context.amber
         : t.running
-        ? _mint
-        : _accent;
+        ? context.mint
+        : context.accent;
     final label = overtime
-        ? 'Overtime'
+        ? context.tr('Overtime')
         : warning
-        ? 'Time low'
+        ? context.tr('Time low')
         : t.running
-        ? 'Remaining'
-        : 'Paused';
+        ? context.tr('Remaining')
+        : context.tr('Paused');
     final mode = t.scheduled
-        ? 'Scheduled'
+        ? context.tr('Scheduled')
         : t.running
-        ? 'Running'
-        : 'Paused';
+        ? context.tr('Running')
+        : context.tr('Paused');
     final active = t.index >= 0 && t.index < t.items.length;
     final total = active
         ? ((t.items[t.index]['seconds'] as num?) ?? 0) * 1000
@@ -191,7 +203,11 @@ class _ClockState extends State<_Clock> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  t.scheduled
+                  overtime
+                      ? Icons.timer_off_outlined
+                      : warning
+                      ? Icons.warning_amber_rounded
+                      : t.scheduled
                       ? Icons.schedule_rounded
                       : t.running
                       ? Icons.play_arrow_rounded
@@ -210,8 +226,10 @@ class _ClockState extends State<_Clock> {
             ),
             if (active)
               Text(
-                'Item ${t.index + 1} of ${t.items.length}',
-                style: _type(14, color: _muted, weight: FontWeight.w500),
+                context.korean
+                    ? '총 ${t.items.length}개 중 ${t.index + 1}번째'
+                    : 'Item ${t.index + 1} of ${t.items.length}',
+                style: _type(14, color: context.muted, weight: FontWeight.w500),
               ),
           ],
         ),
@@ -219,22 +237,23 @@ class _ClockState extends State<_Clock> {
         Semantics(
           header: true,
           child: Text(
-            t.title,
+            active ? t.title : context.tr(t.title),
             textAlign: TextAlign.center,
             style: _type(25, weight: FontWeight.w600, spacing: -.65),
           ),
         ),
         const SizedBox(height: 4),
         Semantics(
-          label: '${overtime ? 'Overtime' : 'Remaining'} $value',
+          label:
+              '${overtime ? context.tr('Overtime') : context.tr('Remaining')} $value',
           excludeSemantics: true,
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               value,
               style: _type(
-                124,
-                color: warning ? tone : _paper,
+                widget.stage ? 200 : 124,
+                color: warning ? tone : context.paper,
                 weight: FontWeight.w700,
                 spacing: -5,
                 height: 1.1,
@@ -246,7 +265,7 @@ class _ClockState extends State<_Clock> {
           const SizedBox(height: 16),
           CustomPaint(
             size: const Size.fromHeight(12),
-            painter: _Ticks((ms / total).clamp(0, 1), tone),
+            painter: _Ticks((ms / total).clamp(0, 1), tone, context.line),
           ),
         ],
       ],
@@ -255,7 +274,8 @@ class _ClockState extends State<_Clock> {
 }
 
 class _Ticks extends CustomPainter {
-  const _Ticks(this.value, this.color);
+  const _Ticks(this.value, this.color, this.track);
+  final Color track;
   final double value;
   final Color color;
   @override
@@ -267,7 +287,7 @@ class _Ticks extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     for (var i = 0; i < count; i++) {
       final x = gap * (i + .5);
-      paint.color = i < value * count ? color : const Color(0xff484E67);
+      paint.color = i < value * count ? color : track;
       final inset = i % 5 == 2 ? 1.5 : 3.5;
       canvas.drawLine(Offset(x, inset), Offset(x, size.height - inset), paint);
     }
@@ -275,11 +295,14 @@ class _Ticks extends CustomPainter {
 
   @override
   bool shouldRepaint(_Ticks oldDelegate) =>
-      value != oldDelegate.value || color != oldDelegate.color;
+      value != oldDelegate.value ||
+      color != oldDelegate.color ||
+      track != oldDelegate.track;
 }
 
 class _Transport extends StatelessWidget {
-  const _Transport(this.c, this.t);
+  const _Transport(this.c, this.t, {this.essential = false});
+  final bool essential;
   final app.TimerController c;
   final TimerSnapshot t;
   @override
@@ -288,8 +311,8 @@ class _Transport extends StatelessWidget {
       final index = t.index + (forward ? 1 : -1);
       return FilledButton(
         style: FilledButton.styleFrom(
-          backgroundColor: _panel,
-          foregroundColor: _paper,
+          backgroundColor: context.panel,
+          foregroundColor: context.paper,
           minimumSize: const Size(48, 68),
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         ),
@@ -304,7 +327,7 @@ class _Transport extends StatelessWidget {
               size: 26,
             ),
             Text(
-              forward ? 'Next' : 'Back',
+              forward ? context.tr('Next') : context.tr('Back'),
               style: const TextStyle(fontSize: 14),
             ),
           ],
@@ -323,27 +346,25 @@ class _Transport extends StatelessWidget {
         size: 30,
       ),
       label: Text(
-        t.running ? 'Pause' : 'Start',
+        t.running ? context.tr('Pause') : context.tr('Start'),
         style: const TextStyle(fontSize: 19),
       ),
     );
     Widget adjust(String label, int seconds) => TextButton(
       style: TextButton.styleFrom(
-        foregroundColor: _paper,
+        foregroundColor: context.paper,
         padding: const EdgeInsets.symmetric(horizontal: 4),
       ),
       onPressed: c.busy || seconds == 0 && t.index < 0
           ? null
-          : () => seconds == 0
-                ? c.command('reset')
-                : c.command('adjust', {'seconds': seconds}),
+          : () => seconds == 0 ? c.command('reset') : c.adjustTime(seconds),
       child: Text(
         label,
         semanticsLabel: seconds == 0
-            ? 'Reset and pause current item'
+            ? context.tr('Reset and pause current item')
             : seconds < 0
-            ? 'Subtract one minute'
-            : 'Add one minute',
+            ? '${context.tr('Subtract')} ${_stepLabel(context, seconds.abs())}'
+            : '${context.tr('Add')} ${_stepLabel(context, seconds)}',
         textAlign: TextAlign.center,
       ),
     );
@@ -353,9 +374,11 @@ class _Transport extends StatelessWidget {
         final compact = box.maxWidth < 285 * scale;
         final tiny = box.maxWidth < 205 * scale;
         final before = skip(false), after = skip(true);
-        final subtract = adjust('−1 min', -60),
-            add = adjust('+1 min', 60),
-            reset = adjust('Reset', 0);
+        final step = _step(c);
+        final amount = _stepLabel(context, step);
+        final subtract = adjust('−$amount', -step),
+            add = adjust('+$amount', step),
+            reset = adjust(context.tr('Reset'), 0);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
@@ -378,34 +401,35 @@ class _Transport extends StatelessWidget {
                   Expanded(child: after),
                 ],
               ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: _line),
-                borderRadius: BorderRadius.circular(16),
+            if (!essential)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(color: context.line),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: tiny
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [subtract, reset, add],
+                      )
+                    : Row(
+                        children: [
+                          Expanded(child: subtract),
+                          SizedBox(
+                            width: 1,
+                            height: 20,
+                            child: ColoredBox(color: context.line),
+                          ),
+                          Expanded(child: reset),
+                          SizedBox(
+                            width: 1,
+                            height: 20,
+                            child: ColoredBox(color: context.line),
+                          ),
+                          Expanded(child: add),
+                        ],
+                      ),
               ),
-              child: tiny
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [subtract, reset, add],
-                    )
-                  : Row(
-                      children: [
-                        Expanded(child: subtract),
-                        const SizedBox(
-                          width: 1,
-                          height: 20,
-                          child: ColoredBox(color: _line),
-                        ),
-                        Expanded(child: reset),
-                        const SizedBox(
-                          width: 1,
-                          height: 20,
-                          child: ColoredBox(color: _line),
-                        ),
-                        Expanded(child: add),
-                      ],
-                    ),
-            ),
           ],
         );
       },
@@ -424,11 +448,13 @@ class _Order extends StatelessWidget {
       Semantics(
         header: true,
         child: Text(
-          'Service order',
+          context.tr('Service order'),
           style: _type(22, weight: FontWeight.w700, spacing: -.55),
         ),
       ),
       const SizedBox(height: 12),
+      _Timeline(t),
+      const SizedBox(height: 16),
       for (var i = 0; i < t.items.length; i++) _item(context, i),
     ],
   );
@@ -438,17 +464,17 @@ class _Order extends StatelessWidget {
     final seconds = (item['seconds'] as num?)?.toInt() ?? 0;
     final time = i < t.starts.length ? t.starts[i] : null;
     final meta = [
-      if (item['pre'] == true) 'Pre-service',
+      if (item['pre'] == true) context.tr('Pre-service'),
       if (time is num)
         TimeOfDay.fromDateTime(
           DateTime.fromMillisecondsSinceEpoch(time.toInt()),
         ).format(context),
     ].join(' · ');
     final duration = Text(
-      seconds == 0 ? 'Untimed' : formatDuration(seconds),
+      seconds == 0 ? context.tr('Untimed') : formatDuration(seconds),
       style: _type(
         15,
-        color: active ? _accent : _muted,
+        color: active ? context.accent : context.muted,
       ).copyWith(fontFeatures: _digits),
     );
     final narrow =
@@ -457,11 +483,13 @@ class _Order extends StatelessWidget {
     return Semantics(
       selected: active,
       child: Material(
-        color: active ? _layer : Colors.transparent,
+        color: active ? context.layer : Colors.transparent,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: c.busy ? null : () => c.command('jump', {'index': i}),
+          onTap: c.busy || context.restricted || c.reconnecting
+              ? null
+              : () => c.command('jump', {'index': i}),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
             child: Row(
@@ -473,15 +501,17 @@ class _Order extends StatelessWidget {
                           t.running
                               ? Icons.play_arrow_rounded
                               : Icons.pause_rounded,
-                          color: _accent,
-                          semanticLabel: 'Current item ${i + 1}',
+                          color: context.accent,
+                          semanticLabel: context.korean
+                              ? '현재 항목 ${i + 1}'
+                              : 'Current item ${i + 1}',
                         )
                       : Text(
                           '${i + 1}'.padLeft(2, '0'),
                           textAlign: TextAlign.center,
                           style: _type(
                             14,
-                            color: _muted,
+                            color: context.muted,
                           ).copyWith(fontFeatures: _digits),
                         ),
                 ),
@@ -491,15 +521,16 @@ class _Order extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        item['title']?.toString() ?? 'Untitled item',
+                        item['title']?.toString() ??
+                            context.tr('Untitled item'),
                         style: _type(
                           17,
-                          color: active ? _accent : _paper,
+                          color: active ? context.accent : context.paper,
                           weight: active ? FontWeight.w700 : FontWeight.w500,
                         ),
                       ),
                       if (meta.isNotEmpty)
-                        Text(meta, style: _type(14, color: _muted)),
+                        Text(meta, style: _type(14, color: context.muted)),
                       if (narrow) duration,
                     ],
                   ),
@@ -510,6 +541,271 @@ class _Order extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _Restriction extends StatelessWidget {
+  const _Restriction(this.c);
+  final app.TimerController c;
+  @override
+  Widget build(BuildContext context) {
+    final observer = context.prefs.observerMode;
+    final retry = c.reconnecting;
+    return _Option(
+      title: context.tr(
+        retry
+            ? 'Reconnecting…'
+            : observer
+            ? 'Observer mode'
+            : 'Controls locked',
+      ),
+      icon: retry
+          ? Icons.sync_rounded
+          : observer
+          ? Icons.visibility_outlined
+          : Icons.lock_outline_rounded,
+      detail: context.tr(
+        retry
+            ? 'Showing the last sync. Tap to retry.'
+            : observer
+            ? 'Read-only on this device'
+            : 'Tap to unlock',
+      ),
+      onTap: retry
+          ? c.retryConnection
+          : observer
+          ? () => _preferences(context, c)
+          : () => _toggleLock(context),
+    );
+  }
+}
+
+/// Keeps the clock and transport in view together on landscape phones. Focus
+/// mode removes navigation through the plan and all secondary timer actions.
+class _Stage extends StatelessWidget {
+  const _Stage(this.c, {required this.landscape, required this.focused});
+  final app.TimerController c;
+  final bool landscape, focused;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = c.timer!;
+    final clock = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _Clock(t, stage: true),
+        if (t.nextTitle case final title?) ...[
+          const SizedBox(height: 14),
+          Text(
+            '${context.tr('Up next   ')}$title',
+            style: _type(16, color: context.muted),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ],
+    );
+    final buttons = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (c.message != null) _Notice(c),
+        if (c.reconnecting || context.restricted)
+          _Restriction(c)
+        else
+          _Transport(c, t, essential: focused),
+      ],
+    );
+    Widget pane(Widget child) => Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: child,
+      ),
+    );
+    if (!landscape) {
+      return pane(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            clock,
+            const SizedBox(height: 32),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
+              child: buttons,
+            ),
+          ],
+        ),
+      );
+    }
+    return Row(
+      children: [
+        Expanded(flex: 11, child: pane(clock)),
+        Expanded(
+          flex: 10,
+          child: pane(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                buttons,
+                if (!focused) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => _sheet<void>(
+                          context,
+                          'Timeline',
+                          ListenableBuilder(
+                            listenable: c,
+                            builder: (context, _) => c.timer == null
+                                ? const SizedBox()
+                                : _Order(c, c.timer!),
+                          ),
+                        ),
+                        icon: const Icon(Icons.format_list_bulleted_rounded),
+                        label: Text(context.tr('Service order')),
+                      ),
+                      if (!context.restricted && !c.reconnecting)
+                        IconButton(
+                          tooltip: context.tr('Services'),
+                          onPressed: c.busy
+                              ? null
+                              : () => _services(context, c),
+                          icon: const Icon(Icons.event_note_rounded),
+                        ),
+                      if (!context.restricted &&
+                          !c.reconnecting &&
+                          t.times.isNotEmpty)
+                        IconButton(
+                          tooltip: context.tr('Follow scheduled time'),
+                          onPressed: c.busy
+                              ? null
+                              : () => _schedule(context, c, t),
+                          icon: const Icon(Icons.schedule_rounded),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Timeline extends StatelessWidget {
+  const _Timeline(this.timer);
+  final TimerSnapshot timer;
+  @override
+  Widget build(BuildContext context) {
+    final durations = [
+      for (final row in timer.items) (row['seconds'] as num?)?.toInt() ?? 0,
+    ];
+    final total = durations.fold<int>(0, (sum, n) => sum + n);
+    final i = timer.index;
+    final rest = durations.skip(i + 1).fold<int>(0, (sum, n) => sum + n);
+    final remaining = math.max(0, (timer.remaining() / 1000).ceil());
+    final projected = DateTime.now().add(Duration(seconds: rest + remaining));
+    final finish =
+        timer.scheduled &&
+            timer.starts.length == durations.length &&
+            timer.starts.last is num
+        ? DateTime.fromMillisecondsSinceEpoch(
+            (timer.starts.last as num).toInt() + durations.last * 1000,
+          )
+        : projected;
+    final time = TimeOfDay.fromDateTime(finish).format(context);
+    final displayTime = DateUtils.isSameDay(DateTime.now(), finish)
+        ? time
+        : '${MaterialLocalizations.of(context).formatMediumDate(finish)} · $time';
+    final caption = context.tr(
+      timer.scheduled
+          ? 'Scheduled end'
+          : timer.running
+          ? 'Est. finish'
+          : 'If started now',
+    );
+    final active = i >= 0 && i < durations.length;
+    final completed = active
+        ? durations.take(i).fold<int>(0, (sum, n) => sum + n) +
+              (durations[i] - remaining).clamp(0, durations[i])
+        : 0;
+    final percent = total == 0 ? 0 : (completed * 100 / total).round();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (total > 0) ...[
+          Semantics(
+            label: context.tr('Service progress'),
+            value: '$percent%',
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                height: 10,
+                child: Row(
+                  children: [
+                    for (var j = 0; j < durations.length; j++)
+                      if (durations[j] > 0)
+                        Expanded(
+                          flex: durations[j],
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              right: j == durations.length - 1 ? 0 : 2,
+                            ),
+                            child: ColoredBox(
+                              color: context.line,
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FractionallySizedBox(
+                                  widthFactor: j < i
+                                      ? 1
+                                      : j == i
+                                      ? (1 - remaining / durations[j]).clamp(
+                                          0,
+                                          1,
+                                        )
+                                      : 0,
+                                  child: ColoredBox(
+                                    color: j == i
+                                        ? context.mint
+                                        : context.accent,
+                                    child: const SizedBox.expand(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text(
+              total == 0
+                  ? context.tr('Untimed')
+                  : '$percent% · ${formatDuration(total)}',
+              style: _type(14, color: context.muted),
+            ),
+            if (total > 0)
+              Text(
+                '$caption $displayTime',
+                style: _type(14, color: context.muted, weight: FontWeight.w600),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

@@ -18,3 +18,7 @@ The existing Node/Express API remains the source of truth. No cloud service or p
 - Independent Claude review and corrections recorded in `REVIEW.md` and `REVIEW-MANIFESTS.txt`.
 
 The owner requested that all initial visual decisions be treated as functional mockups. Astra subsequently rebuilt the visual identity, responsive screens, countdown console, navigation, service and settings panels, accessibility behavior, and platform launch assets independently. The revised UI passed 17 Flutter tests and the full 21-state screenshot walkthrough on each platform. The earlier native integration and release compilation checks covered the unchanged core and the previous UI. Final visual acceptance and reviewer testing are pending.
+
+## Operator enhancements (v0.6.0)
+
+Twenty owner-approved mobile improvements build on the Astra interface: focus mode, haptics, control lock, customizable increments, timeline, observer view, widgets, onboarding, demo, search and filters, favorites, appearance, landscape, accessibility, connection quality, reconnection, biometrics, diagnostics, adaptive polling, and localization. The existing API is unchanged. The live timer only supports whole-minute increments; subminute controls are available in the isolated demo. Home-screen widgets display an explicitly shared latest snapshot and cannot advance the server timer or perform live background polling. Physical-device testing and distribution signing remain necessary before production rollout.

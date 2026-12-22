@@ -1,0 +1,360 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:local_auth/local_auth.dart';
+
+import 'models.dart';
+
+enum OperatorTheme { system, light, dark, amoled }
+
+enum ConnectionQuality { unknown, excellent, good, poor, reconnecting, offline }
+
+enum OperatorFeedback { command, warning, overtime }
+
+/// Separate from the secure kiosk session store. Only device preferences and
+/// explicitly enabled, credential-free widget snapshots travel on this bridge.
+class OperatorPlatform {
+  static const _channel = MethodChannel('servicetimer/operator');
+  final LocalAuthentication _auth = LocalAuthentication();
+
+  Future<Json> loadPreferences() async {
+    final raw = await _channel.invokeMethod<String>('loadPreferences');
+    if (raw == null) return {};
+    return Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  Future<void> savePreferences(Json values) =>
+      _channel.invokeMethod<void>('savePreferences', jsonEncode(values));
+
+  Future<bool> biometricAvailable() async =>
+      (await _auth.getAvailableBiometrics()).isNotEmpty;
+
+  Future<bool> authenticate({
+    required bool biometricOnly,
+    required String reason,
+  }) =>
+      _auth.authenticate(localizedReason: reason, biometricOnly: biometricOnly);
+
+  Future<void> writeWidget(Json? snapshot) => _channel.invokeMethod<void>(
+    'writeWidget',
+    snapshot == null ? null : jsonEncode(snapshot),
+  );
+
+  Future<void> feedback(OperatorFeedback value) => switch (value) {
+    OperatorFeedback.command => HapticFeedback.selectionClick(),
+    OperatorFeedback.warning => HapticFeedback.mediumImpact(),
+    OperatorFeedback.overtime => HapticFeedback.heavyImpact(),
+  };
+}
+
+class OperatorSettings extends ChangeNotifier {
+  OperatorSettings({OperatorPlatform? platform})
+    : platform = platform ?? OperatorPlatform();
+
+  final OperatorPlatform platform;
+  bool loaded = false;
+  OperatorTheme theme = OperatorTheme.dark;
+  String? locale;
+  bool haptics = true,
+      reducedMotion = false,
+      colorblind = false,
+      onboardingSeen = false,
+      biometricEnabled = false,
+      observerMode = false,
+      controlsLocked = false,
+      widgetEnabled = false;
+  bool locked = false,
+      authenticating = false,
+      settingsError = false,
+      widgetError = false;
+  int adjustmentSeconds = 60;
+  Set<String> favoriteIds = const {};
+  Future<void>? _initialization;
+  Future<void> _writes = Future.value(), _widgetWrites = Future.value();
+  Json? _lastWidget;
+  DateTime? _lastWidgetWrite;
+
+  Future<void> initialize() => _initialization ??= _load();
+  Future<void> _load() async {
+    try {
+      final data = await platform.loadPreferences();
+      theme =
+          OperatorTheme.values
+              .where((value) => value.name == data['theme'])
+              .firstOrNull ??
+          theme;
+      locale = data['locale'] is String ? data['locale'] as String : null;
+      haptics = data['haptics'] != false;
+      reducedMotion = data['reducedMotion'] == true;
+      colorblind = data['colorblind'] == true;
+      onboardingSeen = data['onboardingSeen'] == true;
+      biometricEnabled = data['biometricEnabled'] == true;
+      locked = biometricEnabled;
+      observerMode = data['observerMode'] == true;
+      controlsLocked = data['controlsLocked'] == true;
+      widgetEnabled = data['widgetEnabled'] == true;
+      final increment = data['adjustmentSeconds'];
+      if ([15, 30, 60, 120, 300].contains(increment)) {
+        adjustmentSeconds = increment as int;
+      }
+      favoriteIds = Set.unmodifiable(
+        (data['favoriteIds'] is List ? data['favoriteIds'] as List : const [])
+            .whereType<String>()
+            .take(64),
+      );
+      if (locked || !widgetEnabled) {
+        unawaited(publishWidget(null, connected: false, kioskName: null));
+      }
+    } on MissingPluginException {
+      // Widget tests, and platforms outside the Android/iOS deployment scope.
+    } catch (_) {
+      settingsError = true;
+    } finally {
+      loaded = true;
+      notifyListeners();
+    }
+  }
+
+  Json toJson() => {
+    'theme': theme.name,
+    'locale': locale,
+    'haptics': haptics,
+    'reducedMotion': reducedMotion,
+    'colorblind': colorblind,
+    'onboardingSeen': onboardingSeen,
+    'biometricEnabled': biometricEnabled,
+    'observerMode': observerMode,
+    'controlsLocked': controlsLocked,
+    'widgetEnabled': widgetEnabled,
+    'adjustmentSeconds': adjustmentSeconds,
+    'favoriteIds': favoriteIds.toList(),
+  };
+
+  Future<void> _persist() {
+    final data = toJson();
+    notifyListeners();
+    return _writes = _writes.then((_) async {
+      try {
+        await platform.savePreferences(data);
+        if (settingsError) {
+          settingsError = false;
+          notifyListeners();
+        }
+      } on MissingPluginException {
+        // Test environments can use settings in memory.
+      } catch (_) {
+        settingsError = true;
+        notifyListeners();
+      }
+    });
+  }
+
+  Future<void> setTheme(OperatorTheme value) {
+    theme = value;
+    return _persist();
+  }
+
+  Future<void> setLocale(String? value) {
+    locale = value;
+    return _persist();
+  }
+
+  Future<void> setHaptics(bool value) {
+    haptics = value;
+    return _persist();
+  }
+
+  Future<void> setReducedMotion(bool value) {
+    reducedMotion = value;
+    return _persist();
+  }
+
+  Future<void> setColorblind(bool value) {
+    colorblind = value;
+    return _persist();
+  }
+
+  Future<void> setOnboardingSeen(bool value) {
+    onboardingSeen = value;
+    return _persist();
+  }
+
+  Future<void> setAdjustmentSeconds(int value) {
+    if (![15, 30, 60, 120, 300].contains(value)) {
+      throw ArgumentError.value(value);
+    }
+    adjustmentSeconds = value;
+    return _persist();
+  }
+
+  Future<void> toggleFavorite(String id) {
+    final next = {...favoriteIds};
+    if (!next.remove(id) && next.length < 64) next.add(id);
+    favoriteIds = Set.unmodifiable(next);
+    return _persist();
+  }
+
+  Future<void> setObserverMode(bool value) {
+    observerMode = value;
+    return _persist();
+  }
+
+  Future<void> setControlsLocked(bool value) {
+    controlsLocked = value;
+    return _persist();
+  }
+
+  Future<void> setWidgetEnabled(bool value) async {
+    widgetEnabled = value;
+    if (!value) {
+      unawaited(publishWidget(null, connected: false, kioskName: null));
+    }
+    await _persist();
+  }
+
+  Future<bool> biometricAvailable() async {
+    try {
+      return await platform.biometricAvailable();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String get _reason =>
+      locale == 'ko' ? '서비스 타이머 잠금 해제' : 'Unlock Service Timer';
+  Future<bool> _authenticate({required bool biometricOnly}) async {
+    if (authenticating) return false;
+    authenticating = true;
+    notifyListeners();
+    try {
+      return await platform.authenticate(
+        biometricOnly: biometricOnly,
+        reason: _reason,
+      );
+    } catch (_) {
+      return false;
+    } finally {
+      authenticating = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> setBiometricEnabled(bool value) async {
+    if (value == biometricEnabled) return true;
+    if (value && !await biometricAvailable()) return false;
+    if (!await _authenticate(biometricOnly: value)) return false;
+    biometricEnabled = value;
+    locked = false;
+    await _persist();
+    if (settingsError) {
+      biometricEnabled = !value;
+      notifyListeners();
+      return false;
+    }
+    return true;
+  }
+
+  void lock() {
+    if (!biometricEnabled || authenticating || locked) return;
+    locked = true;
+    unawaited(publishWidget(null, connected: false, kioskName: null));
+    notifyListeners();
+  }
+
+  Future<bool> unlock() async {
+    if (!locked) return true;
+    if (!await _authenticate(biometricOnly: false)) return false;
+    locked = false;
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> authenticate() => unlock();
+
+  Future<void> feedback(OperatorFeedback value) async {
+    if (!haptics || locked) return;
+    try {
+      await platform.feedback(value);
+    } catch (_) {}
+  }
+
+  /// A widget can display a cached countdown, but it never controls a kiosk.
+  /// Publish only opted-in data, with a synchronization timestamp and no IDs,
+  /// addresses, credentials, session tokens, or raw service records.
+  Future<void> publishWidget(
+    TimerSnapshot? timer, {
+    required bool connected,
+    required String? kioskName,
+    DateTime? synchronizedAt,
+  }) {
+    final now = DateTime.now();
+    Json? payload;
+    if (widgetEnabled && !locked && timer != null && timer.items.isNotEmpty) {
+      final remaining = timer.remaining();
+      payload = {
+        'service': timer.name,
+        'title': timer.title,
+        'next': timer.nextTitle,
+        'kioskName': kioskName,
+        'running': timer.running,
+        'remainingMs': remaining,
+        'deadlineMs': timer.running
+            ? now.millisecondsSinceEpoch + remaining
+            : null,
+        'synchronizedAtMs': (synchronizedAt ?? now).millisecondsSinceEpoch,
+        'warningSeconds': timer.warning,
+        'connected': connected,
+        'locale': locale,
+      };
+    }
+    final previous = _lastWidget;
+    final lastWrite = _lastWidgetWrite;
+    if (payload == null &&
+        previous == null &&
+        lastWrite != null &&
+        !widgetError) {
+      return _widgetWrites;
+    }
+    if (payload != null &&
+        previous != null &&
+        lastWrite != null &&
+        !widgetError &&
+        now.difference(lastWrite) < const Duration(seconds: 60)) {
+      const keys = [
+        'service',
+        'title',
+        'next',
+        'kioskName',
+        'running',
+        'warningSeconds',
+        'connected',
+        'locale',
+      ];
+      final sameFields = keys.every((key) => payload![key] == previous[key]);
+      final timeKey = payload['running'] == true ? 'deadlineMs' : 'remainingMs';
+      if (sameFields &&
+          ((payload[timeKey] as int) - (previous[timeKey] as int)).abs() <
+              1000) {
+        return _widgetWrites;
+      }
+    }
+    _lastWidget = payload;
+    _lastWidgetWrite = now;
+    return _widgetWrites = _widgetWrites.then((_) async {
+      try {
+        await platform.writeWidget(payload);
+        if (widgetError) {
+          widgetError = false;
+          notifyListeners();
+        }
+      } on MissingPluginException {
+        // No native widget host in a Flutter widget test.
+      } catch (_) {
+        widgetError = true;
+        notifyListeners();
+      }
+    });
+  }
+}

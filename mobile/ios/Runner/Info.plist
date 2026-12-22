@@ -24,6 +24,8 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock the Service Timer operator controls with Face ID.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find and securely control your Service Timer kiosk on your local network.</string>
 	<key>NSBonjourServices</key>

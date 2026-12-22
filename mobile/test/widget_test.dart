@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Page;
 import 'package:flutter/rendering.dart';
 import 'package:servicetimer/main.dart';
@@ -107,6 +107,15 @@ class FakeApi implements KioskApi {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('servicetimer/operator'),
+          (call) async => null,
+        );
+  });
+
   testWidgets('manual kiosk, pairing, login and timer command', (tester) async {
     final api = FakeApi();
     final device = FakeDevice();
@@ -180,7 +189,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(api.calls.where((path) => path == 'timer').length, before);
       await controller.finishPair(prompt!, true, identifyOnly: true);
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(controller.nextPollDelay);
       await tester.pump();
       expect(
         api.calls.where((path) => path == 'timer').length,
@@ -319,7 +328,7 @@ void main() {
       expect(controller.page, Page.timer);
       expect(device.stored.single.cookie, 'kiosk_session=synthetic');
       api.errors['timer'] = const ApiException(401, 'authentication required');
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(controller.nextPollDelay);
       await tester.pump();
       expect(controller.page, Page.login);
       expect(device.stored.single.cookie, isNull);
@@ -464,7 +473,7 @@ void main() {
       expect(api.bodies.last['showNext'], false);
       await press(find.byTooltip('Settings'));
       api.errors['timer'] = const ApiException(401, 'authentication required');
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(controller.nextPollDelay);
       await tester.pumpAndSettle();
       expect(find.text('Display settings'), findsNothing);
       expect(find.text('Sign in'), findsWidgets);

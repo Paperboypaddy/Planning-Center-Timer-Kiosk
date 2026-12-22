@@ -1,0 +1,316 @@
+part of '../main.dart';
+
+extension _Strings on BuildContext {
+  bool get korean => Localizations.localeOf(this).languageCode == 'ko';
+
+  // Let the kiosk's own plan titles, room names, and unrecognized API detail
+  // pass through verbatim. Only UI copy and known server messages are mapped.
+  String tr(String text) {
+    if (!korean) return text;
+    final translated = _korean[text];
+    if (translated != null) return translated;
+    final status = RegExp(r'^Request failed \((\d{3})\)\.$').firstMatch(text);
+    if (status != null) return '요청에 실패했습니다 (${status[1]}).';
+    return text;
+  }
+}
+
+const _korean = <String, String>{
+  'Practice pairing': '페어링 연습',
+  'Practice TV': '연습용 TV',
+  'This phone': '이 휴대폰',
+  'Select the practice kiosk to compare symbols with a simulated TV.':
+      '연습용 키오스크를 선택하고 모의 TV의 기호를 비교해 보세요.',
+  'Compare the practice TV with your phone. Confirm only if all five symbols match in order.':
+      '연습용 TV와 휴대폰의 기호를 비교하세요. 다섯 기호의 순서가 모두 일치할 때만 확인하세요.',
+  'Use the sample account to practice. Your own credentials stay private.':
+      '예시 계정으로 연습하세요. 개인 로그인 정보는 필요하지 않습니다.',
+  'Create demo account': '데모 계정 만들기',
+  'Sign in to demo': '데모 로그인',
+  'Service unavailable.': '예배를 사용할 수 없습니다.',
+  'The timer changed. Review the current item and try again.':
+      '타이머가 변경되었습니다. 현재 항목을 확인하고 다시 시도하세요.',
+  'Invalid item.': '잘못된 항목입니다.',
+  'Invalid adjustment.': '시간 조정 값이 잘못되었습니다.',
+  'Unsupported demo action.': '데모에서 지원하지 않는 작업입니다.',
+  'Demo kiosk unavailable.': '데모 키오스크를 사용할 수 없습니다.',
+  'Sign in to the demo kiosk.': '데모 키오스크에 로그인하세요.',
+  'Unsupported demo request.': '데모에서 지원하지 않는 요청입니다.',
+  'Connecting to kiosk': '키오스크에 연결 중',
+  'Switch kiosk': '키오스크 전환',
+  'TV connected': 'TV 연결됨',
+  'TV offline': 'TV 오프라인',
+  'Settings': '설정',
+  'Recover saved kiosks?': '저장된 키오스크를 복구할까요?',
+  'Keep readable pairings and replace damaged records. The previous encrypted data will be retained when available. You may need to pair again.': '읽을 수 있는 연결 정보를 유지하고 손상된 기록을 교체합니다. 가능한 경우 기존 암호화 데이터를 보관합니다. 다시 페어링해야 할 수도 있습니다.',
+  'Recover': '복구',
+  'Recover saved kiosks': '저장된 키오스크 복구',
+  'Choose a kiosk': '키오스크 선택',
+  'Connect to the same Wi-Fi or local network as the TV.':
+      'TV와 같은 Wi-Fi 또는 로컬 네트워크에 연결하세요.',
+  'Searching nearby…': '주변 검색 중…',
+  'No kiosks online': '온라인 키오스크 없음',
+  'Search again': '다시 검색',
+  'Your kiosks will appear here. You can also connect by hostname or IP address.':
+      '발견된 키오스크가 여기에 표시됩니다. 호스트 이름이나 IP 주소로 연결할 수도 있습니다.',
+  'Make sure the kiosk is running and local network access is allowed. You can also enter its address below.':
+      '키오스크가 켜져 있고 로컬 네트워크 접근이 허용되었는지 확인하세요. 아래에서 주소를 직접 입력할 수도 있습니다.',
+  'Enter an address': '주소 입력',
+  'Offline': '오프라인',
+  'Tap to pair': '탭하여 페어링',
+  'Paired': '페어링됨',
+  'Kiosk options': '키오스크 옵션',
+  'Remove this pairing and its session from this phone.':
+      '이 휴대폰에서 페어링 정보와 세션을 삭제합니다.',
+  'Forget': '삭제',
+  'Identify TV': 'TV 확인',
+  'Forget kiosk': '키오스크 삭제',
+  'Enter a hostname or IP address, with an optional port.':
+      '호스트 이름이나 IP 주소를 입력하세요. 포트는 선택 사항입니다.',
+  'Hostname or IP': '호스트 이름 또는 IP 주소',
+  'For example, 192.168.1.50 or kiosk.local:8443':
+      '예시 192.168.1.50 또는 kiosk.local:8443',
+  'Connect': '연결',
+  'Match the TV': 'TV 기호 확인',
+  'Check the bottom-right corner of the TV. Continue only if all five symbols match in order.':
+      'TV 오른쪽 아래를 확인하세요. 다섯 기호의 순서가 모두 일치할 때만 계속하세요.',
+  'They match': '일치합니다',
+  'Cancel': '취소',
+  'Create administrator': '관리자 생성',
+  'Sign in': '로그인',
+  'Set a username and password to manage this kiosk.':
+      '키오스크를 관리할 사용자 이름과 비밀번호를 설정하세요.',
+  'Use the account for this kiosk, separate from your Planning Center account.':
+      'Planning Center 계정과 별도로 이 키오스크에 등록한 계정을 사용하세요.',
+  'Username': '사용자 이름',
+  'Password': '비밀번호',
+  'Show password': '비밀번호 표시',
+  'Hide password': '비밀번호 숨기기',
+  'Create account': '계정 생성',
+  'Ready for service': '예배 준비 완료',
+  'Load a saved service or import an upcoming plan from Planning Center.':
+      '저장된 예배를 불러오거나 Planning Center에서 예정된 순서를 가져오세요.',
+  'Choose service': '예배 선택',
+  'Services': '예배 목록',
+  'Up next   ': '다음   ',
+  'Follow scheduled time': '예약 시간에 맞추기',
+  'Following schedule': '일정에 따라 진행 중',
+  'Using timer controls or selecting an item returns to manual timing.':
+      '타이머를 조작하거나 항목을 선택하면 수동 모드로 돌아갑니다.',
+  'Overtime': '시간 초과',
+  'Time low': '종료 임박',
+  'Remaining': '남은 시간',
+  'Paused': '일시정지',
+  'Scheduled': '예약됨',
+  'Running': '진행 중',
+  'Next': '다음',
+  'Back': '이전',
+  'Pause': '일시정지',
+  'Start': '시작',
+  'Reset and pause current item': '현재 항목 초기화 및 일시정지',
+  'Reset': '초기화',
+  'Service order': '예배 순서',
+  'Pre-service': '예배 전',
+  'Untimed': '시간 미지정',
+  'Untitled item': '제목 없는 항목',
+  'Pre-service starts in': '예배 준비 시작까지',
+  'Service starts in': '예배 시작까지',
+  'Service complete': '예배 완료',
+  'Close': '닫기',
+  'Choose a start time to advance through timed items automatically.':
+      '시간이 지정된 항목을 자동으로 진행하려면 시작 시간을 선택하세요.',
+  'Service': '예배',
+  'Follow schedule?': '일정에 맞춰 진행할까요?',
+  'Follow': '적용',
+  'Import from Planning Center': 'Planning Center에서 가져오기',
+  'No saved services yet. Import a plan to get started.':
+      '저장된 예배가 없습니다. 순서를 가져와 시작하세요.',
+  'Untitled service': '제목 없는 예배',
+  'Loaded': '불러옴',
+  'Upcoming plans': '예정된 순서',
+  'No new upcoming plans.': '새로 가져올 순서가 없습니다.',
+  'The first item will appear paused on the TV, replacing the current countdown.':
+      '현재 카운트다운이 교체되고 첫 번째 항목이 일시정지된 상태로 TV에 표시됩니다.',
+  'Load': '불러오기',
+  'Display settings': '화면 설정',
+  'Show on TV': 'TV에 표시',
+  'Show idle screen': '대기 화면 표시',
+  'Sign out': '로그아웃',
+  'Clear the timer?': '타이머를 지울까요?',
+  'The countdown will stop and the TV will return to the idle screen.':
+      '카운트다운을 중지하고 TV를 대기 화면으로 전환합니다.',
+  'Clear timer': '타이머 지우기',
+  'Enter 0–3600 seconds.': '0~3600초 사이의 값을 입력하세요.',
+  'Warning in seconds': '경고 시점(초)',
+  'Highlight the countdown with this much time left (0–3600).':
+      '남은 시간이 이 값에 도달하면 카운트다운을 강조합니다(0~3600초).',
+  'Show next item': '다음 항목 표시',
+  'Save': '저장',
+  'Focus mode': '집중 모드',
+  'Exit focus mode': '집중 모드 종료',
+  'Lock controls': '조작 잠금',
+  'Unlock controls': '조작 잠금 해제',
+  'Unlock controls?': '조작 잠금을 해제할까요?',
+  'This device will be able to change the live timer again.':
+      '이 기기에서 다시 실시간 타이머를 변경할 수 있습니다.',
+  'Controls locked': '조작 잠김',
+  'Tap to unlock': '탭하여 잠금 해제',
+  'Read-only on this device': '이 기기에서 보기만 가능',
+  'Showing the last sync. Tap to retry.': '마지막 동기화 상태입니다. 탭하여 다시 시도하세요.',
+  'App preferences': '앱 설정',
+  'Demo service': '예배 데모',
+  'Practice mode': '연습 모드',
+  'Try the demo': '데모 체험',
+  'Exit demo': '데모 종료',
+  'Connection guide': '연결 안내',
+  'Connect your first kiosk': '첫 키오스크 연결',
+  'Join the kiosk network': '키오스크 네트워크 연결',
+  'Use the same Wi-Fi as the TV. Allow local network access on your phone.':
+      'TV와 같은 Wi-Fi에 연결하고 휴대폰에서 로컬 네트워크 접근을 허용하세요.',
+  'Choose the TV': 'TV 선택',
+  'Tap its name or enter its hostname or IP address.':
+      'TV 이름을 탭하거나 호스트 이름 또는 IP 주소를 입력하세요.',
+  'Compare five symbols': '다섯 기호 비교',
+  'Check the symbols on the TV in order before confirming. Then sign in with the kiosk account.':
+      'TV와 같은 순서인지 확인한 뒤 키오스크 계정으로 로그인하세요.',
+  'Find a kiosk': '키오스크 찾기',
+  'Favorite kiosk': '즐겨찾는 키오스크',
+  'Add to favorites': '즐겨찾기에 추가',
+  'Remove favorite': '즐겨찾기 해제',
+  'Excellent': '매우 좋음',
+  'Good': '좋음',
+  'Slow': '느림',
+  'Reconnecting…': '다시 연결 중…',
+  'Checking…': '확인 중…',
+  'Connection details': '연결 진단',
+  'Connection': '연결 상태',
+  'Response time': '응답 시간',
+  'Last synchronized': '마지막 동기화',
+  'Missed updates': '동기화 실패 횟수',
+  'TV display': 'TV 화면',
+  'Local discovery': '로컬 검색',
+  'Unavailable': '사용 불가',
+  'Available': '사용 가능',
+  'Idle': '대기 중',
+  'Kiosks found': '발견된 키오스크',
+  'Saved pairings': '저장된 페어링',
+  'Secure storage': '보안 저장소',
+  'Needs attention': '확인 필요',
+  'Check Wi-Fi and local network permission. If discovery fails, enter the address manually. After a certificate change, compare the symbols again.': 'Wi-Fi와 로컬 네트워크 권한을 확인하세요. 검색이 되지 않으면 주소를 직접 입력하세요. 인증서가 변경되었다면 기호를 다시 비교하세요.',
+  'Sync now': '지금 동기화',
+  'sec': '초',
+  'min': '분',
+  'Add': '추가',
+  'Subtract': '차감',
+  'Timer controls': '타이머 조작',
+  'Observer mode': '관찰 모드',
+  'Hide timer controls on this device. Anyone using this phone can turn them back on.':
+      '이 기기에서 타이머 조작 버튼을 숨깁니다. 이 휴대폰을 사용하는 누구나 다시 표시할 수 있습니다.',
+  'Haptic feedback': '햅틱 피드백',
+  'Feel confirmed actions, low time and overtime.':
+      '조작 완료, 종료 임박, 시간 초과 시 진동으로 알립니다.',
+  'Time adjustment': '시간 조정 단위',
+  'Sub-minute steps are available in the demo only.':
+      '1분 미만의 조정은 데모에서만 사용할 수 있습니다.',
+  'The kiosk applies longer adjustments in one-minute steps.':
+      '키오스크는 긴 조정도 1분씩 나누어 적용합니다.',
+  'Appearance': '화면 모드',
+  'System': '시스템 설정',
+  'Light': '라이트',
+  'Dark': '다크',
+  'Language': '언어',
+  'Accessibility': '손쉬운 사용',
+  'Reduce motion': '동작 줄이기',
+  'Minimize transitions and animated controls.': '화면 전환과 컨트롤의 움직임을 줄입니다.',
+  'Colorblind-friendly colors': '색각 보정 색상',
+  'Use blue, amber and magenta alongside status labels and icons.':
+      '상태 문구와 아이콘에 파란색, 주황색, 자홍색을 사용합니다.',
+  'Privacy': '개인정보 보호',
+  'Biometric app lock': '생체 인증 잠금',
+  'Unlock after leaving the app with biometrics or device credentials.':
+      '앱을 다시 열 때 생체 정보 또는 기기 잠금 방식으로 인증합니다.',
+  'Set up biometrics on a supported device to use app lock.':
+      '지원되는 기기에서 생체 정보를 등록하면 앱 잠금을 사용할 수 있습니다.',
+  'Verification failed. Try again.': '인증에 실패했습니다. 다시 시도하세요.',
+  'Home screen widget': '홈 화면 위젯',
+  'Show the timer and next item outside the app. Add Service Timer from your home screen widget picker.':
+      '앱 밖에서도 타이머와 다음 항목을 표시합니다. 홈 화면 위젯 목록에서 Service Timer를 추가하세요.',
+  'The widget counts from the last sync. Reopen the app to refresh. Locking the app hides the timer. Demo services stay private.':
+      '마지막 동기화 시점을 기준으로 계산합니다. 앱을 열어 갱신하세요. 앱을 잠그면 타이머가 숨겨지고 데모는 표시되지 않습니다.',
+  'Service Timer is locked': 'Service Timer 잠김',
+  'Unlock': '잠금 해제',
+  'Could not unlock. Try again.': '잠금을 해제할 수 없습니다. 다시 시도하세요.',
+  'Could not save preferences or refresh the widget. Try again.':
+      '앱 설정을 저장하거나 위젯을 갱신할 수 없습니다. 다시 시도하세요.',
+  'Search name, date or type': '이름, 날짜 또는 유형 검색',
+  'Service type': '예배 유형',
+  'Service date': '예배 날짜',
+  'All types': '모든 유형',
+  'All dates': '모든 날짜',
+  'No matching services.': '일치하는 예배가 없습니다.',
+  'Timeline': '타임라인',
+  'Service progress': '예배 진행률',
+  'Scheduled end': '예정 종료',
+  'Est. finish': '예상 종료',
+  'If started now': '지금 시작하면',
+  'TV verified.': 'TV를 확인했습니다.',
+  'Some saved kiosks could not be read. Changes will be kept only for this session.':
+      '일부 키오스크를 읽을 수 없습니다. 변경 사항은 현재 세션에만 유지됩니다.',
+  'Secure storage could not be opened. Changes will be kept only for this session. Restart the app to retry.':
+      '보안 저장소를 열 수 없습니다. 변경 사항은 현재 세션에만 유지됩니다. 앱을 재시작해 다시 시도하세요.',
+  'Secure storage could not save changes. Sign-in and pairing are available for this session only until storage recovers.':
+      '보안 저장소에 저장할 수 없습니다. 복구될 때까지 로그인과 페어링은 현재 세션에만 유지됩니다.',
+  'Secure storage recovery failed. The saved data remains protected. Try again after restarting.':
+      '보안 저장소 복구에 실패했습니다. 저장된 데이터는 보호됩니다. 앱을 재시작해 다시 시도하세요.',
+  'Local discovery is unavailable. You can enter an address manually.':
+      '로컬 검색을 사용할 수 없습니다. 주소를 직접 입력할 수 있습니다.',
+  'Local discovery is unavailable. Enter an address manually.':
+      '로컬 검색을 사용할 수 없습니다. 주소를 직접 입력하세요.',
+  'Discovery is unavailable. Enter an address manually.':
+      '검색을 사용할 수 없습니다. 주소를 직접 입력하세요.',
+  'Could not verify that kiosk. Check its HTTPS address, certificate validity and connection.':
+      '키오스크를 확인하지 못했습니다. HTTPS 주소, 인증서 유효 기간, 연결 상태를 확인하세요.',
+  'Could not start pairing. Check the kiosk and try again.':
+      '페어링을 시작하지 못했습니다. 키오스크를 확인하고 다시 시도하세요.',
+  'Could not confirm pairing. Try again.': '페어링을 확인할 수 없습니다. 다시 시도하세요.',
+  'Could not update secure storage.': '보안 저장소를 갱신할 수 없습니다.',
+  'Invalid kiosk authentication response.': '키오스크 인증 응답이 잘못되었습니다.',
+  'Kiosk unavailable.': '키오스크를 사용할 수 없습니다.',
+  'Choose a paired kiosk.': '페어링된 키오스크를 선택하세요.',
+  'Connection interrupted. Check the timer before retrying.':
+      '연결이 끊겼습니다. 다시 시도하기 전에 타이머 상태를 확인하세요.',
+  'Connection lost. Looking for the kiosk…': '연결이 끊겼습니다. 키오스크를 찾고 있습니다…',
+  'Unexpected redirect from kiosk.': '키오스크에서 예기치 않은 리디렉션을 받았습니다.',
+  'Kiosk returned an invalid response.': '키오스크의 응답이 잘못되었습니다.',
+  'Another phone is pairing. Try again in 30 seconds.':
+      '다른 휴대폰이 페어링 중입니다. 30초 후에 다시 시도하세요.',
+  'Please wait before pairing again.': '잠시 후 다시 페어링하세요.',
+  'The kiosk cannot read its display certificate.': '키오스크에서 화면 인증서를 읽을 수 없습니다.',
+  'Pairing expired. Select the kiosk again.': '페어링이 만료되었습니다. 키오스크를 다시 선택하세요.',
+  'Waiting for the TV. Check the display and try again.':
+      'TV를 기다리는 중입니다. 화면을 확인하고 다시 시도하세요.',
+  'too many attempts; try again shortly': '시도 횟수가 너무 많습니다. 잠시 후 다시 시도하세요.',
+  'an admin account already exists': '관리자 계정이 이미 있습니다.',
+  'username is required': '사용자 이름을 입력하세요.',
+  'password must be at least 8 characters': '비밀번호는 8자 이상이어야 합니다.',
+  'failed to save config': '설정을 저장할 수 없습니다.',
+  'too many failed login attempts; try again shortly':
+      '로그인 실패 횟수가 너무 많습니다. 잠시 후 다시 시도하세요.',
+  'no admin account yet; set one up first': '먼저 관리자 계정을 만드세요.',
+  'invalid username or password': '사용자 이름 또는 비밀번호가 올바르지 않습니다.',
+  'authentication required': '로그인이 필요합니다.',
+  'no Planning Center API key configured': 'Planning Center API 키를 설정하세요.',
+  'Timer changed. Check the current item and retry.':
+      '타이머가 변경되었습니다. 현재 항목을 확인하고 다시 시도하세요.',
+  'Select a saved service.': '저장된 예배를 선택하세요.',
+  'Configure Planning Center in the kiosk panel first.':
+      '키오스크 패널에서 먼저 Planning Center를 설정하세요.',
+  'Import this service from Planning Center first.':
+      '먼저 Planning Center에서 이 예배를 가져오세요.',
+  'This plan has no items.': '이 순서에 항목이 없습니다.',
+  'Load a service first.': '먼저 예배를 불러오세요.',
+  'Invalid command or start time.': '명령 또는 시작 시간이 올바르지 않습니다.',
+  'Timer saved. Reconnect the TV and tap Show on TV.':
+      '타이머를 저장했습니다. TV를 다시 연결하고 TV에 표시를 탭하세요.',
+  'Could not load or save the timer.': '타이머를 불러오거나 저장할 수 없습니다.',
+};

@@ -1,0 +1,4 @@
+<resources>
+    <string name="service_timer_widget_name">서비스 타이머</string>
+    <string name="service_timer_widget_description">마지막으로 동기화된 카운트다운과 다음 순서를 표시합니다.</string>
+</resources>

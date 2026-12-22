@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import Security
 import Darwin
+import WidgetKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -23,6 +24,23 @@ private final class DeviceBridge: NSObject, FlutterStreamHandler, NetServiceBrow
 
   func register(_ messenger: FlutterBinaryMessenger) {
     FlutterEventChannel(name: "servicetimer/discovery", binaryMessenger: messenger).setStreamHandler(self)
+    FlutterMethodChannel(name: "servicetimer/operator", binaryMessenger: messenger).setMethodCallHandler { call, result in
+      switch call.method {
+      case "loadPreferences": result(UserDefaults.standard.string(forKey: "operatorPreferences"))
+      case "savePreferences":
+        guard let value = call.arguments as? String else { result(FlutterError(code: "operator", message: "Invalid preferences", details: nil)); return }
+        UserDefaults.standard.set(value, forKey: "operatorPreferences"); result(nil)
+      case "writeWidget":
+        guard let defaults = UserDefaults(suiteName: "group.com.paperboypaddy.servicetimer") else {
+          result(FlutterError(code: "widget", message: "Widget storage unavailable", details: nil)); return
+        }
+        if let value = call.arguments as? String { defaults.set(value, forKey: "ServiceTimerWidgetSnapshot") }
+        else { defaults.removeObject(forKey: "ServiceTimerWidgetSnapshot") }
+        WidgetCenter.shared.reloadTimelines(ofKind: "ServiceTimerWidget")
+        result(nil)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
     FlutterMethodChannel(name: "servicetimer/device", binaryMessenger: messenger).setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "device", message: "Device unavailable", details: nil)); return }
       switch call.method {

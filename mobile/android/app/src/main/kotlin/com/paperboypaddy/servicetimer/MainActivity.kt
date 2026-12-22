@@ -10,7 +10,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.view.WindowManager
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
@@ -24,7 +24,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var events: EventChannel.EventSink? = null
     private var discovery: NsdManager.DiscoveryListener? = null
@@ -43,6 +43,23 @@ class MainActivity : FlutterActivity() {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink }
             override fun onCancel(arguments: Any?) { events = null; stopDiscovery() }
         })
+        MethodChannel(messenger, "servicetimer/operator").setMethodCallHandler { call, result ->
+            try {
+                val settings = getSharedPreferences("operator_settings", Context.MODE_PRIVATE)
+                when (call.method) {
+                    "loadPreferences" -> result.success(settings.getString("preferences", null))
+                    "savePreferences" -> {
+                        check(settings.edit().putString("preferences", call.arguments as String).commit())
+                        result.success(null)
+                    }
+                    "writeWidget" -> {
+                        TimerWidgetProvider.writeSnapshot(this, call.arguments as? String)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (error: Exception) { result.error("operator", "Could not update device preferences", null) }
+        }
         MethodChannel(messenger, "servicetimer/device").setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
