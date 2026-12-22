@@ -20,11 +20,40 @@ final class KioskClient {
     private final android.content.SharedPreferences prefs;
     private final String cookieKey;
 
-    KioskClient(Context context) throws Exception {
-        int id = context.getResources().getIdentifier("kiosk", "raw", context.getPackageName());
-        try (InputStream in = context.getResources().openRawResource(id)) {
-            identity = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(in);
+    // Read the advertised endpoint's certificate without completing TLS.
+    // No HTTP request, credentials or session are sent during discovery.
+    private static final class Inspect implements X509TrustManager {
+        X509Certificate leaf;
+        public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        public void checkClientTrusted(X509Certificate[] chain, String type) throws CertificateException {
+            throw new CertificateException("Unexpected client certificate");
         }
+        public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException {
+            if (chain != null && chain.length > 0) leaf = chain[0];
+            throw new CertificateException("Inspection only");
+        }
+    }
+
+    static KioskClient inspect(Context context, String origin) throws Exception {
+        URL url = new URL(origin);
+        Inspect probe = new Inspect();
+        SSLContext ssl = SSLContext.getInstance("TLS");
+        ssl.init(null, new TrustManager[]{probe}, null);
+        try (SSLSocket socket = (SSLSocket) ssl.getSocketFactory().createSocket()) {
+            socket.connect(new java.net.InetSocketAddress(url.getHost(),
+                url.getPort() == -1 ? 443 : url.getPort()), 2500);
+            socket.setSoTimeout(3000);
+            try { socket.startHandshake(); }
+            catch (IOException e) { if (probe.leaf == null) throw e; }
+        }
+        if (probe.leaf == null) throw new CertificateException("No identity");
+        probe.leaf.checkValidity();
+        return new KioskClient(context, probe.leaf);
+    }
+
+    final String code;
+    private KioskClient(Context context, X509Certificate cert) throws Exception {
+        identity = cert;
         KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
         store.load(null);
         store.setCertificateEntry("paired", identity);
@@ -34,8 +63,24 @@ final class KioskClient {
         ssl.init(null, factory.getTrustManagers(), null);
         sockets = ssl.getSocketFactory();
         prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE);
-        cookieKey = android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
-                .digest(identity.getEncoded()), android.util.Base64.NO_WRAP);
+        byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(identity.getEncoded());
+        cookieKey = android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP);
+        StringBuilder display = new StringBuilder();
+        for (int i=0; i<10; i++) {
+            if (i>0 && i%2==0) display.append(' ');
+            display.append(String.format(java.util.Locale.ROOT, "%02X",hash[i]));
+        }
+        code = display.toString();
+    }
+
+    String id() { return cookieKey; }
+    boolean known() { return prefs.contains("paired:"+cookieKey); }
+    void pair(String name, String origin) {
+        prefs.edit().putString("paired:"+cookieKey,name).putString("url:"+cookieKey,origin).apply();
+    }
+    static void unpair(Context context, String id) {
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit()
+                .remove("paired:"+id).remove("url:"+id).remove(id).apply();
     }
 
     // Discovery supplies routing only. Require the exact paired leaf, including
@@ -48,6 +93,8 @@ final class KioskClient {
     }
 
     JSONObject request(String origin, String path, JSONObject body) throws Exception {
+        if (!known()) throw new SSLPeerUnverifiedException("Pair first");
+        identity.checkValidity();
         HttpsURLConnection c = (HttpsURLConnection) new URL(origin + "/api/" + path).openConnection();
         try {
             c.setSSLSocketFactory(sockets);

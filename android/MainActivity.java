@@ -46,8 +46,6 @@ public class MainActivity extends Activity {
         content.setPadding(dp(17),dp(13),dp(17),dp(32));
         scroll.addView(content);
         setContentView(scroll);
-        try { api = new KioskClient(this); }
-        catch (Exception e) { label(content,"Missing kiosk certificate",20,RED); return; }
         search();
     }
     @Override public void onResume() {
@@ -66,6 +64,7 @@ public class MainActivity extends Activity {
     @Override public void onDestroy() {
         generation++;
         worker.shutdownNow();
+        probes.shutdownNow();
         if (dialog != null) dialog.dismiss();
         super.onDestroy();
     }
@@ -163,21 +162,36 @@ public class MainActivity extends Activity {
         return o;
     }
 
-    // Only one verified kiosk can win discovery. Never try credentials on
-    // an unverified service, even when an address has been reused by DHCP.
-    private void search() {
+    private final ExecutorService probes=Executors.newFixedThreadPool(3);
+    private final Map<String,Button> visible=new LinkedHashMap<>();
+    private final Map<String,String> endpoints=new HashMap<>();
+    private final Map<String,String> names=new HashMap<>();
+    private LinearLayout devices;
+    private TextView scanStatus;
+    private int scanId;
+    private String reconnectId;
+
+    private void search() { search(null); }
+    private void search(String reconnect) {
         generation++;
+        reconnectId=reconnect;
         if (dialog != null) dialog.dismiss();
-        busy = polling = false;
-        scanning = true;
-        timer = null;
-        origin = null;
+        busy=polling=false;
+        scanning=true;
+        timer=null;
+        origin=null;
+        api=null;
         clear();
+        scroll.scrollTo(0,0);
         label(content,"SERVICE TIMER",14,MINT);
-        label(content,"Finding your kiosk…",28,INK);
-        label(content,"Connect to the same Wi-Fi as the display. Your paired kiosk will open automatically.",16,DIM);
-        button(content,"Search again",true,this::scan);
+        label(content,"Choose a kiosk",28,INK);
+        scanStatus=label(content,"Searching the local network…",15,DIM);
+        devices=new LinearLayout(this);
+        devices.setOrientation(LinearLayout.VERTICAL);
+        content.addView(devices,-1,-2);
+        button(content,"Search again",false,()->{ reconnectId=null; scan(); });
         button(content,"Enter an address",false,()->{
+            reconnectId=null;
             EditText input=new EditText(this);
             input.setHint("kiosk.local");
             show(new AlertDialog.Builder(this).setTitle("Kiosk hostname or IP").setView(input)
@@ -190,6 +204,7 @@ public class MainActivity extends Activity {
                     } else note("Check the kiosk address.");
                 }).setNegativeButton("Cancel",null));
         });
+        label(content,"Only pair when the code matches the display or trusted kiosk panel. Hold a paired kiosk to forget it.",14,DIM);
         if(active) scan();
     }
     private void stopDiscovery() {
@@ -198,32 +213,97 @@ public class MainActivity extends Activity {
     }
     private void scan() {
         stopDiscovery();
+        int round=++scanId;
         candidates.clear();
-        nextScan=SystemClock.elapsedRealtime()+12000;
+        visible.clear();
+        names.clear();
+        endpoints.clear();
+        devices.removeAllViews();
+        note("");
+        scanStatus.setText("Searching the local network…");
+        nextScan=SystemClock.elapsedRealtime()+30000;
         discovery=new Discovery(this,this::probe);
         discovery.start();
-        String last=getPreferences(0).getString("last","");
-        if(!last.isEmpty()) probe(last,getPreferences(0).getString("name","Kiosk"));
+        SharedPreferences prefs=getSharedPreferences("session",MODE_PRIVATE);
+        for(String key:prefs.getAll().keySet()) {
+            if(!key.startsWith("paired:")) continue;
+            String id=key.substring(7);
+            String name=prefs.getString(key,"Kiosk");
+            Button b=button(devices,name+"\nChecking connection…",false,()->note("Waiting for the kiosk to respond."));
+            b.setOnLongClickListener(v->{forgetDevice(id,name);return true;});
+            visible.put(id,b);
+            String url=prefs.getString("url:"+id,"");
+            if(!url.isEmpty()) probe(url,name);
+        }
+        ui.postDelayed(()->{
+            if(!scanning || round!=scanId) return;
+            for(Map.Entry<String,Button> e:visible.entrySet()) if(!endpoints.containsKey(e.getKey()))
+                e.getValue().setText(prefs.getString("paired:"+e.getKey(),"Kiosk")+"\nOffline");
+            if(endpoints.isEmpty()) scanStatus.setText("No kiosks online. Check Wi-Fi or try an address.");
+        },6000);
+    }
+    private void forgetDevice(String id,String name) {
+        reconnectId=null;
+        confirm("Forget "+name+"?","This removes its pairing and session from this phone.",()->{
+            KioskClient.unpair(this,id);
+            search();
+        });
     }
     private void probe(String url,String name) {
-        if(!scanning || !candidates.add(url) || candidates.size()>12) return;
-        int stamp=generation;
-        worker.execute(()->{
+        if(!scanning || probes.isShutdown()) return;
+        names.put(url,name);
+        if(!candidates.add(url)) return;
+        int round=scanId;
+        probes.execute(()->{
             try {
-                JSONObject result=api.request(url,"auth/status",null);
+                KioskClient client=KioskClient.inspect(getApplicationContext(),url);
                 ui.post(()->{
-                    if(stamp!=generation || !scanning || isDestroyed()) return;
-                    stopDiscovery();
-                    scanning=false;
-                    origin=url;
-                    kiosk=name;
-                    getPreferences(0).edit().putString("last",url).putString("name",name).apply();
-                    if(result.optBoolean("authenticated")) connect();
-                    else login(result.optBoolean("setupRequired"));
+                    if(!scanning || round!=scanId || isDestroyed()) return;
+                    String id=client.id();
+                    if(endpoints.containsKey(id)) return;
+                    String title=names.get(url);
+                    boolean paired=client.known();
+                    endpoints.put(id,url);
+                    Button b=visible.get(id);
+                    if(b==null) {
+                        b=button(devices,"",false,()->{});
+                        visible.put(id,b);
+                    }
+                    b.setText(title+"\n"+(paired?"Paired":"Tap to pair")+"   ·   "+url.substring(8));
+                    b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+                    b.setPadding(dp(16),dp(14),dp(16),dp(14));
+                    b.setOnClickListener(v->{
+                        reconnectId=null;
+                        if(paired) select(client,url,title);
+                        else show(new AlertDialog.Builder(this).setTitle("Pair with "+title+"?")
+                            .setMessage("Compare this code with the idle TV or Settings in the trusted kiosk panel.\n\n"
+                                +client.code+"\n\nIf it differs, cancel.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Codes match",(d,w)->select(client,url,title)));
+                    });
+                    int n=endpoints.size();
+                    scanStatus.setText(n+(n==1?" kiosk online":" kiosks online"));
+                    if(paired && id.equals(reconnectId)) select(client,url,title);
                 });
             } catch(Exception e) {
-                ui.post(()->{if(scanning && stamp==generation) note("Could not verify or reach the kiosk. Still searching…");});
+                ui.post(()->{if(scanning && round==scanId) candidates.remove(url);});
             }
+        });
+    }
+    private void select(KioskClient client,String address,String name) {
+        stopDiscovery();
+        scanning=false;
+        reconnectId=null;
+        api=client;
+        origin=address;
+        kiosk=name;
+        client.pair(name,address);
+        clear();
+        label(content,"Connecting to "+name+"…",20,MINT);
+        button(content,"Choose another kiosk",false,this::search);
+        request("auth/status",null,result->{
+            if(result.optBoolean("authenticated")) connect();
+            else login(result.optBoolean("setupRequired"));
         });
     }
     private void login(boolean setup) {
@@ -239,7 +319,7 @@ public class MainActivity extends Activity {
             request(setup?"auth/setup":"auth/login",json("username",username.getText().toString().trim(),
                 "password",password.getText().toString()),r->{password.setText("");connect();});
         });
-        button(content,"Find kiosk",false,this::search);
+        button(content,"Switch kiosk",false,this::search);
     }
     private void connect() {
         clear();
@@ -265,10 +345,11 @@ public class MainActivity extends Activity {
     private void send(String path,JSONObject body,boolean background,Consumer<JSONObject> callback) {
         int stamp=generation;
         String address=origin;
+        KioskClient selected=api;
         worker.execute(()->{
             JSONObject result=null;
             Exception failure=null;
-            try { result=api.request(address,path,body); }
+            try { result=selected.request(address,path,body); }
             catch(Exception e) { failure=e; }
             final JSONObject data=result;
             final Exception error=failure;
@@ -284,7 +365,7 @@ public class MainActivity extends Activity {
                     }
                     note(error.getMessage());
                 } else {
-                    search();
+                    search(background && body==null ? selected.id() : null);
                     note(body==null?"Connection lost. Looking for the kiosk…":"Check the timer before retrying. The command was not confirmed.");
                 }
             });
@@ -330,12 +411,13 @@ public class MainActivity extends Activity {
         int y=scroll.getScrollY();
         clear();
         LinearLayout header=row();
-        label(header,"Service timer",20,INK);
+        label(header,kiosk.replace("Service Timer · ",""),20,INK);
         status=label(header,"",14,MINT);
         status.setGravity(Gravity.END);
         LinearLayout tools=row();
         button(tools,"Services",false,this::services);
         button(tools,"Settings",false,this::settings);
+        button(tools,"Switch",false,this::search);
         JSONArray items=timer.optJSONArray("items");
         if(items==null) {
             center("Ready for a service",24,INK);
@@ -450,7 +532,7 @@ public class MainActivity extends Activity {
         note("Getting upcoming plans…");
     }
     private void settings() {
-        String[] actions={"Display settings","Show on TV","Show idle screen","Find kiosk","Sign out"};
+        String[] actions={"Display settings","Show on TV","Show idle screen","Switch kiosk","Sign out"};
         show(new AlertDialog.Builder(this).setTitle(kiosk).setItems(actions,(d,i)->{
             if(i==3) { search(); return; }
             if(i==4) { request("auth/logout",json(),r->login(false)); return; }

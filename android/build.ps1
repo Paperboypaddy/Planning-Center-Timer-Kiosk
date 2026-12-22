@@ -1,6 +1,4 @@
-param([Parameter(Mandatory)][string]$KioskCertificate)
 $ErrorActionPreference = 'Stop'
-$KioskCertificate = (Resolve-Path $KioskCertificate).Path
 Set-Location $PSScriptRoot
 $sdk = "$env:LOCALAPPDATA\Android\Sdk"
 $tools = "$sdk\build-tools\34.0.0"
@@ -13,12 +11,7 @@ New-Item -ItemType Directory -Force build/classes | Out-Null
 Invoke-BuildTool javac -source 8 -target 8 -classpath $jar -encoding UTF-8 -d build/classes MainActivity.java KioskClient.java Discovery.java
 $classPaths = (Get-ChildItem build/classes/com -Recurse -Filter *.class).FullName
 Invoke-BuildTool "$tools\d8.bat" --lib $jar --min-api 26 --output build @classPaths
-$resources = 'build/native-res'
-New-Item -ItemType Directory -Force "$resources/raw","$resources/xml" | Out-Null
-$cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($KioskCertificate)
-[IO.File]::WriteAllBytes("$PSScriptRoot/build/native-res/raw/kiosk.der", $cert.RawData)
-Copy-Item res/xml/network.xml "$resources/xml/network.xml" -Force
-Invoke-BuildTool "$tools\aapt.exe" package -f -M AndroidManifest.xml -S $resources -I $jar -F build/raw.apk
+Invoke-BuildTool "$tools\aapt.exe" package -f -M AndroidManifest.xml -S res -I $jar -F build/raw.apk
 Push-Location build
 try {
   Invoke-BuildTool "$tools\aapt.exe" add raw.apk classes.dex

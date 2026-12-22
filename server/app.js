@@ -2,6 +2,16 @@
 
 const crypto = require('crypto');
 const path = require('path');
+
+function pairingCode(file = process.env.KIOSK_CERT || '/etc/caddy/kiosk-cert.pem') {
+  try {
+    const cert = new crypto.X509Certificate(require('node:fs').readFileSync(file));
+    return cert.fingerprint256.replace(/:/g, '').slice(0, 20).match(/.{4}/g).join(' ');
+  } catch {
+    return null;
+  }
+}
+
 const express = require('express');
 const { spawn } = require('child_process');
 
@@ -69,6 +79,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   function state() {
     return {
       urlTemplate: config.urlTemplate,
+      pairingCode: pairingCode(),
       activeServiceId: timer.active() ? config.activeServiceId : null,
       services: config.services,
       kiosk: { connected: kiosk.connected, idleUrl: kiosk.idleUrl },
@@ -612,7 +623,7 @@ function renderNowPlaying() {
           document.body.dataset.active = 'true';
         } else {
           name.textContent = 'Waiting for a service selection\u2026';
-          sub.textContent = '';
+          sub.textContent = s.pairingCode ? 'Pair device  ' + s.pairingCode : '';
           document.body.dataset.active = 'false';
         }
       } catch (e) { /* control server restarting */ }
@@ -624,4 +635,4 @@ function renderNowPlaying() {
 `;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, pairingCode };

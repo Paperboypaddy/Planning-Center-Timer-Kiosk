@@ -17,9 +17,12 @@ the same LAN. The kiosk clock should be set correctly.
    `npm run kiosk`. Open http://127.0.0.1:3001 on that computer.
 2. In the panel configure the Planning Center API key and import upcoming
    plans. No Planning Center Live browser login is needed for the local timer.
-3. Install the paired Android APK on Android 8 or newer. Join the kiosk
-   network and open Service Timer. It discovers the display and checks
-   its certificate automatically. Use the kiosk account to sign in.
+3. Install the same Android APK on each phone (Android 8+). Join the
+   kiosk network, open Service Timer and tap a kiosk. Compare all five groups
+   of the pairing code with the idle TV or **Settings** on the trusted web
+   panel. Confirm only a matching code, then sign in with that kiosk's account.
+   **Switch** opens the list without interrupting playback. Hold a paired
+   entry to remove the pairing and local session from this phone.
 4. Tap **Services**, select a saved service or import an upcoming plan,
    and confirm the load. The first item starts paused. **Settings** includes
    display preferences, Show on TV, the idle screen and sign-out.
@@ -54,19 +57,27 @@ a reachable HTTPS port. Guest Wi-Fi isolation or separate VLANs may require
 network changes. The last verified address is retried alongside discovery.
 An address can also be entered manually.
 
-For this preview, each APK is paired with one kiosk's public TLS certificate.
-Obtain only the public `/etc/caddy/kiosk-cert.pem` from the Pi over verified
-SSH and check its fingerprint. Keep the private key on the Pi. With JDK 17,
-Android platform 34 and build tools 34.0.0 on Windows, run:
+Pairing uses the kiosk's public HTTPS certificate. Discovery checks the
+certificate without sending an HTTP request. The comparison code is the
+first ten bytes of its SHA-256 fingerprint. The phone remembers the full
+fingerprint and keeps a separate login session for each certificate. Give
+each kiosk its own certificate, key and a distinctive hostname. Do not clone
+certificates between kiosks. If a certificate changes, compare the new code
+before pairing again. No APK rebuild is required. Renew expired certificates
+and check device clocks if a kiosk is missing. Kiosks without an accessible
+certificate file at `/etc/caddy/kiosk-cert.pem` can set `KIOSK_CERT` to its
+public certificate path. To check a code directly on a trusted Pi, run
+`openssl x509 -in /etc/caddy/kiosk-cert.pem -noout -fingerprint -sha256`
+and compare the first 20 hex characters.
+
+Build on Windows with JDK 17, Android platform 34 and build tools 34.0.0:
 
 ```powershell
-./android/build.ps1 -KioskCertificate C:\path\to\kiosk-cert.pem
+./android/build.ps1
 ```
 
-Output is `android/build/ServiceTimer.apk`. An IP change requires no rebuild.
-A replacement certificate requires rebuilding and installing the paired APK.
-Keep the debug signing key for upgrades. The certificate and signing key
-are excluded from source control when kept in `android/build/`.
+Output is `android/build/ServiceTimer.apk`. Keep the debug signing key for
+upgrades. The APK contains no kiosk-specific certificates or credentials.
 
 **Platforms:** Linux (Debian/Ubuntu, Raspberry Pi, Orange Pi, x86 Mini PCs),
 [NixOS](docs/PLATFORMS.md#nixos-declarative-cagewayland), Windows, and macOS.

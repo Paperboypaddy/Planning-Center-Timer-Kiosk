@@ -86,3 +86,18 @@ test('services CRUD and local idle screen', async () => {
     await mock.close();
   }
 });
+
+test('pairing code uses the first ten bytes of the leaf certificate SHA-256 fingerprint', async t => {
+  const { pairingCode } = require('../server/app');
+  const { X509Certificate, createHash } = require('node:crypto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pairing-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = path.join(dir, 'public.pem');
+  assert.equal(pairingCode(file), null);
+  fs.writeFileSync(file, 'invalid');
+  assert.equal(pairingCode(file), null);
+  const { cert } = await require('selfsigned').generate([{ name:'commonName', value:'test.local' }]);
+  fs.writeFileSync(file, cert);
+  const digest = createHash('sha256').update(new X509Certificate(cert).raw).digest('hex');
+  assert.equal(pairingCode(file), digest.slice(0,20).toUpperCase().match(/.{4}/g).join(' '));
+});
