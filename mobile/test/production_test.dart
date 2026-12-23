@@ -95,8 +95,9 @@ class ProductionApi implements KioskApi {
         'account': {'username': 'Operator', 'role': role},
       }, null);
     }
-    if (path == 'wifi/handover')
+    if (path == 'wifi/handover') {
       return const ApiResult({'accepted': true}, null);
+    }
     if (path == 'state') {
       return const ApiResult({
         'services': [
