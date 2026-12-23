@@ -13,6 +13,7 @@
 #   KIOSK_CONFIG_DIR         config + profile dir      (default /var/lib/kiosk)
 #   KIOSK_BROWSER_USER       X session (browser) user  (default kiosk)
 #   KIOSK_CONTROL_USER       control server user       (default kiosk)
+#   KIOSK_STAGE_IMAGE        prepare fresh template, defer identity and startup to boot (1)
 #   KIOSK_PI_SETUP           opt in to offline first-run Pi hotspot (1)
 #   KIOSK_TAILSCALE          "yes"/"no" Tailscale      (default: prompt)
 #   KIOSK_TAILSCALE_AUTHKEY  Tailscale auth key        (optional)
@@ -26,6 +27,20 @@ CONFIG_DIR="${KIOSK_CONFIG_DIR:-/var/lib/kiosk}"
 BROWSER_USER="${KIOSK_BROWSER_USER:-kiosk}"
 CONTROL_USER="${KIOSK_CONTROL_USER:-kiosk}"
 NODE_BIN=""
+
+STAGE_IMAGE="${KIOSK_STAGE_IMAGE:-0}"
+if [[ "$STAGE_IMAGE" == 1 ]]; then
+  # Only prepare a new, disposable template. Never erase installed state.
+  if [[ -e /etc/caddy/kiosk-cert.pem || -e /etc/caddy/kiosk-key.pem ||
+        -e "$DEST_DIR" || -e "$CONFIG_DIR" || -n "${KIOSK_PCO_API_KEY:-}" ]]; then
+    echo "Image staging requires a fresh template without kiosk state or credentials." >&2
+    exit 1
+  fi
+  KIOSK_TAILSCALE=no
+elif [[ "$STAGE_IMAGE" != 0 ]]; then
+  echo "KIOSK_STAGE_IMAGE must be 0 or 1" >&2
+  exit 1
+fi
 
 # Preserve the original user choices when reinstalling from a fresh checkout.
 # update.sh already loads this file, but manual install.sh reruns need the same
@@ -222,7 +237,7 @@ systemctl daemon-reload
 systemctl enable kiosk-control.service
 # Always (re)start so a fresh unit (e.g. a new User=) takes effect even when
 # the service was already running.
-systemctl restart kiosk-control.service
+if [[ "$STAGE_IMAGE" == 0 ]]; then systemctl restart kiosk-control.service; fi
 systemctl enable kiosk-browser.service
 
 # Bring the graphical session up RIGHT NOW so the kiosk is fully running when
@@ -237,11 +252,11 @@ systemctl enable lightdm
 # graphical.target` is a no-op -- restarting it applies the new autologin user
 # immediately. Best-effort so headless machines without a working display
 # still install cleanly and land on the kiosk on next boot.
-systemctl restart lightdm || true
-systemctl start graphical.target || true
-
-# launch-kiosk.sh's wait_for_x handles the boot race with lightdm.
-systemctl restart kiosk-browser.service
+if [[ "$STAGE_IMAGE" == 0 ]]; then
+  systemctl restart lightdm || true
+  systemctl start graphical.target || true
+  systemctl restart kiosk-browser.service
+fi
 
 # --- Panel access: Caddy reverse proxy with HTTPS ------------------------------
 # The control server binds to 127.0.0.1 only, so the panel is NOT exposed in
@@ -270,13 +285,20 @@ fi
 # and the current LAN IP. Generated cross-platform via Node (selfsigned); a
 # bare ":443" site with `tls internal` does not get automatic HTTPS, so we
 # provide explicit cert files.
-PANEL_HOST="$(hostname).local"
-"$NODE_BIN" "$DEST_DIR/kiosk/gen-cert.js" /etc/caddy "$PANEL_HOST" \
-  || { echo "error: failed to generate the panel certificate" >&2; exit 1; }
-# Caddy runs as its own unprivileged user — make the certs readable by it.
-chown caddy:caddy /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem
-chmod 644 /etc/caddy/kiosk-cert.pem
-chmod 600 /etc/caddy/kiosk-key.pem
+if [[ "$STAGE_IMAGE" == 1 ]]; then
+  sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@NODE_BIN@|$NODE_BIN|g" \
+      "$SRC_DIR/kiosk/kiosk-first-boot.service" > /etc/systemd/system/kiosk-first-boot.service
+  systemctl daemon-reload
+  systemctl enable kiosk-first-boot.service
+else
+  PANEL_HOST="$(hostname).local"
+  "$NODE_BIN" "$DEST_DIR/kiosk/gen-cert.js" /etc/caddy "$PANEL_HOST" \
+    || { echo "error: failed to generate the panel certificate" >&2; exit 1; }
+  # Caddy runs as its own unprivileged user — make the certs readable by it.
+  chown caddy:caddy /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem
+  chmod 644 /etc/caddy/kiosk-cert.pem
+  chmod 600 /etc/caddy/kiosk-key.pem
+fi
 
 cat > /etc/caddy/Caddyfile <<EOF
 :$PANEL_PORT {
@@ -287,11 +309,16 @@ cat > /etc/caddy/Caddyfile <<EOF
 }
 EOF
 systemctl enable caddy
-systemctl restart caddy
+if [[ "$STAGE_IMAGE" == 0 ]]; then systemctl restart caddy; fi
 
 # DNS-SD announcement for local controllers. No credentials in the record.
 install -d /etc/avahi/services
 sed "s|<port>443</port>|<port>$PANEL_PORT</port>|" "$DEST_DIR/kiosk/service-timer.service" > /etc/avahi/services/service-timer.service
+if [[ "$STAGE_IMAGE" == 1 ]]; then
+  systemctl enable avahi-daemon
+  echo "Kiosk template staged. Shut down before first boot and seal the base OS separately."
+  exit 0
+fi
 systemctl enable --now avahi-daemon
 
 # --- Tailscale (optional, for remote access) -----------------------------------

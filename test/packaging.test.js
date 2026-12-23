@@ -68,3 +68,20 @@ test('Caddy installation prefers the distro and converts the fallback key before
   assert.match(run('1'), /update -qq\ninstall -y -qq caddy/);
   assert.equal(fs.readFileSync(path.join(dir, 'caddy-stable-archive-keyring.gpg'), 'utf8'), 'synthetic\n');
 });
+
+test('template produces distinct first-boot identities, with no key in the assembled files', t => {
+  const dir = scratch(t);
+  const unit = read('kiosk/kiosk-first-boot.service');
+  assert.match(unit, /Before=caddy.service kiosk-control.service/);
+  assert.match(unit, /ExecStart=@NODE_BIN@ @DEST@\/kiosk\/gen-cert.js \/etc\/caddy/);
+  const install = read('kiosk/install.sh');
+  assert.match(install, /systemctl enable kiosk-first-boot.service\nelse\n  PANEL_HOST/);
+  const identities = ['one', 'two'].map(name => {
+    const out = path.join(dir, name);
+    fs.mkdirSync(out);
+    assert.equal(fs.readdirSync(out).length, 0);
+    execFileSync(process.execPath, [path.join(root, 'kiosk/gen-cert.js'), out, 'fixture.local']);
+    return new crypto.X509Certificate(fs.readFileSync(path.join(out, 'kiosk-cert.pem'))).fingerprint256;
+  });
+  assert.notEqual(identities[0], identities[1]);
+});
