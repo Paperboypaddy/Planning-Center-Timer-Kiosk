@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		028B28E6EED4AA719186B856 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 56643F46A79AF9D3AFA53446 /* PrivacyInfo.xcprivacy */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
@@ -20,6 +21,8 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A2B897150F15FFCD4CABCD56 /* ProductionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DC5F6F7FBC0B51C16BC6FBD /* ProductionBridge.swift */; };
+		A87A2B1B5789CD1104A167B9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 09957607D73027733CB274CA /* Assets.xcassets */; };
+		A9C3CA6098747466A6AAB99D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8A7516A439E9C410D3C8B70B /* PrivacyInfo.xcprivacy */; };
 		AA39D67AFDA8D2DB50376009 /* ServiceTimerWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = FEEC525CE1B46F77923032B0 /* ServiceTimerWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		ACBE150805753C4D9C9413D6 /* ServiceTimerActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96495EB7AF804582E03BC8BF /* ServiceTimerActivityAttributes.swift */; };
 		BB6576A38141D3F55F08E2A7 /* ServiceTimerWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97081A65B2B84642AF9B7F41 /* ServiceTimerWidget.swift */; };
@@ -90,6 +93,7 @@
 
 /* Begin PBXFileReference section */
 		077308AA2EF133F4BDD7A065 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		09957607D73027733CB274CA /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		1DC5F6F7FBC0B51C16BC6FBD /* ProductionBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductionBridge.swift; sourceTree = "<group>"; };
@@ -100,11 +104,13 @@
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		48E0C895237B84B3914DEC1D /* ko */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/Localizable.strings; sourceTree = "<group>"; };
+		56643F46A79AF9D3AFA53446 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
+		8A7516A439E9C410D3C8B70B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		96495EB7AF804582E03BC8BF /* ServiceTimerActivityAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ServiceTimerActivityAttributes.swift; sourceTree = "<group>"; };
 		97081A65B2B84642AF9B7F41 /* ServiceTimerWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ServiceTimerWidget.swift; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
@@ -156,6 +162,7 @@
 			children = (
 				BEE4446B3430A8F171155300 /* ServiceTimerWatchApp.swift */,
 				EB79B981CAA8D6BF24F09B16 /* Info.plist */,
+				09957607D73027733CB274CA /* Assets.xcassets */,
 			);
 			name = ServiceTimerWatch;
 			path = ServiceTimerWatch;
@@ -237,6 +244,7 @@
 				2E63DE2A438CB994FC7E2ACD /* Runner.entitlements */,
 				1DC5F6F7FBC0B51C16BC6FBD /* ProductionBridge.swift */,
 				96495EB7AF804582E03BC8BF /* ServiceTimerActivityAttributes.swift */,
+				8A7516A439E9C410D3C8B70B /* PrivacyInfo.xcprivacy */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -257,6 +265,7 @@
 				F015F2E1BD20379C1EDE1AB3 /* ServiceTimerWidget.entitlements */,
 				7D78C2A4F9A84778BAB13540 /* Localizable.strings */,
 				B04AC0EE0CE56159212A5EF5 /* ServiceTimerLiveActivity.swift */,
+				56643F46A79AF9D3AFA53446 /* PrivacyInfo.xcprivacy */,
 			);
 			name = ServiceTimerWidget;
 			path = ServiceTimerWidget;
@@ -393,6 +402,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A87A2B1B5789CD1104A167B9 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -408,6 +418,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8E23E750DF65379B76FB99B6 /* Localizable.strings in Resources */,
+				028B28E6EED4AA719186B856 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -419,6 +430,7 @@
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+				A9C3CA6098747466A6AAB99D /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

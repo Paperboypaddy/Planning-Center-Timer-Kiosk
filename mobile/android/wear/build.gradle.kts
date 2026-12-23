@@ -7,7 +7,9 @@ android {
         applicationId = "com.paperboypaddy.servicetimer"
         minSdk = 30
         targetSdk = 36
-        versionCode = 7
+        // Keep the Wear OS release code distinct from the phone release code.
+        // Reserve the 100000 range for watch bundles.
+        versionCode = 100007
         versionName = "0.7.0"
     }
     compileOptions {
