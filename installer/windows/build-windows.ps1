@@ -16,16 +16,8 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $App = Join-Path $Root 'app'
 
 Write-Host "==> Bundling shared code into $App"
-foreach ($folder in @('server', 'public')) {
-  $target = Join-Path $App $folder
-  New-Item -ItemType Directory -Force $target | Out-Null
-  Copy-Item -Recurse -Force (Join-Path $Root "$folder\*") $target
-}
-New-Item -ItemType Directory -Force (Join-Path $App 'kiosk') | Out-Null
-Copy-Item -Force (Join-Path $Root 'kiosk\gen-cert.js') (Join-Path $App 'kiosk\gen-cert.js')
-
-Write-Host "==> Generating the app/tray icon"
-& node (Join-Path $App 'gen-icon.js') (Join-Path $App 'build\icon.ico')
+& node (Join-Path $PSScriptRoot 'stage.js')
+if ($LASTEXITCODE -ne 0) { throw "Staging the server and app icon failed" }
 
 Write-Host "==> Installing Electron + server dependencies"
 Push-Location $App
@@ -47,11 +39,14 @@ if (-not $isAdmin -and -not $devMode) {
 }
 Push-Location $App
 try {
-  & (Join-Path $App 'node_modules\.bin\electron-builder.cmd') --win portable --publish never
+  & (Join-Path $App 'node_modules\.bin\electron-builder.cmd') --win portable --x64 --publish never
   if ($LASTEXITCODE -ne 0) { throw "Portable build failed" }
 } finally {
   Pop-Location
 }
+
+& node (Join-Path $PSScriptRoot 'verify.js')
+if ($LASTEXITCODE -ne 0) { throw "Windows payload verification failed" }
 
 Write-Host "==> Compiling KioskSetup.exe with Inno Setup"
 $iscc = $env:ISCC
