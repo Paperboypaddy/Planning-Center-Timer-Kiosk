@@ -5,6 +5,11 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="${1:?Supply a scratch directory containing checksums and noble-server-cloudimg-arm64.img}"
 firmware="${QEMU_FIRMWARE:-/opt/homebrew/share/qemu}"
+mode="${2:-install}"
+case "$mode" in
+  install|nix) ;;
+  *) echo 'Expected install or nix' >&2; exit 2 ;;
+esac
 cd "$work"
 image=noble-server-cloudimg-arm64.img
 grep -E '^[0-9a-f]{64} [ *]noble-server-cloudimg-arm64\.img$' checksums | shasum -a 256 -c -
@@ -14,7 +19,7 @@ qemu-img create -q -f qcow2 -F qcow2 -b "$PWD/$image" "$run/disk.qcow2" 14G
 cd "$run"
 git -C "$root" rev-parse HEAD > revision
 git -C "$root" archive --format=tar.gz -o "$PWD/source.tgz" HEAD \
-  .github/scripts/install-test.sh kiosk docs public server package-lock.json package.json
+  .github/scripts/install-test.sh kiosk docs public server package-lock.json package.json flake.nix flake.lock nix tools/nix-guest.sh
 mkdir seed
 printf 'instance-id: kiosk-smoke\nlocal-hostname: kiosk-smoke\n' >seed/meta-data
 cat >seed/user-data <<'CLOUD'
@@ -40,7 +45,11 @@ runcmd:
       echo 'Acquire::Retries "3";' >/etc/apt/apt.conf.d/80kiosksmoke
       echo 'Acquire::Languages "none";' >>/etc/apt/apt.conf.d/80kiosksmoke
       trap 'echo "Failed with status $? at line $LINENO while running $BASH_COMMAND"' ERR
-      source .github/scripts/install-test.sh
+      if [[ __MODE__ == nix ]]; then
+        source tools/nix-guest.sh
+      else
+        source .github/scripts/install-test.sh
+      fi
     SMOKE
     then
       echo KIOSK_SMOKE_PASS >/dev/ttyAMA0
@@ -54,9 +63,10 @@ power_state:
   mode: poweroff
   timeout: 30
 CLOUD
+sed -i '' "s/__MODE__/$mode/g" seed/user-data
 hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o "$PWD/seed.iso" seed
 cp "$firmware/edk2-arm-vars.fd" vars.fd
-timeout 2400 qemu-system-aarch64 -machine virt,accel=hvf -cpu host -smp 2 -m 2048 \
+timeout 2400 qemu-system-aarch64 -machine virt,accel=hvf -cpu host -smp 2 -m 3072 \
   -display none -monitor none -serial file:console.log -no-reboot \
   -drive "file=$firmware/edk2-aarch64-code.fd,format=raw,if=pflash,readonly=on" \
   -drive file=vars.fd,format=raw,if=pflash \
