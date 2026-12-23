@@ -199,7 +199,15 @@ test('GET /api/update/progress is public and reflects the state file', async () 
   const config = loadConfig(configPath);
   const kiosk = new KioskDriver({ host: '127.0.0.1', port: -1, idleUrl: 'http://127.0.0.1:3001/nowplaying', reconnectMs: 100 });
   const cec = { isAvailable: () => true, powerOn: async () => ({ ok: true }), powerOff: async () => ({ ok: true }), powerStatus: async () => ({ ok: true, power: null }) };
-  const { app } = createApp({ config, kiosk, configPath, idleUrl: 'http://127.0.0.1:3001/nowplaying', logger: quietLogger, cec, version: '2026.8.4' });
+  // Exercise the Linux installer contract on every host without starting a process.
+  let launched;
+  function spawnUpdater(command, args) {
+    launched = { command, args };
+    const child = new (require('node:events').EventEmitter)();
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  }
+  const { app } = createApp({ updatePlatform: 'linux', spawnUpdater, config, kiosk, configPath, idleUrl: 'http://127.0.0.1:3001/nowplaying', logger: quietLogger, cec, version: '2026.8.4' });
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -212,9 +220,8 @@ test('GET /api/update/progress is public and reflects the state file', async () 
     assert.equal(body.state, 'idle');
 
     // POST /api/update resolves the tag it offered via the update API, writes
-    // a starting state, then spawns the updater. The spawn may succeed or fail
-    // depending on whether sudo exists here, but the state write must happen
-    // either way. KIOSK_UPDATE_BASE points at a local mock so the resolution
+    // a starting state, then invokes the synthetic updater.
+    // KIOSK_UPDATE_BASE points at a local mock so the resolution
     // never touches the real GitHub API.
     const mockApi = await startMockRelease((url) => ({ body: REL('2026.8.5') }));
     const oldBase = process.env.KIOSK_UPDATE_BASE;
@@ -232,7 +239,8 @@ test('GET /api/update/progress is public and reflects the state file', async () 
     }
     res = await fetch(`${base}/api/update/progress`);
     body = await res.json();
-    assert.ok(['starting', 'error'].includes(body.state), `state was "${body.state}"`);
+    assert.equal(body.state, 'starting');
+    assert.deepEqual(launched, { command: 'sudo', args: ['-n', process.execPath, '2026.8.5'] });
     assert.equal(body.progress, 0);
   } finally {
     kiosk.stop();

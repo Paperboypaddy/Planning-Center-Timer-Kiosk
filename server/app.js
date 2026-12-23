@@ -48,7 +48,7 @@ const wifiModule = require('./wifi');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
-function createApp({ setupOptions = {}, config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false, rebootFn = null, version = require('../package.json').version }) {
+function createApp({ updatePlatform = process.platform, spawnUpdater = spawn, setupOptions = {}, config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false, rebootFn = null, version = require('../package.json').version }) {
   kiosk.idleUrl = idleUrl || `http://127.0.0.1:3001/nowplaying`;
   const authScope = crypto.randomUUID();
   config.operators ||= [];
@@ -103,7 +103,7 @@ function createApp({ setupOptions = {}, config, kiosk, configPath, idleUrl, logg
       version,
       capabilities: { pcoOAuth: legacyKey() ? 0 : 1, productionSuite: 1, exactDuration: true, roles: true, hold: true, cues: true, history: true, planPreview: true },
       updatePrereleases: config.update.includePrereleases,
-      canApplyUpdate: canApplyUpdate(),
+      canApplyUpdate: canApplyUpdate(process.env, updatePlatform),
     };
   }
 
@@ -372,7 +372,7 @@ function createApp({ setupOptions = {}, config, kiosk, configPath, idleUrl, logg
         includePrereleases: config.update.includePrereleases,
         signal: req.signal,
       });
-      info.canApplyUpdate = canApplyUpdate();
+      info.canApplyUpdate = canApplyUpdate(process.env, updatePlatform);
       if (info.updateAvailable && !info.canApplyUpdate) {
         info.note =
           info.note ||
@@ -390,8 +390,8 @@ function createApp({ setupOptions = {}, config, kiosk, configPath, idleUrl, logg
   // Progress is tracked in a state file the panel polls via
   // GET /api/update/progress.
   app.post('/api/update', async (req, res) => {
-    const script = updateScriptPath();
-    if (!canApplyUpdate()) {
+    const script = updateScriptPath(process.env, updatePlatform);
+    if (!canApplyUpdate(process.env, updatePlatform)) {
       return res.json({
         ok: false,
         hint:
@@ -399,7 +399,7 @@ function createApp({ setupOptions = {}, config, kiosk, configPath, idleUrl, logg
         releaseUrl: releasesUrl(),
       });
     }
-    if (process.platform === 'linux') {
+    if (updatePlatform === 'linux') {
       const stateFile = updateStatePath(configPath);
       writeUpdateState(stateFile, { state: 'starting', progress: 0, message: 'Starting update\u2026' });
       // Resolve the exact release the panel offered (honoring the prerelease
@@ -415,7 +415,7 @@ function createApp({ setupOptions = {}, config, kiosk, configPath, idleUrl, logg
       }
       const args = ['-n', script];
       if (target) args.push(target);
-      const child = spawn('sudo', args, { detached: true, stdio: 'ignore' });
+      const child = spawnUpdater('sudo', args, { detached: true, stdio: 'ignore' });
       child.on('error', (err) => {
         writeUpdateState(stateFile, { state: 'error', progress: 0, message: `could not start the update: ${err.message}` });
         logger.error(`[update] could not start update: ${err.message}`);
