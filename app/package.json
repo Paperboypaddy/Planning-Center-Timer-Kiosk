@@ -13,6 +13,7 @@
     "selfsigned": "^5.5.0"
   },
   "devDependencies": {
+    "7zip-bin": "5.2.0",
     "@electron/asar": "3.4.1",
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"

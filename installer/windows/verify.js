@@ -8,7 +8,10 @@ const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const root = path.resolve(__dirname, '../..');
 const app = path.join(root, 'app');
-const asar = createRequire(path.join(app, 'package.json'))('@electron/asar');
+const appRequire = createRequire(path.join(app, 'package.json'));
+const asar = appRequire('@electron/asar');
+const { path7za } = appRequire('7zip-bin');
+const { execFileSync } = require('node:child_process');
 const dist = path.join(app, 'dist');
 const archive = path.join(dist, 'win-unpacked/resources/app.asar');
 
@@ -34,7 +37,13 @@ function verify(relative, source = root) {
 }
 checkPE('Planning-Center-Kiosk.exe', false);
 checkPE('win-unpacked/Planning Center Kiosk.exe', true);
+// The portable wrapper embeds a solid 7z payload. Confirm that the archive
+// we are about to inspect is the one actually shipped in the executable.
+const embedded = execFileSync(path7za, [
+  'x', '-so', path.join(dist, 'Planning-Center-Kiosk.exe'), 'resources/app.asar',
+], { maxBuffer: fs.statSync(archive).size + 1024 * 1024 });
+assert.ok(embedded.equals(fs.readFileSync(archive)), 'Portable archive differs from win-unpacked');
 for (const name of ['server', 'public', 'kiosk/gen-cert.js']) verify(name);
 for (const name of ['main.js', 'build/icon.ico']) verify(name, app);
 assert.equal(JSON.parse(asar.extractFile(archive, 'package.json')).version, require('../../package.json').version);
-console.log('PASS portable PE, x64 runtime, app version, icon, server, certificate helper and web payload');
+console.log('PASS portable PE, embedded ASAR, x64 runtime, app version, icon, server, certificate helper and web payload');
