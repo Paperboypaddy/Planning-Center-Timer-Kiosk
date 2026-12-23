@@ -65,7 +65,7 @@ function mountPairing(app, { now = Date.now, file, setup, pi } = {}) {
       const configuredPort = Number(process.env.KIOSK_PANEL_PORT || 443);
       const port = Number.isInteger(configuredPort) && configuredPort > 0 && configuredPort <= 65535 ? configuredPort : 443;
       const hosts = Object.values(os.networkInterfaces()).flat().filter(entry => entry && !entry.internal && entry.family === 'IPv4').map(entry => entry.address);
-      const hostname = os.hostname().toLowerCase();
+      const hostname = (process.env.KIOSK_PANEL_HOST || os.hostname()).toLowerCase();
       if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(hostname)) hosts.unshift(hostname.endsWith('.local') || hostname.includes('.') ? hostname : hostname + '.local');
       const addresses = [...new Set(hosts)].slice(0, 5).map(host => `https://${host}:${port}`);
       if (!addresses.length) return { visible: false };

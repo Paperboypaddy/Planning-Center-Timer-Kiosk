@@ -11,16 +11,14 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const selfsigned = require('selfsigned');
 
 const DAYS = 3650;
 
 function lanIp() {
   try {
-    const out = execFileSync('hostname', ['-I'], { encoding: 'utf8', timeout: 3000 }).trim();
-    const first = out.split(/\s+/)[0];
-    return first && /^\d+\.\d+\.\d+\.\d+$/.test(first) ? first : '';
+    const addresses = Object.values(os.networkInterfaces()).flat();
+    return addresses.find(entry => entry && !entry.internal && entry.family === 'IPv4')?.address || '';
   } catch {
     return '';
   }

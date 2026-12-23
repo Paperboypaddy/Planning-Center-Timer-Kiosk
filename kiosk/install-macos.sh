@@ -9,12 +9,12 @@
 # process, so it's best-effort on a user launchd agent.
 #
 # Usage:  ./kiosk/install-macos.sh
-# Env:    KIOSK_PANEL_USER, KIOSK_PANEL_PASSWORD
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST_DIR="/usr/local/planningcenter-kiosk"
 CONFIG_DIR="/usr/local/var/lib/kiosk"
+PANEL_HOST="$(/usr/sbin/scutil --get LocalHostName).local"
 
 if ! command -v node >/dev/null 2>&1; then
   echo "==> Installing Node.js via Homebrew"
@@ -38,10 +38,10 @@ sudo chown "$(id -u):$(id -g)" "$CONFIG_DIR"
 sudo chmod 700 "$CONFIG_DIR"
 sudo cp -R "$SRC_DIR/server" "$SRC_DIR/public" "$SRC_DIR/kiosk" \
   "$SRC_DIR/package.json" "$SRC_DIR/package-lock.json" "$DEST_DIR/"
-( cd "$DEST_DIR" && sudo npm install --omit=dev --no-audit --no-fund )
+( cd "$DEST_DIR" && sudo npm ci --omit=dev --no-audit --no-fund )
 
-echo "==> Configuring the panel (password + cert + Caddy config)"
-sudo "$NODE_BIN" "$DEST_DIR/kiosk/setup.js" "$DEST_DIR"
+echo "==> Configuring panel TLS and Caddy"
+sudo KIOSK_PANEL_HOST="$PANEL_HOST" "$NODE_BIN" "$DEST_DIR/kiosk/setup.js" "$DEST_DIR"
 sudo chown "$(id -u):$(id -g)" "$DEST_DIR/caddy/kiosk-key.pem"
 sudo chmod 600 "$DEST_DIR/caddy/kiosk-key.pem"
 
@@ -63,6 +63,7 @@ cat > "$LAUNCH_AGENT" <<EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>KIOSK_PANEL_HOST</key><string>$PANEL_HOST</string>
     <key>KIOSK_PORT</key><string>3001</string>
     <key>KIOSK_CERT</key><string>$DEST_DIR/caddy/kiosk-cert.pem</string>
     <key>KIOSK_CONFIG</key><string>$CONFIG_DIR/config.json</string>
@@ -79,7 +80,12 @@ launchctl load "$LAUNCH_AGENT"
 echo "==> Installing the 'Kiosk Control panel' app in /Applications"
 APP="/Applications/Planning Center Kiosk.app"
 sudo mkdir -p "$APP/Contents/MacOS"
-sudo cp "$DEST_DIR/kiosk/open-panel.js" "$APP/Contents/MacOS/Kiosk"
+sudo tee "$APP/Contents/MacOS/Kiosk" >/dev/null <<'LAUNCH'
+#!/bin/sh
+set -eu
+host="$(/usr/sbin/scutil --get LocalHostName)"
+exec /usr/bin/open "https://$host.local"
+LAUNCH
 sudo tee "$APP/Contents/Info.plist" >/dev/null <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -93,7 +99,7 @@ sudo chmod +x "$APP/Contents/MacOS/Kiosk"
 
 echo
 echo "==> Done."
-echo "    Panel:      https://$(hostname).local"
+echo "    Panel:      https://$PANEL_HOST"
 echo "    Scan the kiosk QR inside Service Timer to create the administrator."
 echo "    Control:    /Applications/Planning Center Kiosk.app"
 echo "    Note:       allow Caddy in the macOS firewall when prompted."

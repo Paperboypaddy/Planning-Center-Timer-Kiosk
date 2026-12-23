@@ -17,8 +17,13 @@ const { execFileSync } = require('child_process');
 async function main() {
   const appDir = path.resolve(process.argv[2] || process.cwd());
   const outDir = path.resolve(process.argv[3] || path.join(appDir, 'caddy'));
-  const host = `${os.hostname()}.local`;
+  const host = process.env.KIOSK_PANEL_HOST || os.hostname().split('.')[0] + '.local';
   const panelPort = Number(process.env.KIOSK_PANEL_PORT || 443);
+
+  const localPort = Number(process.env.KIOSK_PORT || 3001);
+  for (const port of [panelPort, localPort]) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid kiosk port');
+  }
 
   // Self-signed cert (cross-platform generator).
   execFileSync(process.execPath, [path.join(__dirname, 'gen-cert.js'), outDir, host], { stdio: 'inherit' });
@@ -27,8 +32,8 @@ async function main() {
   const keyPath = path.join(outDir, 'kiosk-key.pem').replace(/\\/g, '/');
 
   const caddyfile = `:${panelPort} {
-    tls ${certPath} ${keyPath}
-    reverse_proxy 127.0.0.1:3001 {
+    tls "${certPath}" "${keyPath}"
+    reverse_proxy 127.0.0.1:${localPort} {
         flush_interval -1
     }
 }
