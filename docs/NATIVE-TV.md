@@ -1,6 +1,9 @@
 # Service Timer on native TVs
 
-Android TV and Apple TV run dedicated display apps. They receive the authoritative timer from the local Service Timer server over HTTPS. The server can run without Chromium or any attached screen on an existing LAN computer. The TV apps do not run Express or import Planning Center plans directly. Existing phone and watch remotes continue to operate the server through its existing API.
+This guide covers **Connect external kiosk**. Android TV and Apple TV
+start in [standalone host mode](TV-HOST-MODE.md). Press OK or Select twice
+to open Settings and switch to a computer-hosted timer. External displays
+receive snapshots over HTTPS and use a display-only credential.
 
 ## Build locally
 
@@ -23,4 +26,5 @@ TV display credentials cannot operate the timer or view operator accounts, the P
 
 ## Distribution
 
-The TV apps are independent store applications with their own TV identifier above. Register the tvOS identifier/profile in the Apple developer account, choose an available display name and sign an archive. Android needs an approved upload key and Play record with Android TV eligibility. The phone/widget/watch and original Android phone/Wear identifiers are already distinct from this TV identifier. Production signing and store processing need owner-managed credentials and approval.
+Both TV applications have separate store records. See [local acceptance](LOCAL-ACCEPTANCE.md)
+for recorded beta versions and remaining hardware checks.

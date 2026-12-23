@@ -15,16 +15,12 @@ the same LAN. The kiosk clock should be set correctly.
    panel. An older installed kiosk needs updating or rebuilding first.
    For local development run `npm ci`, `npm start` and, in another terminal,
    `npm run kiosk`. Open http://127.0.0.1:3001 on that computer.
-2. In the panel configure the Planning Center API key and import upcoming
-   plans. No Planning Center Live browser login is needed for the local timer.
-3. Install the Flutter controller on Android 8+ or iOS 15+ (see
-   [mobile build and testing](mobile/README.md)). Join the
-   kiosk network, open Service Timer and tap a kiosk. Compare the five emojis
-   with the bottom-right corner of the TV. If the order matches, tap **They
-   match** within 30 seconds and sign in. Otherwise cancel. The prompt works
-   on both the idle and active timer views. **Switch kiosk** opens the list
-   without interrupting playback. Open the paired kiosk options to identify
-   the TV or forget it. **Settings** also includes **Identify TV**.
+2. Join the kiosk network with Service Timer on Android or iPhone. Tap
+   **Scan kiosk QR** and create the first administrator. Sign in to Planning
+   Center on your phone. Existing API-key installations still work.
+3. Pair additional phones by matching the five emojis and signing in. See
+   [phone setup](docs/SETUP.md), [mobile builds](mobile/README.md) and
+   [standalone Apple TV and Android TV](docs/TV-HOST-MODE.md).
 4. Tap **Choose service** or the current service name, select a saved service
    or import an upcoming plan,
    and confirm the load. The first item starts paused. **Settings** includes
@@ -46,13 +42,13 @@ Reload a plan to pick up edits.
 
 ### Native mobile controller and LAN discovery
 
-Flutter renders the controls and countdown on Android and iOS. The Pi owns
+Flutter renders the controls and countdown on Android and iOS. The kiosk owns
 the clock and order. Phones poll the JSON API, use server time plus elapsed
 device time and send commands with a revision. Losing a phone leaves playback
-running. The app keeps a kiosk session in private storage. The Planning Center
-key stays on the Pi.
+running. The app keeps a kiosk session in private storage. Planning Center
+credentials stay on the host.
 
-The Linux installer publishes `_servicetimer._tcp` on port 443 via Avahi.
+The Linux installer publishes `_servicetimer._tcp` on the panel port (default 443) via Avahi.
 To enable this on an existing Pi, copy `kiosk/service-timer.service` to
 `/etc/avahi/services/` and enable avahi-daemon. This is a DNS-SD record,
 not a systemd unit. Discovery requires multicast DNS between devices and
@@ -61,7 +57,7 @@ network changes. The last verified address is retried alongside discovery.
 An address can also be entered manually.
 
 Pairing uses the kiosk's public HTTPS certificate. Discovery checks the
-certificate without sending an HTTP request. Each request uses a fresh random
+certificate without sending an HTTP request. The first administrator uses the one-time setup QR. Later pairing uses a fresh random
 nonce. Phone and display independently derive the same five symbols from
 the certificate and nonce. Matching helps identify the screen. It grants
 no access to timer controls. Each certificate has a separate local pairing
@@ -109,9 +105,9 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for setup and feature differences.
 
 Full walkthrough: **[docs/SETUP.md](docs/SETUP.md)** · platform matrix:
 **[docs/PLATFORMS.md](docs/PLATFORMS.md)** · pilot checklist:
-**[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**
+**[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**. See [local acceptance](docs/LOCAL-ACCEPTANCE.md) for reproducible checks and remaining device work.
 
-Create the panel admin account, configure the API key and import services.
+For a computer-free setup, launch Service Timer on Apple TV or Android TV and scan its QR. Press OK once to reveal Settings and again to open it. Select **Connect external kiosk** to use an existing server instead.
 
 ---
 
@@ -122,7 +118,7 @@ Create the panel admin account, configure the API key and import services.
 On Linux with HDMI-CEC (`cec-utils`):
 
 - Manual TV on / off / status from the panel
-- **Auto-on** before the next service or rehearsal (needs a PCO API key)
+- **Auto-on** before the next service or rehearsal (requires a Planning Center connection)
 - **Reboot schedule** via simple presets or a 5-field cron expression
 
 ### Wi-Fi (Raspberry Pi)

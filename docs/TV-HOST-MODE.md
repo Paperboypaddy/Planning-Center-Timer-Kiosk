@@ -27,4 +27,6 @@ Open `tvos/ServiceTimerTV.xcodeproj` and build the `ServiceTimerTV` scheme. The 
 - `cd mobile && flutter test` tests the phone's QR identity check, token persistence boundaries and the actual loopback HTTP callback using a simulated browser callback, along with existing controller/UI tests.
 - The native host test uses a debug-only synthetic Planning Center fixture: Android launches the TV QA Activity with `--ez qaSyntheticPco true`. tvOS launches the simulator with `SIMCTL_CHILD_SERVICE_TIMER_QA_LOCAL_HOST=1` and `SIMCTL_CHILD_SERVICE_TIMER_QA_SYNTHETIC_PCO=1`. The fixture has separate credential/config/timer storage and cannot be enabled in a release build. Scan the displayed QR, verify the actual server certificate pin, and create a synthetic administrator. The fixture accepts code `fixture-code` with the state returned by OAuth start, returns a synthetic organization and service, and allows testing load and timer actions without contacting Planning Center. The two native emulator/simulator workflows were exercised through their local TLS listeners, including control commands, restart and retained identity/state.
 
-Physical Android/iOS phone browser-loopback behavior, physical-TV discovery and sleep behavior, TV-store registration/signing, and public distribution remain unverified. Production-signed TV builds are still needed before store beta testing.
+Physical phone browser callbacks, TV discovery and sleep behavior remain open.
+Signed TV beta artifacts and their recorded submission status are covered in
+[local acceptance](LOCAL-ACCEPTANCE.md).

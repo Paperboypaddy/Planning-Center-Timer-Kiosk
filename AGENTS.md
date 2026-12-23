@@ -7,10 +7,14 @@ before changing behavior.
 
 ## What this is
 
-A kiosk that drives the **Planning Center Services live/countdown page** on a
-wall TV. Operators pick the active service from a control panel on the same
-network. The TV tab is navigated via the **Chrome DevTools Protocol (CDP)** —
-not an iframe (PCO sends `X-Frame-Options` / CSP that would block embedding).
+Service Timer runs a local clock from imported Planning Center Services plans.
+Computer hosts use Express and a Chromium display. Apple TV and Android TV
+can host the timer directly or enroll as external displays. Flutter phones
+are the primary controllers, with watch companions and a web panel.
+
+See [setup](docs/SETUP.md), [TV hosts](docs/TV-HOST-MODE.md) and
+[local acceptance](docs/LOCAL-ACCEPTANCE.md). The two original proposals
+record design intent and historical status. Cloud management remains optional.
 
 | Platform | Packaging |
 | --- | --- |
@@ -62,18 +66,14 @@ flowchart LR
 
 ## Key concepts
 
-- **CDP driving** (`server/kiosk.js` · `KioskDriver`) — connects via
-  `chrome-remote-interface`, reconnects on crash, same-URL guard on
-  `navigate()`. Display-type/theme setters briefly emulate a desktop viewport
-  (PCO live-controller DOM only renders there), click, then restore. Black
-  loading background via `Page.addScriptToEvaluateOnNewDocument` (plus
-  `--blink-settings` / `--force-dark-mode` for browser chrome).
-- **Remote control** (`/api/remote/*`) — JPEG screencast over SSE; taps/keys
-  via `Input`. How one-time PCO login is done from the panel.
+- **Computer display** — `server/kiosk.js` reconnects to Chromium over CDP.
+  `server/app.js` switches between `/nowplaying` and the local timer.
+- **Timer** — `server/timer.js` owns playback, holds and timing modes.
+  Phones send revision-checked commands. Native TV hosts reuse this module.
 - **Scheduler** (`server/scheduler.js`) — CEC auto-on before next
   service/rehearsal; daily reboot via `cron-parser` (platform-aware reboot
   command).
-- **PCO importer** (`server/pco.js`) — Services v2 API, read-only. Bearer PAT
+- **PCO importer** (`server/pco.js`) — Services v2 API, read-only. OAuth bearer token, PAT
   or Basic `app_id:secret`. `KIOSK_PCO_API_BASE` for tests.
 
 ---
@@ -85,8 +85,10 @@ Auth lives **inside the app** on every platform (no Caddy `basic_auth`).
 
 - Cookie sessions (`kiosk_session`, HttpOnly, SameSite=Lax, Secure on HTTPS;
   server-side token Map).
-- First-run setup: `GET /api/auth/status` → `{ authenticated, setupRequired }`;
-  `POST /api/auth/setup` then normal login/logout.
+- First-run LAN setup requires the transient QR token for `POST /api/auth/setup`.
+  Only the local screen receives the claim QR. The computer adapter in
+  `server/computer-setup.js` shares `server/kiosk-setup.js` with TV hosts.
+  Use the async current credential for imports, timer loads and scheduling.
 - Credentials in `config.json` as `admin: { username, passwordHash }`
   (bcrypt). `GET /api/state` exposes only `adminConfigured`.
 - `requireAuth` mounts **after** `/api/auth/*`, so auth routes are public.
@@ -116,7 +118,7 @@ Auth lives **inside the app** on every platform (no Caddy `basic_auth`).
 
 ```json
 {
-  "urlTemplate": "https://services.planningcenteronline.com/live/{serviceId}",
+  "urlTemplate": "/timer.html?tv",
   "activeServiceId": null,
   "defaultDisplayType": null,
   "defaultTheme": null,
@@ -173,11 +175,10 @@ and `test/auth-api.test.js`. Add tests with new routes/features.
   them). Pass `--force` to rotate.
 - Sessions expire after 24h, wipe on password change, and die on server
   restart (in-memory).
-- Navigation allowlisted to PCO hosts (+ local idle URL);
-  `/api/remote/start` always opens the hard-coded PCO login URL.
+- Planning Center sign-in uses the phone browser callback. A computer kiosk
+  does not require a signed-in browser profile for local playback.
 - Version strings must match in root `package.json`, `app/package.json`, and
-  `installer/windows/kiosk.iss` (`MyAppVersion`). CI enforces via
-  `.github/scripts/check-versions.js`.
+  `installer/windows/kiosk.iss` (`MyAppVersion`). Covered by `test/packaging.test.js`.
 - Auth middleware on the HTTPS path must use raw Node
   (`res.setHeader` / `res.statusCode`), not Express `res.set()` /
   `res.status()`.

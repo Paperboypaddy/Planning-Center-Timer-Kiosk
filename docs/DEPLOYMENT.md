@@ -34,8 +34,8 @@ Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
       `KIOSK_PCO_API_KEY`; use a **read-only** Services token. The key is never
       returned by the API. (Stored in plaintext in `config.json` when saved
       from the panel — the device is the trust boundary.)
-- [ ] Backup `config.json` and the Chromium profile (services, admin hash, PCO
-      session) to a trusted location.
+- [ ] Keep the credential file and temporary copies out of backups and images.
+      Use a protected backup for configuration, which may contain a legacy key.
 
 ### Network exposure
 
@@ -91,14 +91,13 @@ Run on the exact Raspberry Pi / SBC / Mini PC and TV after a fresh install:
 - [ ] **Auth through the proxy** — from a LAN device, `/api/state` returns
       **401** before login; session cookie works through Caddy; forged
       `X-Forwarded-For: 127.0.0.1` cannot bypass auth
-- [ ] **PCO login** — remote control streams the kiosk; complete login from
-      the phone
-- [ ] **Session persistence** — reboot; kiosk still logged in to Planning
-      Center
-- [ ] **Service selection** — add a service, tap it, TV shows live/countdown
-- [ ] **Display type & theme** — apply both; they stick for the plan
+- [ ] **Phone setup** — scan a fresh QR, create an administrator, sign in
+      through the system browser and verify the intended organization.
+- [ ] **Persistence** — reboot, sign back in to the kiosk and import another plan.
+- [ ] **Service selection** — preview and load the service. Verify full-length,
+      end-on-time and automatic timing, hold and stage cues.
 - [ ] **TV power (CEC)** — on / off / status work from the panel
-- [ ] **Auto-on** — with a PCO API key, TV powers on before the next
+- [ ] **Auto-on** — with Planning Center connected, TV powers on before the next
       service/rehearsal
 - [ ] **Reboot schedule** — cron a few minutes ahead; device reboots on time
 - [ ] **Wi-Fi** (Pi + NetworkManager) — section appears; scan + WPA2 connect

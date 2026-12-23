@@ -3,8 +3,8 @@
 Get a kiosk running on real hardware in this order:
 
 1. Install
-2. Log in to Planning Center (once)
-3. Verify the live URL template
+2. Scan the kiosk QR in Service Timer
+3. Sign in on the phone and load a plan
 4. Reach the control panel
 5. Add services
 
@@ -46,67 +46,64 @@ sudo ./kiosk/install.sh
 
 This installs to `/opt/kiosk`, creates `/var/lib/kiosk`, sets up the lightdm
 kiosk session, starts the control-server and browser units, configures Caddy
-(HTTPS on :443), and optionally Tailscale. Create the admin account on first
-panel visit.
+(HTTPS on :443), and optionally Tailscale. The idle screen shows the setup QR once HTTPS is ready.
 
 ---
 
-## 2. First-time Planning Center login
+## 2. Pair the first phone
 
-The PCO session is a normal browser cookie in a persistent Chromium profile.
-Because the TV has no keyboard, use the panel's **remote control**:
+Install Service Timer on iPhone or Android. Join the kiosk network and allow
+local network and camera access. Choose **Scan kiosk QR** inside the app and
+scan the kiosk screen. The phone checks the HTTPS certificate against the QR.
+Choose an administrator name and a password of at least eight characters
+(up to 72 UTF-8 bytes). The first claim skips the emoji check. A setup code
+expires after three minutes. Scan the current screen again if it expires.
 
-1. Open the control panel (step 5) → **Kiosk remote control** → **Start remote
-   control**.
-2. Tap fields in the stream and type in the **type bar** below it. Use
-   **Enter** on your keyboard when ready. Approve 2FA on your phone as usual.
-3. When you reach the Services dashboard, tap **Stop**. The cookie is now in
-   the kiosk profile and survives reboots.
+A remote web browser can sign in after setup. For a headless installation use
+the local control panel at `http://127.0.0.1:3001` on the kiosk machine to
+create the administrator. Additional phones match the five symbols and sign
+in. A restart requires a new login while preserving the pairing identity.
 
-<details>
-<summary>Alternative: log in at the TV with a temporary keyboard</summary>
+### Optional Raspberry Pi hotspot pilot
 
-```bash
-sudo -u kiosk env KIOSK_PROFILE_DIR=/var/lib/kiosk/chromium-profile \
-  /opt/kiosk/kiosk/launch-kiosk.sh --login
-```
+Use a networked installation first. Set `KIOSK_PI_SETUP=1` for a **fresh**
+Linux install to enable the pilot. Existing installations can use a systemd
+environment override for `kiosk-control`. Leave the option off on other hosts.
+NetworkManager must be running, the adapter must support access point mode
+and the service account must already have permission to manage Wi-Fi.
+The installer grants no additional network privileges.
 
-Log in, close the window, then verify:
+After 30 seconds without an active Ethernet or Wi-Fi connection, a fresh
+supported Pi attempts to start a temporary network. Use the phone camera for
+the Wi-Fi QR, remain connected without internet, then use **Scan kiosk QR**
+inside Service Timer for the second code. Create the administrator. Choose
+**Connect kiosk to Wi-Fi**, enter the venue network details and reconnect
+the phone to that network. Reopen the same kiosk before signing in to
+Planning Center. A failed join attempts to create a new temporary network.
+Use its new Wi-Fi QR and the existing administrator. If no QR appears,
+connect Ethernet and verify NetworkManager support and permissions locally.
 
-```bash
-sudo ls /var/lib/kiosk/chromium-profile/Default/Cookies
-```
+This path requires the updated controller. The previously distributed beta
+predates the Wi-Fi form. Only simulated handover has been verified. Install
+separately on each machine. Never duplicate a configured disk image.
 
-</details>
+## 3. Connect Planning Center and load a plan
 
-> [!WARNING]
-> Do not log out of Planning Center in the kiosk browser — that clears the
-> session. If it expires, repeat the remote-control login (~30 seconds).
+Choose **Sign in to Planning Center** on the phone. Complete sign-in in the
+system browser using an account with Services access. Return to the app,
+choose an upcoming plan, preview it and load it. A loaded timer continues
+locally when internet access is lost. The controller still needs LAN access.
 
----
+If interrupted after administrator creation, sign in with that account and
+resume from **Production tools**. Disconnect there to revoke the connection.
+Existing API-key installations keep their import path. Clear the configured
+key or remove the environment override and reconnect to switch to OAuth.
 
-## 3. Verify the live URL template
-
-Default template:
-
-```text
-https://services.planningcenteronline.com/live/{serviceId}
-```
-
-Confirm it for your account:
-
-1. Open the **Live** page for an upcoming plan in Planning Center Services.
-2. Copy the URL — e.g. `https://services.planningcenteronline.com/live/90197325`.
-3. If it matches the default, you're done. Otherwise put `{serviceId}` where
-   the plan ID goes and update **Settings → URL template**.
-4. Create a service in the panel, select it, and confirm the TV shows the
-   countdown.
-
-> [!NOTE]
-> Display type / theme application clicks Planning Center's live-controller
-> DOM (`.LiveToolbar-control`, `.theme-toggle-switch`). Those selectors can
-> change without notice. Failures are best-effort — selection still succeeds.
-> See `setDisplayType` / `setTheme` in `server/kiosk.js`.
+The phone returns the authorization result to the kiosk. The kiosk keeps
+the verifier and stores rotating credentials separately from configuration
+in `<config path>.pco-credentials`. Electron uses safeStorage. On Linux and
+macOS the file is restricted to the service user. Exclude it and its temporary
+files from backups, images and diagnostic bundles.
 
 ---
 
@@ -133,8 +130,7 @@ https://<hostname>.local
 Examples: `https://raspberrypi.local`, `https://orangepizero3.local`. Same
 Wi-Fi/LAN required. Accept the self-signed cert warning once per device.
 
-On first visit, **Create admin account** (username + password, 8+ characters).
-Afterwards it's a normal login. Change the password under **Settings → Change
+Sign in with the account created in step 2. Change the password under **Settings → Change
 password**.
 
 If `.local` does not resolve (some phones), use the IP from `ip -4 addr show`:
@@ -158,7 +154,7 @@ Then reach the panel from your tailnet at `https://<machine-name>.ts.net`
 | Method | How |
 | --- | --- |
 | **Manual** | **+ Add service** → friendly name + PCO plan ID |
-| **Import** | Paste a PCO API key → **Load upcoming plans** → select |
+| **Import** | Sign in on the phone or configure a key, then **Load upcoming plans** → select |
 
 Tap a service to put it on the TV. **Show idle page** returns to `/nowplaying`.
 
@@ -211,3 +207,19 @@ App logic is architecture-agnostic. Only the launch layer needs care:
   `User=` / `XAUTHORITY=` in sync.
 - Prefer GPU drivers + `chrome://gpu` over adding `--disable-gpu` — see README
   platform notes.
+
+## Preparing an appliance template
+
+On a disposable, networked Pi OS template with NetworkManager and a suitable
+Wi-Fi adapter, the installer accepts `KIOSK_STAGE_IMAGE=1` together with
+`KIOSK_PI_SETUP=1`. Staging refuses existing kiosk directories or a previous
+kiosk identity. It installs packages and enables services, defers kiosk startup
+and certificate creation, and skips Tailscale. Shut down before rebooting.
+Use the normal base image tooling to remove provisioning accounts, network
+profiles and host-specific OS identity before capture. This installer only
+stages the application. It does not sanitize the base OS or write a disk image.
+
+On first boot, `kiosk-first-boot.service` generates the certificate and key
+before Caddy and the controller. Verify two independent installations have
+different fingerprints, updates keep each identity, and no configured kiosk
+state was included in the image. Complete hardware commissioning before use.

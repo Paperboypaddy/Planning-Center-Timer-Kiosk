@@ -1,8 +1,8 @@
 # Platforms
 
-The control software is the same everywhere: Node + a Chromium-based browser
-over the Chrome DevTools Protocol. Packaging and a few platform-specific
-features differ.
+Computer kiosks use Node and Chromium. Android TV and Apple TV can run a
+[standalone host](TV-HOST-MODE.md) or connect as a [display](NATIVE-TV.md).
+The matrix below describes computer installations.
 
 Related: [SETUP.md](SETUP.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [README](../README.md)
 
@@ -15,7 +15,7 @@ Related: [SETUP.md](SETUP.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [README](../R
 | Control server + panel | ✅ | ✅ | ✅ | ✅ |
 | Kiosk browser (CDP-driven) | ✅ X11 | ✅ Cage/Wayland | ✅ | ✅ |
 | Display type / theme | ✅ | ✅ | ✅ | ✅ |
-| Remote control / PCO login | ✅ | ✅ | ✅ | ✅ |
+| QR and phone sign-in | Local tests | Module wired | Adapter wired | Adapter wired |
 | PCO API importer | ✅ | ✅ | ✅ | ✅ |
 | Daily reboot schedule | ✅ | ✅ | ✅ | ⚠️ needs privileges |
 | TV power (CEC) + auto-on | ✅ | ✅ | ❌[^cec] | ❌ |
@@ -108,7 +108,7 @@ the same CDP logic, and a **system tray**:
 | **Quit** | Stop everything and exit |
 
 First run generates a self-signed cert under
-`%APPDATA%\Planning Center Kiosk`. Create the admin account on the panel.
+`%APPDATA%\Planning Center Kiosk`. Create the administrator from the phone using the displayed QR.
 Single-instance, restart-on-crash logging to `kiosk.log`, always non-elevated
 (avoids the admin-owned profile bug that broke Edge).
 
