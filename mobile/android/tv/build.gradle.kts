@@ -7,8 +7,8 @@ android {
         applicationId = "com.paperboypaddy.servicetimer.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -32,7 +32,7 @@ val bundleHost by tasks.registering(Exec::class) {
     val output = generatedHost.get().file("service-timer-host.js").asFile
     workingDir(repositoryRoot)
     inputs.dir(repositoryRoot.resolve("tv-host"))
-    inputs.files(repositoryRoot.resolve("server/timer.js"), repositoryRoot.resolve("server/timer-history.js"),
+    inputs.files(repositoryRoot.resolve("server/kiosk-setup.js"), repositoryRoot.resolve("server/timer.js"), repositoryRoot.resolve("server/timer-history.js"),
         repositoryRoot.resolve("server/pco.js"), repositoryRoot.resolve("server/auth.js"), repositoryRoot.resolve("package-lock.json"))
     outputs.file(output)
     commandLine("node", "tv-host/build.js", output.absolutePath)
