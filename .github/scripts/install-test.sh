@@ -63,6 +63,17 @@ VERSION="$(curl -s --max-time 5 http://127.0.0.1:3001/api/state \
   | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{}})" || true)"
 [ -n "$VERSION" ] || { echo "FAIL: control server did not respond"; exit 1; }
 
+echo "==> Verifying the first-run QR matches the installed TLS identity"
+curl -fsS --max-time 5 http://127.0.0.1:3001/api/pairing/qr | node -e '
+  const fs = require("node:fs"), crypto = require("node:crypto");
+  const qr = JSON.parse(fs.readFileSync(0, "utf8"));
+  const cert = new crypto.X509Certificate(fs.readFileSync("/etc/caddy/kiosk-cert.pem"));
+  if (!qr.visible || !qr.setupRequired || !qr.locator) process.exit(1);
+  const params = new URL(qr.locator).searchParams;
+  if (!params.has("setupToken") || !params.has("address") ||
+      params.get("id") !== crypto.createHash("sha256").update(cert.raw).digest("base64")) process.exit(1);
+'
+
 echo "==> Waiting for Chromium on CDP :9222"
 PAGES=0
 for _ in $(seq 1 45); do

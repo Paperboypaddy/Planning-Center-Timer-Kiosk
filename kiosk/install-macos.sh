@@ -34,12 +34,16 @@ fi
 
 echo "==> Copying app to $DEST_DIR"
 sudo mkdir -p "$DEST_DIR" "$CONFIG_DIR"
+sudo chown "$(id -u):$(id -g)" "$CONFIG_DIR"
+sudo chmod 700 "$CONFIG_DIR"
 sudo cp -R "$SRC_DIR/server" "$SRC_DIR/public" "$SRC_DIR/kiosk" \
   "$SRC_DIR/package.json" "$SRC_DIR/package-lock.json" "$DEST_DIR/"
 ( cd "$DEST_DIR" && sudo npm install --omit=dev --no-audit --no-fund )
 
 echo "==> Configuring the panel (password + cert + Caddy config)"
 sudo "$NODE_BIN" "$DEST_DIR/kiosk/setup.js" "$DEST_DIR"
+sudo chown "$(id -u):$(id -g)" "$DEST_DIR/caddy/kiosk-key.pem"
+sudo chmod 600 "$DEST_DIR/caddy/kiosk-key.pem"
 
 echo "==> Installing launchd agent (runs server + Caddy + browser, always-restart)"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/com.planningcenter.kiosk.plist"
@@ -54,10 +58,13 @@ cat > "$LAUNCH_AGENT" <<EOF
   <array>
     <string>$NODE_BIN</string>
     <string>$DEST_DIR/kiosk/run.js</string>
+    <string>--kiosk</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>KIOSK_PORT</key><string>3001</string>
+    <key>KIOSK_CERT</key><string>$DEST_DIR/caddy/kiosk-cert.pem</string>
     <key>KIOSK_CONFIG</key><string>$CONFIG_DIR/config.json</string>
   </dict>
   <key>RunAtLoad</key><true/>
@@ -86,7 +93,7 @@ sudo chmod +x "$APP/Contents/MacOS/Kiosk"
 
 echo
 echo "==> Done."
-echo "    Panel:      https://$(hostname).local   (create the admin account on"
-echo "                first visit)"
+echo "    Panel:      https://$(hostname).local"
+echo "    Scan the kiosk QR inside Service Timer to create the administrator."
 echo "    Control:    /Applications/Planning Center Kiosk.app"
 echo "    Note:       allow Caddy in the macOS firewall when prompted."

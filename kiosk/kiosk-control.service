@@ -11,6 +11,7 @@ WorkingDirectory=@DEST@
 # Adjust @CONTROL_USER@ to your kiosk control user.
 User=@CONTROL_USER@
 Environment=KIOSK_PORT=3001
+Environment=KIOSK_PANEL_PORT=@PANEL_PORT@
 Environment=KIOSK_CONFIG=@CONFIG_DIR@/config.json
 Environment=KIOSK_CDP_HOST=127.0.0.1
 Environment=KIOSK_CDP_PORT=9222

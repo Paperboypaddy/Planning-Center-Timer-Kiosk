@@ -36,7 +36,7 @@ async function main() {
   fs.mkdirSync(appDir, { recursive: true });
   fs.writeFileSync(path.join(appDir, 'Caddyfile'), caddyfile);
   console.log(`Panel:     https://${host}:${panelPort}`);
-  console.log('(create the admin account on first visit to the panel)');
+  console.log('Scan the kiosk QR inside Service Timer to create the administrator.');
 }
 
 main().catch((err) => {

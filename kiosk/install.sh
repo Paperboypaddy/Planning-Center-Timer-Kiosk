@@ -26,7 +26,6 @@ DEST_DIR="${KIOSK_DEST_DIR:-/opt/kiosk}"
 CONFIG_DIR="${KIOSK_CONFIG_DIR:-/var/lib/kiosk}"
 BROWSER_USER="${KIOSK_BROWSER_USER:-kiosk}"
 CONTROL_USER="${KIOSK_CONTROL_USER:-kiosk}"
-PANEL_PORT="${KIOSK_PANEL_PORT:-443}"
 NODE_BIN=""
 
 # Preserve the original user choices when reinstalling from a fresh checkout.
@@ -35,6 +34,12 @@ NODE_BIN=""
 if [[ -f "$CONFIG_DIR/.install-env" ]]; then
   # shellcheck disable=SC1091
   set -a; . "$CONFIG_DIR/.install-env"; set +a
+fi
+
+PANEL_PORT="${KIOSK_PANEL_PORT:-443}"
+if ! [[ "$PANEL_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( PANEL_PORT > 65535 )); then
+  echo "Invalid HTTPS panel port" >&2
+  exit 1
 fi
 
 # --- OS / architecture support ------------------------------------------------
@@ -171,7 +176,7 @@ fi
 usermod -aG video "$CONTROL_USER" 2>/dev/null || true
 
 # Persist the install choices so update.sh can reinstall faithfully.
-printf 'KIOSK_BROWSER_USER=%s\nKIOSK_CONTROL_USER=%s\n' "$BROWSER_USER" "$CONTROL_USER" \
+printf 'KIOSK_BROWSER_USER=%s\nKIOSK_CONTROL_USER=%s\nKIOSK_PANEL_PORT=%s\n' "$BROWSER_USER" "$CONTROL_USER" "$PANEL_PORT" \
   > "$CONFIG_DIR/.install-env"
 chown "$CONTROL_USER":"$CONTROL_USER" "$CONFIG_DIR/.install-env" 2>/dev/null || true
 
@@ -188,7 +193,7 @@ visudo -c >/dev/null 2>&1 && echo "==> sudoers entries for '$CONTROL_USER' valid
 echo "==> Writing systemd units"
 sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@NODE_BIN@|$NODE_BIN|g" \
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" -e "s|@CONTROL_USER@|$CONTROL_USER|g" \
-    "$SRC_DIR/kiosk/kiosk-control.service" > /etc/systemd/system/kiosk-control.service
+    -e "s|@PANEL_PORT@|$PANEL_PORT|g" "$SRC_DIR/kiosk/kiosk-control.service" > /etc/systemd/system/kiosk-control.service
 
 sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
     -e "s|@BROWSER_USER@|$BROWSER_USER|g" \
@@ -246,11 +251,17 @@ systemctl restart kiosk-browser.service
 
 if ! command -v caddy >/dev/null 2>&1; then
   echo "==> Installing Caddy"
-  curl -fsSL -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg \
-    https://dl.cloudsmith.io/public/caddy/stable/gpg.key
-  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
-    > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -qq
+  # Prefer the distribution's signed package. Older releases may need
+  # upstream Caddy. APT requires a binary keyring for the .gpg suffix.
+  if ! apt-cache show caddy >/dev/null 2>&1; then
+    keyring=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key \
+      | gpg --batch --yes --dearmor -o "$keyring"
+    chmod 0644 "$keyring"
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
+      > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -qq
+  fi
   apt-get install -y -qq caddy
 fi
 
@@ -278,7 +289,8 @@ systemctl enable caddy
 systemctl restart caddy
 
 # DNS-SD announcement for local controllers. No credentials in the record.
-install -Dm644 "$DEST_DIR/kiosk/service-timer.service" /etc/avahi/services/service-timer.service
+install -d /etc/avahi/services
+sed "s|<port>443</port>|<port>$PANEL_PORT</port>|" "$DEST_DIR/kiosk/service-timer.service" > /etc/avahi/services/service-timer.service
 systemctl enable --now avahi-daemon
 
 # --- Tailscale (optional, for remote access) -----------------------------------
@@ -313,12 +325,6 @@ echo "    Control panel:   https://$(hostname).local:$PANEL_PORT"
 echo "    (standard HTTPS port $PANEL_PORT; self-signed certificate - accept the"
 echo "     browser warning once per device)"
 echo
-echo "==> Remaining manual steps:"
-echo "  1) First time: open the control panel and create the admin account"
-echo "     (username + password) on the 'Create admin account' screen."
-echo "  2) First-time PCO login. Easiest from the panel: open the control panel,"
-echo "     then 'Kiosk remote control -> Start remote control' and log in to"
-echo "     Planning Center there. (Alternative: attach a keyboard/mouse to the"
-echo "     Pi and run the --login window.)"
-echo
-echo "  3) Then add your services at the control panel."
+echo "==> Open Service Timer on a phone on the same network."
+echo "    Scan the kiosk QR in the app, create the administrator, sign in"
+echo "    to Planning Center and choose a service."

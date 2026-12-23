@@ -2,14 +2,12 @@
   lib,
   buildNpmPackage,
   makeWrapper,
+  runCommand,
   nodejs,
 }:
 
-buildNpmPackage rec {
-  pname = "planningcenter-timer-kiosk";
-  version = "2026.8.5-beta.2";
-
-  src = lib.cleanSourceWith {
+let
+  desktopSource = lib.cleanSourceWith {
     src = lib.cleanSource ../.;
     filter =
       path: _type:
@@ -28,6 +26,16 @@ buildNpmPackage rec {
         "AGENTS.md"
       ]);
   };
+in
+buildNpmPackage {
+  pname = "planningcenter-timer-kiosk";
+  version = "2026.8.5-beta.2";
+
+  src = runCommand "kiosk-computer-source" { } ''
+    cp -r ${desktopSource} "$out"
+    chmod u+w "$out/package.json" "$out/package-lock.json"
+    ${lib.getExe nodejs} ${./computer-dependencies.js} "$out"
+  '';
 
   npmDepsHash = "sha256-ZyxCo2NpQEWsDuQjCHdOedvHpOm1fbC7GPLnOdr3HYQ=";
 

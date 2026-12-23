@@ -44,7 +44,7 @@ async function generateCert(outDir, host, ip = lanIp()) {
   fs.mkdirSync(outDir, { recursive: true });
   const key = path.join(outDir, 'kiosk-key.pem');
   const cert = path.join(outDir, 'kiosk-cert.pem');
-  fs.writeFileSync(key, pems.private);
+  fs.writeFileSync(key, pems.private, { mode: 0o600 });
   fs.writeFileSync(cert, pems.cert);
   return { key, cert };
 }
@@ -52,6 +52,14 @@ async function generateCert(outDir, host, ip = lanIp()) {
 async function main() {
   const outDir = process.argv[2] || '/etc/caddy';
   const host = process.argv[3] || `${os.hostname()}.local`;
+  const paths = ['kiosk-cert.pem', 'kiosk-key.pem'].map(file => path.join(outDir, file));
+  if (!process.argv.includes('--force')) {
+    if (paths.every(file => fs.existsSync(file))) {
+      console.log('Keeping existing kiosk certificate and key');
+      return;
+    }
+    if (paths.some(file => fs.existsSync(file))) throw Error('Incomplete kiosk identity. Restore the matching certificate and key before reinstalling.');
+  }
   const { key, cert } = await generateCert(outDir, host);
   console.log(`wrote ${cert} / ${key} (CN=${host})`);
 }

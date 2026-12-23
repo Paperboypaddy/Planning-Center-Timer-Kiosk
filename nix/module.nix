@@ -129,6 +129,8 @@ in
         );
         Environment = [
           "KIOSK_PORT=${toString controlPort}"
+          "KIOSK_CERT=${certFile}"
+          "KIOSK_PANEL_PORT=${toString cfg.panelPort}"
           "KIOSK_CONFIG=${stateDir}/config.json"
           "KIOSK_CDP_HOST=127.0.0.1"
           "KIOSK_CDP_PORT=${toString cdpPort}"
@@ -169,7 +171,7 @@ in
     systemd.tmpfiles.rules = [
       "d ${stateDir} 0750 ${cfg.user} ${cfg.group} -"
       "d ${stateDir}/chromium-profile 0750 ${cfg.user} ${cfg.group} -"
-      "d ${stateDir}/tls 0750 root caddy -"
+      "d ${stateDir}/tls 0751 root caddy -"
     ];
 
     services.cage = {

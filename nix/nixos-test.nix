@@ -43,6 +43,8 @@ assert ctrl.serviceConfig.User == "kiosk";
 assert builtins.any (e: lib.hasPrefix "KIOSK_UPDATE_SCRIPT=" e) (
   lib.toList ctrl.serviceConfig.Environment
 );
+assert builtins.elem "KIOSK_PANEL_PORT=443" (lib.toList ctrl.serviceConfig.Environment);
+assert builtins.any (e: lib.hasPrefix "KIOSK_CERT=" e) (lib.toList ctrl.serviceConfig.Environment);
 assert cage != null;
 assert cfg.networking.firewall.allowedTCPPorts == [ 443 ];
 assert cfg.services.avahi.enable;
