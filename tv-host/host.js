@@ -8,15 +8,16 @@ const auth = require('../server/auth');
 // HTTP transport belongs to the native platform. The host is driven by one
 // serialized runtime; only dispatch is exposed to LAN requests. The native
 // TV calls display() directly so no uncredentialed display route is needed.
-function createHost({ store, credentials, tokens, randomToken, challenge, equal, fingerprint, symbols, now = Date.now, configPath }) {
+function createHost({ store, credentials, tokens, randomToken, challenge, equal, fingerprint, symbols, now = Date.now, configPath, demo = false }) {
   let config = store.load() || { admin: null, operators: [], services: [] };
+  if (demo) config = { ...config, services: [{ id: 'sample-sunday', serviceId: '12', serviceTypeId: '1', name: 'Demo service · Sample Sunday', displayType: '', countdownMode: '' }] };
   const routes = new Map();
   const scope = {};
   let pairing;
   let nextPairAt = 0;
   let qrUntil = 0;
-  let pcoConnected = false;
-  const capabilities = { productionSuite: 1, timingModes: 1, pcoOAuth: 1, nativeHost: 1 };
+  let pcoConnected = demo;
+  const capabilities = { productionSuite: 1, timingModes: 1, pcoOAuth: demo ? 0 : 1, nativeHost: 1, ...(demo && { demoHost: 1 }) };
   function save(next) { store.save(next); config = next; }
   function accountFor(username) {
     if (config.admin?.username === username) return config.admin;
@@ -39,6 +40,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     },
   });
   async function pcoStatus() {
+    if (demo) return { connected: true, configured: true, oauthSupported: false, signInRequired: false, organization: 'Demo auditorium' };
     const status = await setup.status();
     pcoConnected = status.connected;
     return { ...status, organization: status.connected ? config.organization || null : null };
@@ -46,7 +48,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   // Load the last connection status for the idle TV even before a phone signs in.
   void pcoStatus().catch(() => {});
   const timer = mountTimer(api, { configPath, findService: id => config.services.find(s => s.id === id),
-    pcoApiKey: setup.credential, kiosk: { connected: true }, nativeOnly: true, activate() {} });
+    pcoApiKey: demo ? async () => 'synthetic-demo' : setup.credential, kiosk: { connected: true }, nativeOnly: true, activate() {} });
   api.get('/api/auth/status', (req, res) => res.json({ authenticated: !!req.actor,
     setupRequired: !config.admin, setupTokenRequired: !config.admin,
     ...(req.actor && { account: publicAccount(req.actor) }) }));
@@ -119,8 +121,9 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     res.json({ ok: true });
   });
   api.get('/api/pco/status', async (req, res) => res.json(await pcoStatus()));
-  api.post('/api/pco/oauth/start', async (req, res) => res.json(await setup.start(req.actor)));
+  api.post('/api/pco/oauth/start', async (req, res) => demo ? res.status(409).json({ error: 'Demo mode uses sample plans.' }) : res.json(await setup.start(req.actor)));
   api.post('/api/pco/oauth/finish', async (req, res) => {
+    if (demo) return res.status(409).json({ error: 'Demo mode uses sample plans.' });
     await setup.finish(req.actor, req.body);
     let organization = null;
     try { organization = await pco.organizationName({ apiKey: await setup.credential(), signal: AbortSignal.timeout(20000) }); }
@@ -129,6 +132,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     res.json(await pcoStatus());
   });
   async function disconnect(req, res) {
+    if (demo) return res.status(409).json({ error: 'Demo mode uses sample plans.' });
     await setup.disconnect(req.actor);
     save({ ...config, organization: null });
     res.json(await pcoStatus());
@@ -136,7 +140,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   api.delete('/api/pco/oauth', disconnect);
   api.post('/api/pco/oauth/disconnect', disconnect);
   async function plans() {
-    const apiKey = await setup.credential();
+    const apiKey = demo ? 'synthetic-demo' : await setup.credential();
     if (!apiKey) throw new SetupError(400, 'Sign in to Planning Center first.', 'unauthorized');
     return pco.listPlanGroups({ apiKey, signal: AbortSignal.timeout(20000) });
   }
@@ -209,9 +213,36 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     }
     const symbol = pairing?.expiresAt > now() ? pairing.emojis : null;
     if (symbol) pairing.shown = true;
-    return { ...timer.displaySnapshot(), setupRequired: !config.admin, pcoConnected, organization: pcoConnected ? config.organization || null : null, locator, symbols: symbol };
+    return { ...timer.displaySnapshot(), setupRequired: !config.admin, pcoConnected, organization: demo ? 'Demo auditorium' : pcoConnected ? config.organization || null : null, locator, symbols: symbol };
   }
-  return { dispatch, display, refresh: async () => { await setup.credential(); await pcoStatus(); }, pcoStatus };
+  async function demoAction(action) {
+    if (!demo) return { status: 403 };
+    if (action === 'pair') { qrUntil = now() + 60000; return { status: 200 }; }
+    const actor = { username: 'TV demo', role: 'admin' };
+    const invoke = async (method, body = {}) => {
+      let status = 200, result;
+      const res = { status(code) { status = code; return this; }, set() { return this; }, json(value) { result = value; return this; } };
+      await routes.get(`${method} /api/timer`)({ actor, body, query: {} }, res);
+      return { status, body: result };
+    };
+    if (!timer.active() || action === 'load') {
+      if (timer.holding()) return { status: 409 };
+      return invoke('POST', { action: 'load', id: 'sample-sunday', revision: timer.revision() });
+    }
+    const current = (await invoke('GET')).body;
+    const body = { revision: current.revision, indexAtClick: current.index };
+    switch (action) {
+      case 'toggle': body.action = current.deadline == null ? 'start' : 'pause'; break;
+      case 'next': body.action = 'jump'; body.index = (current.index + 1) % current.items.length; break;
+      case 'hold': body.action = current.hold ? 'releaseHold' : 'hold'; break;
+      case 'cue': body.action = current.cue ? 'clearCue' : 'cue'; body.text = 'Stage standby'; break;
+      case 'timing': body.action = 'timingMode'; body.mode = current.timingMode === 'schedule' ? 'duration' : 'schedule'; break;
+      case 'reset': body.action = 'reset'; break;
+      default: return { status: 400 };
+    }
+    return invoke('POST', body);
+  }
+  return { dispatch, display, demoAction, refresh: async () => { if (!demo) await setup.credential(); await pcoStatus(); }, pcoStatus };
 }
 
 module.exports = { createHost };

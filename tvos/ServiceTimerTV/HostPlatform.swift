@@ -2,7 +2,11 @@ import CryptoKit
 import Foundation
 import Security
 
-private enum HostFailure: Error { case platform }
+private enum HostFailure: Error {
+  case platform
+  case keychain(OSStatus)
+  case identity(String)
+}
 
 private func sha(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
 private func base64URL(_ data: Data) -> String {
@@ -40,7 +44,7 @@ private enum KeychainHost {
     let status = SecItemUpdate(
       query(name) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
     if status == errSecSuccess { return }
-    guard status == errSecItemNotFound else { throw HostFailure.platform }
+    guard status == errSecItemNotFound else { throw HostFailure.keychain(status) }
     var request = query(name)
     request[kSecValueData as String] = data
     request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -51,7 +55,7 @@ private enum KeychainHost {
   static func remove(_ name: String) throws {
     let status = SecItemDelete(query(name) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
-      throw HostFailure.platform
+      throw HostFailure.keychain(status)
     }
   }
 }
@@ -109,13 +113,13 @@ private enum CertificateBuilder {
     else { throw HostFailure.platform }
     return sequence(tbs, signatureAlgorithm, bits(signature))
   }
-  static func identity() throws -> (SecIdentity, Data) {
-    let tag = Data("servicetimer.tv.host.rsa.v1".utf8)
+  static func identity(demo: Bool = false) throws -> (SecIdentity, Data) {
+    let tag = Data((demo ? "servicetimer.tv.demo.rsa.v1" : "servicetimer.tv.host.rsa.v1").utf8)
     // Keychain can outlive the app container. A fresh install must start
     // with a fresh identity and credentials, like a new physical kiosk.
-    let marker = "serviceTimerHostInstalled"
+    let marker = demo ? "serviceTimerDemoInstalled" : "serviceTimerHostInstalled"
     if !UserDefaults.standard.bool(forKey: marker) {
-      for name in ["host.config", "host.oauth", "qa-host.config", "qa-host.oauth", "certificate"] {
+      for name in (demo ? ["demo-certificate"] : ["host.config", "host.oauth", "qa-host.config", "qa-host.oauth", "certificate"]) {
         try KeychainHost.remove(name)
       }
       let query: [String: Any] = [
@@ -124,7 +128,7 @@ private enum CertificateBuilder {
       ]
       let status = SecItemDelete(query as CFDictionary)
       guard status == errSecSuccess || status == errSecItemNotFound else {
-        throw HostFailure.platform
+        throw HostFailure.keychain(status)
       }
       UserDefaults.standard.set(true, forKey: marker)
     }
@@ -146,21 +150,23 @@ private enum CertificateBuilder {
           kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ],
       ]
-      guard let generated = SecKeyCreateRandomKey(attributes as CFDictionary, nil) else {
-        throw HostFailure.platform
+      var error: Unmanaged<CFError>?
+      guard let generated = SecKeyCreateRandomKey(attributes as CFDictionary, &error) else {
+        let code = error.map { CFErrorGetCode($0.takeRetainedValue()) } ?? -1
+        throw HostFailure.identity("key generation: \(code)")
       }
       key = generated
     }
     let data: Data
-    if let saved = try KeychainHost.read("certificate") {
+    let certificateName = demo ? "demo-certificate" : "certificate"
+    if let saved = try KeychainHost.read(certificateName) {
       data = saved
     } else {
       data = try certificate(key)
-      try KeychainHost.save("certificate", data)
+      try KeychainHost.save(certificateName, data)
     }
-    guard let cert = SecCertificateCreateWithData(nil, data as CFData),
-      let identity = SecIdentityCreate(nil, cert, key)
-    else { throw HostFailure.platform }
+    guard let cert = SecCertificateCreateWithData(nil, data as CFData) else { throw HostFailure.identity("certificate parse") }
+    guard let identity = SecIdentityCreate(nil, cert, key) else { throw HostFailure.identity("identity creation") }
     return (identity, data)
   }
 }
@@ -176,28 +182,39 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 final class TVHostPlatform {
-  let identity: SecIdentity
+  let identity: SecIdentity?
   let certificate: Data
   private let folder: URL
   private let qaPco: Bool
-  init() throws {
+  private let demo: Bool
+  init(demo: Bool = false) throws {
+    self.demo = demo
     #if DEBUG
       qaPco = ProcessInfo.processInfo.environment["SERVICE_TIMER_QA_SYNTHETIC_PCO"] == "1"
     #else
       qaPco = false
     #endif
-    (identity, certificate) = try CertificateBuilder.identity()
+    if demo {
+      // The standalone demo remains usable if local-network identity setup fails.
+      // A missing identity disables networking; it never falls back to HTTP.
+      let result = try? CertificateBuilder.identity(demo: true)
+      identity = result?.0
+      certificate = result?.1 ?? Data()
+    } else {
+      (identity, certificate) = try CertificateBuilder.identity()
+    }
     folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent(qaPco ? "ServiceTimerHostQA" : "ServiceTimerHost")
+      .appendingPathComponent(demo ? "ServiceTimerDemo" : qaPco ? "ServiceTimerHostQA" : "ServiceTimerHost")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   }
   private func file(_ name: String) throws -> URL {
-    guard ["host.timer.json", "host.timer.json.tmp"].contains(name) else {
+    guard !demo, ["host.timer.json", "host.timer.json.tmp"].contains(name) else {
       throw HostFailure.platform
     }
     return folder.appendingPathComponent(name)
   }
   private func http(_ args: [String: Any]) throws -> [String: Any] {
+    guard !demo else { throw HostFailure.platform }
     guard let raw = args["url"] as? String, let url = URL(string: raw), url.scheme == "https",
       url.host == "api.planningcenteronline.com", url.port == nil || url.port == 443,
       url.user == nil, url.password == nil, url.fragment == nil,
@@ -244,6 +261,7 @@ final class TVHostPlatform {
         return value
       }
       func secretName() throws -> String {
+        guard !demo else { throw HostFailure.platform }
         let name = try string("name")
         guard ["host.config", "host.oauth"].contains(name) else { throw HostFailure.platform }
         return qaPco ? "qa-" + name : name

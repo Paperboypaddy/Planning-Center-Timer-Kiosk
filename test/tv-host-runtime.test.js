@@ -63,8 +63,12 @@ test('portable TV runtime: QR, admin, OAuth, plan, timer and restart', async t =
     }
     return JSON.stringify({ ok: true, value: value ?? null });
   }
-  function boot() {
-    const context = vm.createContext({ TVNative: { call }, setTimeout, clearTimeout });
+  function boot(demo = false) {
+    const demoCall = (method, raw) => {
+      assert.ok(!['http','read','save','remove','exists','readText','writeText','rename'].includes(method), `Demo attempted platform access: ${method}`);
+      return call(method, raw);
+    };
+    const context = vm.createContext({ TVNative: { call: demo ? demoCall : call }, TVNativeDemo: demo, setTimeout, clearTimeout });
     vm.runInContext(bundle, context);
     return context;
   }
@@ -112,4 +116,43 @@ test('portable TV runtime: QR, admin, OAuth, plan, timer and restart', async t =
   assert.ok(storage.get('host.oauth').refreshToken);
   assert.equal(JSON.stringify(storage.get('host.config')).includes('fixture-refresh'), false);
   assert.ok(calls.includes('/oauth/token'));
+  // Production demo can be paired, controlled locally or remotely, and never
+  // reads/writes the existing live host or sends a Planning Center request.
+  const savedLive = JSON.stringify([...storage]);
+  const previousCalls = calls.length;
+  ctx = boot(true);
+  cookie = undefined;
+  const local = async action => JSON.parse(await ctx.serviceTimerDemoAction(action));
+  assert.equal((await local('load')).status, 200);
+  assert.equal(display().title, 'Welcome');
+  assert.equal((await local('toggle')).status, 200);
+  assert.ok(display().deadline);
+  const demoToken = new URL(display().locator).searchParams.get('setupToken');
+  assert.equal((await request('GET', 'timer')).status, 401);
+  const demoAdmin = await request('POST', 'auth/setup', { username:'reviewer', password:'sample-only-password', setupToken: demoToken });
+  assert.equal(demoAdmin.status, 200);
+  cookie = demoAdmin.headers['Set-Cookie'].split(';')[0];
+  const stateInfo = await request('GET', 'state');
+  assert.equal(stateInfo.body.capabilities.demoHost, 1);
+  assert.equal(stateInfo.body.capabilities.pcoOAuth, 0);
+  assert.equal((await request('POST', 'pco/oauth/start', {})).status, 409);
+  assert.equal((await request('POST', 'pco/oauth/finish', {})).status, 409);
+  const samples = await request('GET', 'pco/plans');
+  assert.equal(samples.body.groups[0].serviceTypes[0].plans.length, 2);
+  current = (await request('GET', 'timer')).body;
+  await command('jump', { index: 1 });
+  assert.equal(display().title, 'Announcements');
+  await command('hold');
+  assert.equal(display().hold, true);
+  assert.equal((await local('hold')).status, 200);
+  assert.equal(display().hold, false);
+  assert.equal((await local('cue')).status, 200);
+  assert.equal(display().cue, 'Stage standby');
+  assert.equal(JSON.stringify([...storage]), savedLive);
+  assert.equal(calls.length, previousCalls);
+  ctx = boot(true);
+  assert.equal(display().setupRequired, true);
+  assert.equal((await request('GET', 'timer')).status, 401);
+  assert.equal(JSON.stringify([...storage]), savedLive);
+
 });

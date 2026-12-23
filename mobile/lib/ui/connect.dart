@@ -138,6 +138,11 @@ class _Discovery extends StatelessWidget {
             icon: const Icon(Icons.play_circle_outline_rounded),
             label: Text(context.tr('Try the demo')),
           ),
+          Text(
+            context.tr('No account or TV required. Or scan a TV in demo mode.'),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ],
       ],
     );

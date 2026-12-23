@@ -8,6 +8,9 @@ import Security
 /// display calls it directly, while controllers use an authenticated TLS API.
 final class TVHostRuntime: @unchecked Sendable {
   static let shared = TVHostRuntime()
+  static let demonstration = TVHostRuntime(demo: true)
+  private let demo: Bool
+  private init(demo: Bool = false) { self.demo = demo }
   private let queue = DispatchQueue(label: "servicetimer.tv.host")
   private let network = DispatchQueue(label: "servicetimer.tv.listener")
   private var listener: NWListener?
@@ -20,11 +23,10 @@ final class TVHostRuntime: @unchecked Sendable {
     queue.async { [self] in
       guard engine == nil else { return }
       do {
-        let platform = try TVHostPlatform()
+        let platform = try TVHostPlatform(demo: demo)
         guard let context = JSContext(),
           let url = Bundle.main.url(forResource: "service-timer-host", withExtension: "js"),
-          let source = try? String(contentsOf: url, encoding: .utf8),
-          let localIdentity = sec_identity_create(platform.identity)
+          let source = try? String(contentsOf: url, encoding: .utf8)
         else {
           logger.error("Host bundle or TLS identity unavailable")
           return
@@ -35,6 +37,7 @@ final class TVHostRuntime: @unchecked Sendable {
         }
         bridge.setObject(call, forKeyedSubscript: "call" as NSString)
         context.setObject(bridge, forKeyedSubscript: "TVNative" as NSString)
+        context.setObject(demo, forKeyedSubscript: "TVNativeDemo" as NSString)
         context.evaluateScript(source)
         guard context.exception == nil,
           context.objectForKeyedSubscript("serviceTimerDispatch")?.isObject == true
@@ -42,12 +45,20 @@ final class TVHostRuntime: @unchecked Sendable {
           logger.error("Host runtime initialization failed")
           return
         }
+        if demo {
+          engine = context
+          _ = context.objectForKeyedSubscript("serviceTimerDemoAction")?.call(withArguments: ["load"])
+        }
+        guard let identity = platform.identity, let localIdentity = sec_identity_create(identity) else {
+          if !demo { logger.error("TLS identity unavailable") }
+          return
+        }
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, localIdentity)
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
         let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
         let server = try NWListener(using: parameters, on: .any)
-        server.service = .init(name: "Service Timer Apple TV", type: "_servicetimer._tcp")
+        server.service = .init(name: demo ? "Service Timer Demo TV" : "Service Timer Apple TV", type: "_servicetimer._tcp")
         server.stateUpdateHandler = { [weak self, weak server] state in
           if case .ready = state, let port = server?.port?.rawValue {
             self?.queue.async { [weak self] in
@@ -69,8 +80,8 @@ final class TVHostRuntime: @unchecked Sendable {
         refreshTimer = refresh
         refresh.resume()
       } catch {
-        logger.error("Host platform initialization failed")
-        engine = nil
+        logger.error("Host platform initialization failed: \(String(describing: error), privacy: .public)")
+        if !demo { engine = nil }
         listener = nil
       }
     }
@@ -127,6 +138,13 @@ final class TVHostRuntime: @unchecked Sendable {
         }
         continuation.resume(returning: decoded)
       }
+    }
+  }
+
+  func demoAction(_ action: String) {
+    guard demo else { return }
+    queue.async { [self] in
+      _ = engine?.objectForKeyedSubscript("serviceTimerDemoAction")?.call(withArguments: [action])
     }
   }
 

@@ -240,7 +240,7 @@ void main() {
     await open(tester);
     await press(tester, find.text('Try the demo'));
     await press(tester, find.byTooltip('Services'));
-    await press(tester, find.text('Import from Planning Center'));
+    await press(tester, find.text('Import sample plan'));
     await press(tester, find.byTooltip('Service type'));
     await press(tester, find.text('Youth & Community').last);
     expect(find.textContaining('Evening service'), findsNothing);

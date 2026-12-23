@@ -53,6 +53,7 @@ private struct PollKey: Equatable {
   let connection: DisplayConnection?
   let active: Bool
   let local: Bool
+  let demo: Bool
 }
 
 struct DisplayView: View {
@@ -64,6 +65,8 @@ struct DisplayView: View {
     return DisplayConnection.restore()
   }()
   @State private var externalSetup = false
+  @State private var demoMode = false
+  @State private var demoPairing = false
   @State private var snapshot: DisplaySnapshot?
   @State private var received = ProcessInfo.processInfo.systemUptime
   @State private var address = ""
@@ -81,7 +84,7 @@ struct DisplayView: View {
   var body: some View {
     ZStack {
       background.ignoresSafeArea()
-      if connection == nil && externalSetup { setup } else { monitor }
+      if !demoMode && connection == nil && externalSetup { setup } else { monitor }
     }
     .preferredColorScheme(.dark)
     #if DEBUG
@@ -103,17 +106,24 @@ struct DisplayView: View {
     .task(
       id: PollKey(
         connection: connection, active: scenePhase == .active,
-        local: !externalSetup && connection == nil)
+        local: demoMode || (!externalSetup && connection == nil), demo: demoMode)
     ) {
       guard scenePhase == .active else {
         TVHostRuntime.shared.stop()
+        TVHostRuntime.demonstration.stop()
         return
       }
+      if demoMode {
+        TVHostRuntime.shared.stop()
+        await pollHost(demo: true)
+        return
+      }
+      TVHostRuntime.demonstration.stop()
       if let connection {
         TVHostRuntime.shared.stop()
         await poll(connection)
       } else if !externalSetup {
-        await pollHost()
+        await pollHost(demo: false)
       } else {
         TVHostRuntime.shared.stop()
       }
@@ -128,6 +138,7 @@ struct DisplayView: View {
       UIApplication.shared.isIdleTimerDisabled = false
       discovery.stop()
       TVHostRuntime.shared.stop()
+      TVHostRuntime.demonstration.stop()
     }
     .onReceive(discovery.$address) { if !$0.isEmpty && connection == nil { address = $0 } }
     .onReceive(discovery.$message) { if !$0.isEmpty && connection == nil { message = $0 } }
@@ -165,7 +176,7 @@ struct DisplayView: View {
       let timerColor =
         held || remaining < 0 ? Color(red: 1, green: 0.45, blue: 0.47) : warning ? .yellow : mint
       VStack(spacing: 18) {
-        if connection == nil && data?.setupRequired == true {
+        if !demoMode && connection == nil && (data == nil || data?.setupRequired == true) {
           Text("Set up Service Timer").font(.system(size: 60, weight: .bold))
           if let locator = data?.locator {
             HostQRView(locator: locator).frame(width: 340, height: 340)
@@ -176,7 +187,12 @@ struct DisplayView: View {
             Text("Connect this Apple TV to Wi-Fi or Ethernet").font(.system(size: 38))
               .foregroundStyle(muted)
           }
+          Button("Try demo without an account") { startDemo() }
+            .padding(.top, 16)
         } else {
+          if demoMode {
+            Text("DEMO · SAMPLE DATA").font(.system(size: 24, weight: .bold)).foregroundStyle(mint)
+          }
           Text(data?.name ?? "SERVICE TIMER").font(.system(size: 32, weight: .semibold))
             .foregroundStyle(muted).lineLimit(1)
           Text(
@@ -188,7 +204,7 @@ struct DisplayView: View {
           ).lineLimit(2).minimumScaleFactor(0.6)
           Spacer(minLength: 2)
           Text(loaded ? data!.countdown(age: age) : "--:--").font(
-            .system(size: 238, weight: .heavy, design: .monospaced)
+            .system(size: demoMode ? 172 : 238, weight: .heavy, design: .monospaced)
           ).minimumScaleFactor(0.35).lineLimit(1).foregroundStyle(timerColor).accessibilityLabel(
             "Countdown")
           Spacer(minLength: 2)
@@ -211,7 +227,7 @@ struct DisplayView: View {
             if let symbols = data?.symbols {
               Text("Match on phone  \(symbols)").font(.system(size: 36))
             }
-            if let locator = data?.locator {
+            if !demoMode, let locator = data?.locator {
               HostQRView(locator: locator).frame(width: 150, height: 150)
             }
             if let pairing = data?.pairing, let emojis = pairing.emojis,
@@ -234,9 +250,13 @@ struct DisplayView: View {
             ).font(.system(size: 24)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.65)
             Spacer()
           }
+          if demoMode {
+            demoControls(data)
+          }
         }
       }.padding(42)
         .overlay(alignment: .bottomTrailing) {
+          if !demoMode {
           Button {
             if settingsRevealed {
               settingsRevealed = false
@@ -258,8 +278,9 @@ struct DisplayView: View {
           .accessibilityLabel(settingsRevealed ? "Open Settings" : "Reveal Settings")
           .padding(.trailing, 42)
           .padding(.bottom, 44)
+          }
         }
-        .onAppear { settingsFocused = true }
+        .onAppear { settingsFocused = !demoMode }
         .onChange(of: loaded) {
           UIApplication.shared.isIdleTimerDisabled =
             ($0 || connection == nil) && scenePhase == .active
@@ -275,6 +296,9 @@ struct DisplayView: View {
       if !open { settingsFocused = true }
     }
     .confirmationDialog("Display settings", isPresented: $settings, titleVisibility: .visible) {
+      if snapshot?.active != true {
+        Button("Try demo without an account") { startDemo() }
+      }
       if connection == nil {
         Button("Connect external kiosk") {
           TVHostRuntime.shared.stop()
@@ -294,6 +318,59 @@ struct DisplayView: View {
       Button("Return", role: .cancel) {}
     }
   }
+  private func startDemo() {
+    settings = false
+    settingsRevealed = false
+    snapshot = nil
+    demoPairing = false
+    demoMode = true
+  }
+
+  private func exitDemo() {
+    TVHostRuntime.demonstration.stop()
+    snapshot = nil
+    demoPairing = false
+    demoMode = false
+  }
+
+  private func demoControls(_ data: DisplaySnapshot?) -> some View {
+    VStack(spacing: 12) {
+      if demoPairing {
+        if let locator = data?.locator {
+          HStack(spacing: 24) {
+            HostQRView(locator: locator).frame(width: 170, height: 170)
+            Text("Scan in the phone app. Create a temporary demo administrator.")
+              .font(.system(size: 23)).foregroundStyle(muted).frame(maxWidth: 560)
+          }
+        } else {
+          Text("Connect to the same local network or control this demo with the remote.")
+            .font(.system(size: 23)).foregroundStyle(muted)
+        }
+      }
+      HStack(spacing: 18) {
+        Button(data?.deadline == nil ? "Play" : "Pause") { TVHostRuntime.demonstration.demoAction("toggle") }
+          .disabled(data?.active != true || data?.hold == true)
+        Button("Next") { TVHostRuntime.demonstration.demoAction("next") }
+          .disabled(data?.active != true || data?.hold == true)
+        Button(data?.hold == true ? "Release hold" : "Hold") { TVHostRuntime.demonstration.demoAction("hold") }
+          .disabled(data?.active != true)
+        Button(data?.cue == nil ? "Stage cue" : "Clear cue") { TVHostRuntime.demonstration.demoAction("cue") }
+          .disabled(data?.active != true)
+      }
+      HStack(spacing: 18) {
+        Button("Timing mode") { TVHostRuntime.demonstration.demoAction("timing") }
+          .disabled(data?.active != true || data?.hold == true)
+        Button("Reset") { TVHostRuntime.demonstration.demoAction("reset") }
+          .disabled(data?.active != true || data?.hold == true)
+        Button(demoPairing ? "Hide QR" : "Pair demo phone") {
+          demoPairing.toggle()
+          if demoPairing { TVHostRuntime.demonstration.demoAction("pair") }
+        }
+        Button("Exit demo") { exitDemo() }
+      }
+    }.font(.system(size: 23, weight: .semibold))
+  }
+
   @MainActor private func enroll() async {
     guard !busy else { return }
     busy = true
@@ -315,12 +392,13 @@ struct DisplayView: View {
         ?? "Connection failed. Check address, fingerprint and Wi-Fi."
     }
   }
-  @MainActor private func pollHost() async {
-    TVHostRuntime.shared.start()
+  @MainActor private func pollHost(demo: Bool) async {
+    let host = demo ? TVHostRuntime.demonstration : TVHostRuntime.shared
+    host.start()
     UIApplication.shared.isIdleTimerDisabled = true
-    while !Task.isCancelled && connection == nil && !externalSetup {
-      if let result = await TVHostRuntime.shared.display() {
-        guard !Task.isCancelled, connection == nil, !externalSetup else { return }
+    while !Task.isCancelled && demoMode == demo && (demo || (connection == nil && !externalSetup)) {
+      if let result = await host.display() {
+        guard !Task.isCancelled, demoMode == demo, demo || (connection == nil && !externalSetup) else { return }
         received = ProcessInfo.processInfo.systemUptime
         snapshot = result
       }

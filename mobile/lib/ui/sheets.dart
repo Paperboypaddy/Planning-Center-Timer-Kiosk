@@ -264,7 +264,11 @@ Future<void> _services(BuildContext context, app.TimerController c) async {
     final choice = await _sheet<String>(
       context,
       'Choose service',
-      _PlanPicker(c.services, loadedId: c.timer?.data['id']),
+      _PlanPicker(
+        c.services,
+        loadedId: c.timer?.data['id'],
+        sample: c.demoMode || c.demoKiosk,
+      ),
     );
     if (choice == null || !context.mounted || c.page != app.Page.timer) return;
     if (choice == '+') {
@@ -273,7 +277,7 @@ Future<void> _services(BuildContext context, app.TimerController c) async {
       final id = await _sheet<String>(
         context,
         'Upcoming plans',
-        _PlanPicker(plans, importing: true),
+        _PlanPicker(plans, importing: true, sample: c.demoMode || c.demoKiosk),
       );
       if (!context.mounted || id == null || c.page != app.Page.timer) return;
       await c.importPlan(id);

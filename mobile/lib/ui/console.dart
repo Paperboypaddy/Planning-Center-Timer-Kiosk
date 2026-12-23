@@ -17,7 +17,9 @@ class _Console extends StatelessWidget {
           _Heading(
             context.tr('Ready for service'),
             detail: context.tr(
-              'Load a saved service or import an upcoming plan from Planning Center.',
+              c.demoKiosk || c.demoMode
+                  ? 'Load a saved service or import a sample plan.'
+                  : 'Load a saved service or import an upcoming plan from Planning Center.',
             ),
           ),
           const SizedBox(height: 24),

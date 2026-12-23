@@ -37,7 +37,7 @@ class TimerController extends ChangeNotifier {
   }
   final OperatorSettings operatorSettings;
   final PcoSignIn pcoSignIn;
-  bool supportsPcoSignIn = false, pcoConnected = false;
+  bool supportsPcoSignIn = false, pcoConnected = false, demoKiosk = false;
   final bool demoMode;
   final bool rehearsalMode;
   bool Function()? controlsRestricted;
@@ -467,6 +467,7 @@ class TimerController extends ChangeNotifier {
     supportsProduction = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
+    demoKiosk = false;
     busy = false;
     _polling = false;
     if (!keepMessage) message = null;
@@ -721,6 +722,7 @@ class TimerController extends ChangeNotifier {
     supportsProduction = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
+    demoKiosk = false;
     page = Page.login;
     setupRequired = false;
     timer = null;
@@ -833,9 +835,13 @@ class TimerController extends ChangeNotifier {
     supportsPcoSignIn =
         response['capabilities'] is Map &&
         response['capabilities']['pcoOAuth'] == 1;
+    demoKiosk =
+        response['capabilities'] is Map &&
+        response['capabilities']['demoHost'] == 1;
     pcoConnected =
+        demoKiosk ||
         supportsPcoSignIn &&
-        (await _request('pco/status'))['connected'] == true;
+            (await _request('pco/status'))['connected'] == true;
     final elapsed = Stopwatch()..start();
     final data = await _request('timer');
     page = Page.timer;

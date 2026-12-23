@@ -386,6 +386,8 @@ class _Header extends StatelessWidget {
     final signal = _quality(context, c.connectionQuality);
     final label = c.demoMode
         ? context.tr('Practice mode')
+        : c.demoKiosk
+        ? context.tr('TV demo · Sample data')
         : c.reconnecting
         ? context.tr('Reconnecting…')
         : [

@@ -3,10 +3,16 @@ part of '../main.dart';
 /// Saved services only include their display name. Imported plans also carry
 /// structured service-type and date fields, which enable exact filters.
 class _PlanPicker extends StatefulWidget {
-  const _PlanPicker(this.rows, {this.loadedId, this.importing = false});
+  const _PlanPicker(
+    this.rows, {
+    this.loadedId,
+    this.importing = false,
+    this.sample = false,
+  });
   final List<Json> rows;
   final Object? loadedId;
   final bool importing;
+  final bool sample;
   @override
   State<_PlanPicker> createState() => _PlanPickerState();
 }
@@ -72,7 +78,11 @@ class _PlanPickerState extends State<_PlanPicker> {
             onPressed: () => Navigator.pop(context, '+'),
             icon: const Icon(Icons.add_rounded),
             label: Text(
-              context.tr('Import from Planning Center'),
+              context.tr(
+                widget.sample
+                    ? 'Import sample plan'
+                    : 'Import from Planning Center',
+              ),
               textAlign: TextAlign.center,
             ),
           ),

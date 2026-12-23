@@ -14,9 +14,13 @@ function formRequest(path, values) {
 }
 
 function start() {
-  const host = createHost({ configPath: 'host',
-    store: { load: () => read('host.config'), save: config => save('host.config', config) },
-    credentials: { load: async () => read('host.oauth'), save: async value => save('host.oauth', value), clear: async () => bridge.call('remove', { name: 'host.oauth' }) },
+  const demo = globalThis.TVNativeDemo === true;
+  let demoConfig;
+  const host = createHost({ demo, configPath: demo ? null : 'host',
+    store: demo ? { load: () => demoConfig, save: config => { demoConfig = config; } } :
+      { load: () => read('host.config'), save: config => save('host.config', config) },
+    credentials: demo ? { load: async () => null, save: async () => { throw new Error('Demo has no credentials'); }, clear: async () => {} } :
+      { load: async () => read('host.oauth'), save: async value => save('host.oauth', value), clear: async () => bridge.call('remove', { name: 'host.oauth' }) },
     tokens: { exchange: values => formRequest('token', values), refresh: values => formRequest('token', values), revoke: values => formRequest('revoke', values) },
     randomToken: () => bridge.call('randomToken', {}),
     challenge: text => bridge.call('challenge', { text }),
@@ -28,6 +32,7 @@ function start() {
   globalThis.serviceTimerDispatch = async raw => JSON.stringify(await host.dispatch(JSON.parse(raw)));
   globalThis.serviceTimerDisplay = raw => JSON.stringify(host.display(JSON.parse(raw)));
   globalThis.serviceTimerRefresh = async () => { await host.refresh(); return true; };
+  if (demo) globalThis.serviceTimerDemoAction = async action => JSON.stringify(await host.demoAction(action));
 }
 
 start();

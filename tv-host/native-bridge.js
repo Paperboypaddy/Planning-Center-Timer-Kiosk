@@ -6,6 +6,7 @@ function call(method, args) {
   return response.value;
 }
 function http(args) {
+  if (globalThis.TVNativeDemo === true) return require('./demo-pco').fixture(args);
   return call('qaPco', {}) === true ? require('./qa-pco').fixture(args) : call('http', args);
 }
 function fetchJson(method, url, headers, body) {
