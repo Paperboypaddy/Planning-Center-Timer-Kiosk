@@ -16,9 +16,17 @@ async function run() {
   delete process.env.KIOSK_PCO_API_KEY;
   const fixture = name => path.resolve(__dirname, '../test/fixtures/kiosk1-' + name + '.pem');
   process.env.KIOSK_CERT = fixture('cert');
-  const { app } = createApp({ configPath, config: loadConfig(configPath),
+  const hotspot = process.argv.includes("--hotspot");
+  const { app, pi } = createApp({ configPath, config: loadConfig(configPath),
     kiosk: Object.assign(new EventEmitter(), { connected: true, navigate: async () => {} }),
-    wifi: { isAvailable: () => false }, cec: { isAvailable: () => false },
+    piOptions: { enabled: hotspot, delay: fn => setImmediate(fn) },
+    wifi: {
+      isAvailable: () => hotspot,
+      nmcli: async () => ({ ok: true, out: 'wifi:disconnected:' }),
+      connectNetwork: async (ssid, password) => ({
+        ok: ssid === 'Fixture Hall' && password === 'test-venue-password',
+      }),
+    }, cec: { isAvailable: () => false },
     setupOptions: { tokens: {
       exchange: values => values.code === 'synthetic-code' ? {
         access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_in: 3600,
@@ -26,6 +34,7 @@ async function run() {
       revoke() {},
     } },
   });
+  await pi.start();
   const phone = https.createServer({ cert: fs.readFileSync(fixture('cert')), key: fs.readFileSync(fixture('key')) },
     (req, res) => { req.headers['x-forwarded-for'] = '192.0.2.33'; app(req, res); });
   phone.listen(0, '127.0.0.1');
