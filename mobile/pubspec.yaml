@@ -1,7 +1,7 @@
 name: servicetimer
 description: Native mobile controller for the local Service Timer kiosk.
 publish_to: none
-version: 0.7.0+7
+version: 0.7.1+8
 environment:
   sdk: '>=3.13.0 <4.0.0'
   flutter: '>=3.47.0'
