@@ -43,7 +43,7 @@ apt-get install -y -qq --no-install-recommends qemu-user-static
   apt-get "${opts[@]}" download qemu-user
   dpkg-deb -x qemu-user_*_arm64.deb emulator
   emulator/usr/bin/qemu-x86_64 --version
-  cp emulator/usr/bin/qemu-x86_64 /usr/bin/qemu-x86_64-static
+  mv -f emulator/usr/bin/qemu-x86_64 /usr/bin/qemu-x86_64-static
 )
 systemctl restart systemd-binfmt
 grep -q enabled /proc/sys/fs/binfmt_misc/qemu-x86_64
