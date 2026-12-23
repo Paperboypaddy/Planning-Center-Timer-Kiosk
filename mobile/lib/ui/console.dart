@@ -216,6 +216,11 @@ class _ClockState extends State<_Clock> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (t.supportsTimingModes)
+          Text(
+            context.tr(t.timingModeLabel),
+            style: _type(13, color: context.muted),
+          ),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -385,7 +390,10 @@ class _Transport extends StatelessWidget {
         foregroundColor: context.paper,
         padding: const EdgeInsets.symmetric(horizontal: 4),
       ),
-      onPressed: c.busy || seconds == 0 && t.index < 0
+      onPressed:
+          c.busy ||
+              (t.anchoredTiming && seconds != 0) ||
+              seconds == 0 && t.index < 0
           ? null
           : () => seconds == 0 ? c.command('reset') : c.adjustTime(seconds),
       child: Text(

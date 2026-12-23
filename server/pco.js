@@ -200,6 +200,7 @@ async function listItems(plan, type, opts) {
     .map(a => ({
       title: a.title || 'Untitled', seconds: Math.max(0, Number(a.length) || 0),
       ...(a.service_position === 'pre' && { pre: true }),
+      ...(a.service_position === 'post' && { post: true }),
       ...(a.excluded && { excluded: a.excluded })
     }));
 }

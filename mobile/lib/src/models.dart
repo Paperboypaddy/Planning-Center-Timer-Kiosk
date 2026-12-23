@@ -86,6 +86,14 @@ class TimerSnapshot {
   bool get connected => data['connected'] == true;
   bool get running => data['deadline'] != null;
   bool get scheduled => data['schedule'] != null;
+  bool get supportsTimingModes =>
+      data['capabilities'] is Map && data['capabilities']['timingModes'] == 1;
+  bool get anchoredTiming => data['timingMode'] == 'schedule';
+  String get timingModeLabel => scheduled
+      ? 'Automatic schedule'
+      : anchoredTiming
+      ? 'End item on time'
+      : 'Full item length';
   bool get held => data['hold'] is Map;
   bool get canUndo => data['canUndo'] == true;
   String? get stageCue =>

@@ -18,7 +18,7 @@ p { color:#afbdd1 }
 details { margin-top:22px; border-block:1px solid #26364a }
 summary { cursor:pointer; padding:16px 0 }
 h2 { font-size:18px }
-#order button,#times button { display:flex; width:100%; justify-content:space-between; gap:12px; text-align:left; margin:6px 0; overflow-wrap:anywhere }
+#order button,#times button,#anchored-times button { display:flex; width:100%; justify-content:space-between; gap:12px; text-align:left; margin:6px 0; overflow-wrap:anywhere }
 .current { border-color:#65dfc4; color:#65dfc4 }
 #message,.over output,.over #phase { color:#ff767d }
 .warn output { color:#ffcb62 }
@@ -38,3 +38,6 @@ h2 { font-size:18px }
 .tv #stage-cue { font-size:4vmin; margin:1.5vmin auto 0; padding:1.2vmin 2vmin; width:min(90vw,80ch); max-height:20vh; overflow:hidden }
 #hold { color:#ffb0b6; border-color:#bd6269 }
 #cue { min-width:0; flex:1 }
+
+#countdown-mode { font-size:14px; margin:6px 0; }
+.tv #countdown-mode { font-size:2.5vmin; margin:.5vmin 0; }

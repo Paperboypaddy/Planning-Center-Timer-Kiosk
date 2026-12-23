@@ -144,6 +144,7 @@ Json displaySnapshot(
     'next': timer.nextTitle,
     'running': timer.running,
     'held': timer.held,
+    if (timer.supportsTimingModes) 'timingMode': timer.timingModeLabel,
     'cue': timer.stageCue,
     'remainingMs': remaining,
     'deadlineMs': timer.running ? now.millisecondsSinceEpoch + remaining : null,

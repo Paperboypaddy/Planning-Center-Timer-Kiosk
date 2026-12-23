@@ -41,6 +41,7 @@ function update(data) {
   el('plan').textContent = data.name;
   el('title').textContent = items[index]?.title ?? (items[0].pre ? 'Pre-service starts in' : 'Service starts in');
   el('up').textContent = data.showNext && items[index + 1] ? 'Next · ' + items[index + 1].title : '';
+  el('countdown-mode').textContent = data.schedule ? 'Automatic schedule' : data.timingMode === 'schedule' ? 'End item on time' : 'Full item length';
   const stageCue = el('stage-cue');
   stageCue.textContent = data.cue?.text || '';
   stageCue.hidden = !data.cue?.text;
@@ -50,7 +51,19 @@ function update(data) {
   el('prev').disabled = !!data.hold || readOnly || index <= 0;
   el('next').disabled = !!data.hold || readOnly || index === items.length - 1;
   el('reset').disabled = !!data.hold || readOnly || index < 0;
-  for (const id of ['play','minus','plus','set-duration','load']) el(id).disabled = !!data.hold || readOnly;
+  for (const id of ['play','load']) el(id).disabled = !!data.hold || readOnly;
+  for (const id of ['minus','plus','set-duration','duration']) el(id).disabled = !!data.hold || readOnly || data.timingMode === 'schedule';
+  el('full-length').disabled = !!data.hold || readOnly || data.timingMode !== 'schedule' && !data.schedule;
+  el('full-length').classList.toggle('current', !data.schedule && data.timingMode !== 'schedule');
+  el('anchored-times').replaceChildren(...data.times.map(time => {
+    const button = document.createElement('button');
+    const selected = !data.schedule && data.timingMode === 'schedule' && time.id === data.planTimeId;
+    button.textContent = 'End item on time · ' + new Date(time.startsAt).toLocaleString();
+    button.classList.toggle('current', selected);
+    button.disabled = !!data.hold || readOnly || selected || !data.canSchedule;
+    button.onclick = () => command('timingMode', { mode: 'schedule', timeId: time.id });
+    return button;
+  }));
   for (const id of ['hold','send-cue','clear-cue','settings','display','show-qr']) el(id).disabled = readOnly;
   el('undo').disabled = !data.canUndo || readOnly;
   el('hold').textContent = data.hold ? 'Release hold (stay paused)' : 'Emergency hold';
@@ -60,8 +73,9 @@ function update(data) {
   el('warning').value = data.warning;
   el('showNext').checked = data.showNext;
   el('mode').textContent = !data.canSchedule ? 'Reload the plan to import scheduled times.' :
-    data.schedule ? 'Following the clock. Pause, adjust or jump to take manual control.' :
-    'Manual control. Choose a start to follow the clock automatically. Untimed items are skipped.';
+    data.schedule ? 'Automatic clock-following. Pause or select an item to take manual control.' :
+    data.timingMode === 'schedule' ? 'Advance items manually. The countdown follows each planned deadline; switch to full item length to adjust it.' :
+    'Advance items manually with their full duration. Choose an automatic start below to follow the clock.';
   el('order').replaceChildren(...items.map((item, i) => {
     const button = document.createElement('button');
     const at = data.starts ? new Date(data.starts[i]).toLocaleTimeString() + ' · ' : '';
@@ -138,6 +152,7 @@ if (!tv) {
   el('load').onclick = () => {
     if (!state?.items || confirm('Replace the current timer with a fresh plan?')) command('load', { id:el('service').value });
   };
+  el('full-length').onclick = () => command('timingMode', { mode: 'duration' });
   el('play').onclick = () => command(state.deadline == null ? 'start' : 'pause');
   el('prev').onclick = () => command('jump', { index:state.index - 1 });
   el('next').onclick = () => command('jump', { index:state.index + 1 });

@@ -174,3 +174,48 @@ test('authoritative timing accrues manual and automatic segments past the expect
   assert.equal(report.varianceMs,5000);
   assert.equal(variance(scheduledState,start+80000).varianceMs,5000);
 });
+
+test('countdown mode survives restart, hold, manual navigation and replacement', async t => {
+  const f = await fixture(t);
+  let { local } = await f.boot();
+  let state = (await local('timer')).data;
+  async function command(action, args = {}) {
+    const result = await local('timer', 'POST', {
+      action, revision: state.revision, indexAtClick: state.index, ...args
+    });
+    assert.equal(result.status, 200, JSON.stringify(result.data));
+    state = result.data;
+  }
+  await command('load', { id: 'morning' });
+  const time = state.times[0];
+  const anchor = Date.parse(time.startsAt);
+  assert.equal(state.timingMode, 'duration');
+  assert.equal(state.capabilities.timingModes, 1);
+  await command('timingMode', { mode: 'schedule', timeId: time.id });
+  await command('start');
+  assert.equal(state.deadline, anchor + 60000);
+  await command('jump', { index: 1 });
+  assert.equal(state.deadline, anchor + 360000);
+  assert.equal((await local('timer', 'POST', { revision: state.revision, action: 'duration', seconds: 30 })).status, 409);
+  ({ local } = await f.boot(loadConfig(f.configPath)));
+  state = (await local('timer')).data;
+  assert.equal(state.timingMode, 'schedule');
+  assert.equal(state.deadline, anchor + 360000);
+  await command('hold');
+  assert.equal(state.deadline, null);
+  await command('releaseHold');
+  assert.equal(state.deadline, null);
+  await command('start');
+  assert.equal(state.deadline, anchor + 360000);
+  await command('timingMode', { mode: 'duration' });
+  assert.equal(state.timingMode, 'duration');
+  await command('jump', { index: 0 });
+  assert.ok(state.deadline - state.now <= 60000);
+  await command('timingMode', { mode: 'schedule', timeId: time.id });
+  await command('load', { id: 'morning' });
+  assert.equal(state.timingMode, 'schedule');
+  assert.equal(state.deadline, null);
+  await command('schedule', { timeId: time.id });
+  assert.equal(state.schedule, time.id);
+  assert.equal(state.timingMode, 'schedule');
+});

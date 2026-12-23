@@ -141,6 +141,38 @@ class ProductionApi implements KioskApi {
 }
 
 void main() {
+  test(
+    'timing mode is visible on supported remote and companion snapshots',
+    () {
+      final timer = TimerSnapshot({
+        'revision': 'r1',
+        'index': 0,
+        'items': [
+          {'title': 'Welcome', 'seconds': 180},
+        ],
+        'now': 100000,
+        'deadline': 160000,
+        'timingMode': 'schedule',
+        'capabilities': {'productionSuite': 1, 'timingModes': 1},
+      });
+      expect(timer.supportsTimingModes, true);
+      expect(timer.anchoredTiming, true);
+      expect(timer.timingModeLabel, 'End item on time');
+      final snapshot = displaySnapshot(
+        timer,
+        identity: 'kiosk',
+        kioskName: 'Hall',
+        controlsEnabled: true,
+        now: DateTime.fromMillisecondsSinceEpoch(100000),
+        synchronizedAt: null,
+      );
+      expect(snapshot['timingMode'], 'End item on time');
+      final legacy = TimerSnapshot({'items': []});
+      expect(legacy.supportsTimingModes, false);
+      expect(legacy.timingModeLabel, 'Full item length');
+    },
+  );
+
   testWidgets('production keyboard playback and hold respect control lock', (
     tester,
   ) async {

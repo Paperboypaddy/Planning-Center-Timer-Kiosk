@@ -16,6 +16,13 @@ extension _Strings on BuildContext {
 }
 
 const _korean = <String, String>{
+  'Countdown mode': '카운트다운 모드',
+  'Full item length': '항목 전체 시간',
+  'End item on time': '항목 종료 시간 준수',
+  'Automatic schedule': '자동 일정',
+  'Give each item its full planned duration.': '각 항목의 계획된 전체 시간을 사용합니다.',
+  'Advance items manually. Planned deadlines stay fixed even when you start late or pause.':
+      '항목을 수동으로 진행합니다. 시작 지연이나 일시정지에도 계획된 종료 시간을 유지합니다.',
   'Scan QR code': 'QR 코드 스캔',
   'Start rehearsal': '리허설 시작',
   'Rehearsal': '리허설',

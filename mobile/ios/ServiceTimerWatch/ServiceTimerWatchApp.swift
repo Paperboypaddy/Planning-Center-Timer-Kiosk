@@ -3,6 +3,7 @@ import WatchConnectivity
 
 private struct WatchSnapshot: Codable {
     let identity: String, kioskName: String, service: String, title: String, revision: String
+    let timingMode: String?
     let next: String?, cue: String?, running: Bool, held: Bool, remainingMs: Int64, deadlineMs: Int64?
     let index: Int, itemCount: Int, controlsEnabled: Bool, synchronizedAtMs: Int64
     func remaining(at now: Date) -> Int64 { running && deadlineMs != nil ? deadlineMs! - Int64(now.timeIntervalSince1970 * 1000) : remainingMs }
@@ -46,6 +47,9 @@ private struct WatchConsole: View {
                     Text(link.snapshot?.kioskName ?? "Service Timer").font(.caption2.bold()).foregroundStyle(accent).lineLimit(1)
                     if let timer=link.snapshot {
                         Text(timer.title).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+                        if let mode = timer.timingMode {
+                            Text(mode).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
                         let ms=timer.remaining(at:context.date), s=abs(ms)/1000
                         Text(String(format:"%@%02lld:%02lld",ms<0 ? "+" : "",s/60,s%60)).font(.system(size:39,weight:.bold,design:.monospaced)).minimumScaleFactor(0.5).foregroundStyle(timer.held || ms<0 ? .red : accent)
                         if let cue=timer.cue { Text(cue).font(.caption2).lineLimit(2) }

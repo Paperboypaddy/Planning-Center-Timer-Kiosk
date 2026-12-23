@@ -16,6 +16,7 @@
     <h1 id="title">Load a plan to begin</h1>
     <output id="clock">--:--</output>
     <b id="phase"></b>
+    <p id="countdown-mode"></p>
     <div id="stage-cue" hidden role="status"></div>
     <p id="up"></p>
   </section>
@@ -28,7 +29,10 @@
     <label>Stage cue <input id="cue" type="text" maxlength="180" placeholder="Message for the TV"></label>
     <div class="row"><button id="send-cue">Send cue</button><button id="clear-cue">Clear cue</button></div>
     <div class="row"><button id="show-qr">Show pairing QR on TV</button></div>
-    <h2>Follow scheduled time</h2>
+    <h2>Countdown mode</h2>
+    <div class="row"><button id="full-length">Full item length</button></div>
+    <div id="anchored-times"></div>
+    <h2>Follow scheduled time automatically</h2>
     <p id="variance"></p>
     <p id="mode"></p>
     <div id="times"></div>

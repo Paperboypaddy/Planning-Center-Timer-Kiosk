@@ -622,6 +622,13 @@ class _ProductionControls extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (t.supportsTimingModes)
+          _Option(
+            title: context.tr('Countdown mode'),
+            detail: context.tr(t.timingModeLabel),
+            icon: Icons.timer_outlined,
+            onTap: allowed && !t.held ? () => _timingMode(context, c, t) : null,
+          ),
         if (t.held)
           Container(
             padding: const EdgeInsets.all(14),
@@ -701,7 +708,7 @@ class _ProductionControls extends StatelessWidget {
             runSpacing: 4,
             children: [
               OutlinedButton(
-                onPressed: allowed && !t.held
+                onPressed: allowed && !t.held && !t.anchoredTiming
                     ? () => _exactDuration(context, c, t)
                     : null,
                 child: Text(context.tr('Set duration')),

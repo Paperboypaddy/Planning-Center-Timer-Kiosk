@@ -162,6 +162,53 @@ String _date(BuildContext context, dynamic input) {
   return '${MaterialLocalizations.of(context).formatMediumDate(date)} · ${TimeOfDay.fromDateTime(date).format(context)} ${date.timeZoneName}';
 }
 
+Future<void> _timingMode(
+  BuildContext context,
+  app.TimerController c,
+  TimerSnapshot timer,
+) async {
+  final choice = await _sheet<Json>(
+    context,
+    'Countdown mode',
+    Builder(
+      builder: (sheet) => Column(
+        children: [
+          _Option(
+            title: sheet.tr('Full item length'),
+            detail: sheet.tr('Give each item its full planned duration.'),
+            icon: Icons.timer_outlined,
+            highlight: !timer.anchoredTiming && !timer.scheduled,
+            onTap: () => Navigator.pop(sheet, {'mode': 'duration'}),
+          ),
+          for (final time in timer.times)
+            _Option(
+              title: sheet.tr('End item on time'),
+              detail: _date(sheet, time['startsAt']),
+              icon: Icons.schedule_rounded,
+              highlight:
+                  !timer.scheduled &&
+                  timer.anchoredTiming &&
+                  timer.data['planTimeId'] == time['id'],
+              onTap: () => Navigator.pop(sheet, {
+                'mode': 'schedule',
+                'timeId': time['id'],
+              }),
+            ),
+          Text(
+            sheet.tr(
+              'Advance items manually. Planned deadlines stay fixed even when you start late or pause.',
+            ),
+            style: _type(14, color: sheet.muted),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (choice != null && context.mounted) {
+    await c.command('timingMode', choice);
+  }
+}
+
 Future<void> _schedule(
   BuildContext context,
   app.TimerController c,
