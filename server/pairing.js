@@ -46,17 +46,19 @@ function mountPairing(app, { now = Date.now, file } = {}) {
     res.json({ id: current.id, nonce: nonce.toString('base64'), ttl: 30000 });
   });
 
+  function display() {
+    if (!current || current.until <= now()) return {};
+    current.shown = true;
+    return { emojis: current.emojis, ttl: current.until - now() };
+  }
   app.get('/api/pairing/display', (req, res) => {
     if (!local(req)) return res.sendStatus(403);
-    if (!current) return res.json({});
-    current.shown = true;
-    res.json({ emojis: current.emojis, ttl: current.until - now() });
+    res.json(display());
   });
 
   // The QR code is a locator and public certificate identifier, never a session.
   // The phone still checks the certificate and the fresh TV symbols as usual.
-  app.get('/api/pairing/qr', (req, res) => {
-    if (!local(req)) return res.sendStatus(403);
+  function qr() {
     try {
       const cert = new crypto.X509Certificate(fs.readFileSync(file || process.env.KIOSK_CERT || '/etc/caddy/kiosk-cert.pem'));
       const fingerprint = crypto.createHash('sha256').update(cert.raw).digest('base64');
@@ -66,14 +68,18 @@ function mountPairing(app, { now = Date.now, file } = {}) {
       const hostname = os.hostname().toLowerCase();
       if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(hostname)) hosts.unshift(hostname.endsWith('.local') || hostname.includes('.') ? hostname : hostname + '.local');
       const addresses = [...new Set(hosts)].slice(0, 5).map(host => `https://${host}:${port}`);
-      if (!addresses.length) return res.json({ visible: false });
+      if (!addresses.length) return { visible: false };
       const locator = new URL('servicetimer://pair');
       for (const address of addresses) locator.searchParams.append('address', address);
       locator.searchParams.set('id', fingerprint);
-      res.json({ locator: locator.toString(), visible: qrUntil > now(), ttl: Math.max(0, qrUntil - now()) });
+      return { locator: locator.toString(), visible: qrUntil > now(), ttl: Math.max(0, qrUntil - now()) };
     } catch {
-      res.json({ visible: false });
+      return { visible: false };
     }
+  }
+  app.get('/api/pairing/qr', (req, res) => {
+    if (!local(req)) return res.sendStatus(403);
+    res.json(qr());
   });
 
   app.post('/api/pairing/finish', (req, res) => {
@@ -85,6 +91,6 @@ function mountPairing(app, { now = Date.now, file } = {}) {
       return res.status(409).json({ error: 'Waiting for the TV. Check the display and try again.' });
     res.json({ ok: true });
   });
-  return { showQr() { qrUntil = now() + 60000; } };
+  return { display, qr, showQr() { qrUntil = now() + 60000; } };
 }
 module.exports = { mountPairing, symbols };

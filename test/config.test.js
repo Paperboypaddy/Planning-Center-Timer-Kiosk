@@ -25,6 +25,7 @@ test('defaults has the local TV page', () => {
     reboot: { cron: null },
     admin: { username: null, passwordHash: null },
     operators: [],
+    nativeDisplays: [],
     update: { includePrereleases: false },
     pco: { apiKey: null },
   });

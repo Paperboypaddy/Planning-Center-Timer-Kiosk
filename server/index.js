@@ -18,6 +18,7 @@ const { createApp } = require('./app');
 // handled inside the app on every platform; Caddy is only a TLS proxy.
 const PORT = Number(process.env.KIOSK_PORT || 3001);
 const PANEL_PORT = Number(process.env.KIOSK_PANEL_PORT || 443);
+const NATIVE_ONLY = process.env.KIOSK_NATIVE_DISPLAYS_ONLY === '1';
 const TLS = process.env.KIOSK_TLS === '1';
 const CERT_FILE = process.env.KIOSK_CERT || '';
 const KEY_FILE = process.env.KIOSK_KEY || '';
@@ -38,9 +39,10 @@ const { app } = createApp({
   configPath: CONFIG_PATH,
   idleUrl: `http://127.0.0.1:${PORT}/nowplaying`,
   runScheduler: true,
+  nativeOnly: NATIVE_ONLY,
 });
 
-kiosk.start();
+if (!NATIVE_ONLY) kiosk.start();
 
 if (TLS) {
   if (!CERT_FILE || !KEY_FILE) {
@@ -62,5 +64,5 @@ if (TLS) {
 }
 
 console.log(`[kiosk-control] config file: ${CONFIG_PATH}`);
-console.log(`[kiosk-control] CDP endpoint: ${CDP_HOST}:${CDP_PORT}`);
+console.log(NATIVE_ONLY ? "[kiosk-control] Native TV display mode" : `[kiosk-control] CDP endpoint: ${CDP_HOST}:${CDP_PORT}`);
 console.log(`[kiosk-control] kiosk idle page: http://127.0.0.1:${PORT}/nowplaying`);

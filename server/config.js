@@ -31,6 +31,7 @@ function defaults() {
     admin: { username: null, passwordHash: null },
     // The original admin remains the recovery/management account.
     operators: [],
+    nativeDisplays: [],
     // Software updates: also offer pre-release (beta) builds.
     update: { includePrereleases: false },
     // Optional Planning Center API credentials (personal access token, or
@@ -98,6 +99,9 @@ function normalize(data) {
       cfg.operators.push({ username, passwordHash: account.passwordHash, role: account.role });
     }
   }
+  if (Array.isArray(data.nativeDisplays)) cfg.nativeDisplays = data.nativeDisplays.filter(d =>
+    d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.tokenHash === 'string' && /^[a-f0-9]{64}$/.test(d.tokenHash))
+    .slice(0, 20).map(({ id, name, tokenHash }) => ({ id, name, tokenHash }));
   cfg.update = { includePrereleases: !!(data.update && data.update.includePrereleases) };
 
   if (data.pco && typeof data.pco === 'object') {

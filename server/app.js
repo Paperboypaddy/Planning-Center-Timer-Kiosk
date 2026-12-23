@@ -46,7 +46,7 @@ const wifiModule = require('./wifi');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
-function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, rebootFn = null, version = require('../package.json').version }) {
+function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false, rebootFn = null, version = require('../package.json').version }) {
   kiosk.idleUrl = idleUrl || `http://127.0.0.1:3001/nowplaying`;
   const authScope = crypto.randomUUID();
   config.operators ||= [];
@@ -68,6 +68,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
 
   function syncKiosk() {
     const url = timer.active() ? timer.url : kiosk.idleUrl;
+    if (nativeOnly || (!kiosk.connected && displays.connected())) return Promise.resolve();
     return kiosk.navigate(url).catch((err) => {
       logger.error(`[kiosk] sync failed: ${err.message}`);
     });
@@ -82,7 +83,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       urlTemplate: config.urlTemplate,
       activeServiceId: timer.active() ? config.activeServiceId : null,
       services: config.services,
-      kiosk: { connected: kiosk.connected, idleUrl: kiosk.idleUrl },
+      kiosk: { connected: kiosk.connected || displays.connected(), idleUrl: kiosk.idleUrl },
       pco: { configured: !!pcoApiKey(), viaEnv: !!process.env.KIOSK_PCO_API_KEY },
       displayTypes: DISPLAY_TYPES,
       themes: THEMES,
@@ -130,6 +131,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   app.use(express.static(PUBLIC_DIR));
 
   const pairing = require('./pairing').mountPairing(app);
+  const displays = require('./native-display').nativeDisplays(app, { config, persist, pairing, snapshot: () => timer.displaySnapshot() });
 
   // --- Authentication (cookie sessions; first-run admin setup) ---
   app.get('/api/auth/status', (req, res) => {
@@ -206,6 +208,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   // Everything else under /api requires a session (loopback is always allowed,
   // so the kiosk window and local control keep working without a login).
   app.use('/api', (req, res, next) => { req.authScope = authScope; next(); }, requireAuth, requireRole);
+  displays.mountAdmin();
   app.post('/api/pairing/showqr', (req, res) => { pairing.showQr(); res.json({ ok: true, ttl: 60000 }); });
 
   app.get('/api/operators', (req, res) => {
@@ -253,7 +256,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     res.json({ ok: true });
   });
 
-  const timer = require('./timer')(app, { configPath, findService, pcoApiKey, kiosk,
+  const timer = require('./timer')(app, { configPath, findService, pcoApiKey, kiosk, nativeConnected: () => displays.connected(), nativeOnly,
     activate(id) {
       config.activeServiceId = id;
       persist();
@@ -267,7 +270,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   });
 
   app.get('/api/state', (req, res) => res.json(state()));
-  app.get('/api/health', (req, res) => res.json({ ok: true, kiosk: { connected: kiosk.connected } }));
+  app.get('/api/health', (req, res) => res.json({ ok: true, kiosk: { connected: kiosk.connected || displays.connected() } }));
   app.put('/api/settings', (req, res) => {
     const body = req.body || {};
     if (body.tvAutoOn !== undefined) {
@@ -511,7 +514,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     config.activeServiceId = null;
     persist();
     try {
-      await kiosk.navigate(kiosk.idleUrl);
+      if (!nativeOnly && (kiosk.connected || !displays.connected())) await kiosk.navigate(kiosk.idleUrl);
     } catch (err) {
       logger.warn(`[kiosk] deselect navigate failed: ${err.message}`);
     }

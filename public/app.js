@@ -778,6 +778,38 @@
   });
 
 
+  const displayCode = document.getElementById('display-code');
+  let displayCodeTimeout;
+  async function refreshDisplays() {
+    const list = document.getElementById('display-list');
+    try {
+      const { displays } = await api('/api/displays');
+      list.replaceChildren(...displays.map(display => {
+        const row = document.createElement('p');
+        row.textContent = display.name + (display.connected ? ' · Online ' : ' · Offline ');
+        const remove = document.createElement('button');
+        remove.className = 'btn btn-ghost';
+        remove.textContent = 'Revoke';
+        remove.onclick = async () => {
+          if (!confirm('Revoke access for ' + display.name + '?')) return;
+          try { await api('/api/displays/revoke', { method:'POST', body:JSON.stringify({ id:display.id }) }); await refreshDisplays(); }
+          catch (error) { displayCode.textContent = error.message; }
+        };
+        row.append(remove);
+        return row;
+      }));
+    } catch (error) { list.textContent = error.message; }
+  }
+  document.getElementById('display-enroll').onclick = async () => {
+    clearTimeout(displayCodeTimeout);
+    try {
+      const data = await api('/api/displays/enroll', { method:'POST', body:JSON.stringify({ name:document.getElementById('display-name').value }) });
+      displayCode.textContent = 'Address: ' + location.origin + '\nFingerprint: ' + data.fingerprint + '\nSetup code: ' + data.code + '\nExpires in 5 minutes.';
+      displayCodeTimeout = setTimeout(() => { displayCode.textContent = 'Setup code expired.'; }, data.ttl);
+    } catch (error) { displayCode.textContent = error.message; }
+  };
+  document.getElementById('display-refresh').onclick = refreshDisplays;
+
   checkAuth();
   setInterval(refresh, 5000);
   setInterval(refreshTvStatus, 30000); // CEC status is slower to query

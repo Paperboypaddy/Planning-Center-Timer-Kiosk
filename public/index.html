@@ -83,6 +83,17 @@
   </section>
 
 
+  <section class="settings" id="native-tv-section">
+    <div class="section-head"><h2>Native TV displays</h2></div>
+    <p class="hint">Connect Service Timer on Apple TV or Android TV. Enter the HTTPS address, fingerprint and setup code in the TV app.</p>
+    <label for="display-name">Display name</label>
+    <input id="display-name" maxlength="80" placeholder="Main auditorium">
+    <div class="settings-actions"><button id="display-enroll" class="btn btn-primary">Generate setup code</button>
+      <button id="display-refresh" class="btn btn-ghost">Refresh displays</button></div>
+    <pre id="display-code" style="white-space:pre-wrap;overflow-wrap:anywhere" role="status"></pre>
+    <div id="display-list"></div>
+  </section>
+
   <section class="settings" id="tv-section">
     <div class="section-head">
       <h2>TV &amp; auto-on</h2>

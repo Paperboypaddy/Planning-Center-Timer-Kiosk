@@ -25,3 +25,5 @@ plugins {
 
 include(":app")
 include(":wear")
+
+include(":tv")

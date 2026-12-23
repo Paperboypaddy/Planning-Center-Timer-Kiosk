@@ -182,7 +182,7 @@ class PlanError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, kiosk, activate }) {
+module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, kiosk, nativeConnected = () => false, nativeOnly = false, activate }) {
   const file = configPath && configPath + '.timer.json';
   const url = new URL('/timer.html?tv&v=3', kiosk.idleUrl).href;
   let state = { revision: randomUUID(), events: [], history: [] };
@@ -226,7 +226,7 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
     const { order, itemSlots, ...visible } = timerFields(view);
     const lastAction = state.events?.at(-1) || null;
     res.set('Cache-Control', 'no-store').json({ ...visible, timingMode: view.timingMode || 'duration', revision: state.revision, canSchedule: !!order,
-      now, connected: kiosk.connected, account: actor ? { username: actor.username, role: actor.role } : undefined,
+      now, connected: kiosk.connected || nativeConnected(), account: actor ? { username: actor.username, role: actor.role } : undefined,
       canUndo: !!state.undo && !state.hold, lastAction, variance: variance(state, now), capabilities: { productionSuite: 1, timingModes: 1 } });
   }
   async function readPlan(id) {
@@ -335,7 +335,7 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
           return send(res, actor);
         }
       }
-      try { await kiosk.navigate(url); }
+      try { if (!nativeOnly && (kiosk.connected || !nativeConnected())) await kiosk.navigate(url); }
       catch { return res.status(502).json({ error: 'Timer saved. Reconnect the TV and tap Show on TV.' }); }
       send(res, actor);
     } catch (err) {
@@ -343,7 +343,16 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
       res.status(502).json({ error: err instanceof pco.PcoError ? err.message : 'Could not load or save the timer.' });
     }
   });
-  return { url, revision: () => state.revision, active: () => !!state.items, holding: () => !!state.hold, close };
+  function displaySnapshot() {
+    const now = Date.now();
+    const view = scheduled(state, now);
+    if (!view.items) return { now, active: false };
+    return { now, active: true, name: view.name, title: view.items[view.index]?.title || 'Service starts in',
+      next: view.showNext ? view.items[view.index + 1]?.title : null, deadline: view.deadline ?? null,
+      remaining: view.remaining, warning: view.warning ?? 60, hold: !!view.hold, cue: view.cue?.text || null,
+      mode: view.schedule ? 'Automatic schedule' : view.timingMode === 'schedule' ? 'End item on time' : 'Full item length' };
+  }
+  return { url, displaySnapshot, revision: () => state.revision, active: () => !!state.items, holding: () => !!state.hold, close };
 };
 module.exports.transition = transition;
 module.exports.scheduled = scheduled;
