@@ -45,7 +45,7 @@
     authTitle.textContent = mode === 'setup' ? 'Create admin account' : 'Sign in';
     authHint.textContent = mode === 'setup'
       ? 'This is the first time the kiosk is being set up. Choose the admin username and password (8+ characters) for the control panel.'
-      : 'Enter your admin login to use the control panel.';
+      : 'Enter your kiosk account to use the control panel.';
     authConfirmWrap.classList.toggle('hidden', mode !== 'setup');
     authPassword.setAttribute('autocomplete', mode === 'setup' ? 'new-password' : 'current-password');
     setAuthMsg('', '');
@@ -55,6 +55,11 @@
     authView.classList.add('hidden');
     panelView.classList.remove('hidden');
     logoutBtn.classList.remove('hidden');
+    const restricted = authState.account && authState.account.role !== 'admin';
+    for (const section of panelView.querySelectorAll(':scope > section')) {
+      section.classList.toggle('hidden', !!restricted);
+    }
+    document.getElementById('operator-access').classList.toggle('hidden', !restricted);
     refresh();
   }
 
@@ -83,9 +88,9 @@
       } catch (err) { setAuthMsg(err.message, 'err'); }
     } else {
       try {
-        await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+        const result = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+        authState = { authenticated: true, setupRequired: false, account: result.account };
         authPassword.value = '';
-        authState = { authenticated: true, setupRequired: false };
         showPanel();
       } catch (err) { setAuthMsg(err.message, 'err'); }
     }
@@ -192,7 +197,8 @@
       badge.classList.add('badge-off');
       return;
     }
-    render();
+    if (authState.account && authState.account.role !== 'admin') updateStatus();
+    else render();
   }
 
   function selectService(s) {
@@ -258,7 +264,7 @@
   }
 
   async function refreshTvStatus() {
-    if (!authState || !authState.authenticated) return;
+    if (!authState || !authState.authenticated || authState.account && authState.account.role !== 'admin') return;
     try {
       const r = await api('/api/tv/status');
       if (!r.available) {

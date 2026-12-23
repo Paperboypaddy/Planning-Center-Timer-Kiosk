@@ -312,6 +312,11 @@ class _PreferencesState extends State<_Preferences> {
           icon: Icons.network_check_rounded,
           onTap: () => _diagnostics(context, c),
         ),
+        _Option(
+          title: context.tr('Production tools'),
+          icon: Icons.dashboard_outlined,
+          onTap: () => _productionHub(context, c),
+        ),
         section('Timer controls'),
         toggle(
           'Observer mode',

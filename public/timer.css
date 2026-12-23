@@ -32,3 +32,9 @@ h2 { font-size:18px }
 .tv p { font-size:5vmin }
 .tv small,.tv b { font-size:3vmin }
 .tv aside { position:fixed; top:0 }
+
+.held output,.held #phase { color:#ff767d }
+#stage-cue { white-space:pre-wrap; overflow-wrap:anywhere; border:2px solid #65dfc4; background:#132530; color:#f3f7ff; border-radius:12px; padding:12px; margin-top:14px }
+.tv #stage-cue { font-size:4vmin; margin:1.5vmin auto 0; padding:1.2vmin 2vmin; width:min(90vw,80ch); max-height:20vh; overflow:hidden }
+#hold { color:#ffb0b6; border-color:#bd6269 }
+#cue { min-width:0; flex:1 }

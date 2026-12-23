@@ -12,7 +12,16 @@ class _Discovery extends StatelessWidget {
     final favorites = context.prefs.favoriteIds;
     savedKiosks.sort((a, b) {
       if (favorites.contains(a.id) == favorites.contains(b.id)) {
-        return a.name.compareTo(b.name);
+        return context.prefs
+                    .kioskGroup(a.id)
+                    .compareTo(context.prefs.kioskGroup(b.id)) !=
+                0
+            ? context.prefs
+                  .kioskGroup(a.id)
+                  .compareTo(context.prefs.kioskGroup(b.id))
+            : context.prefs
+                  .kioskName(a.id, a.name)
+                  .compareTo(context.prefs.kioskName(b.id, b.name));
       }
       return favorites.contains(a.id) ? -1 : 1;
     });
@@ -87,6 +96,12 @@ class _Discovery extends StatelessWidget {
             ),
           ),
         ],
+        if (!c.demoMode && savedKiosks.isNotEmpty)
+          _Option(
+            title: context.tr('Multi-kiosk dashboard'),
+            icon: Icons.dashboard_outlined,
+            onTap: c.busy ? null : () => _dashboard(context, c),
+          ),
         for (final saved in savedKiosks)
           _KioskRow(c, c.online[saved.id], saved),
         for (final kiosk in newDevices) _KioskRow(c, kiosk, null),
@@ -112,6 +127,12 @@ class _Discovery extends StatelessWidget {
           ),
         if (!c.demoMode) ...[
           const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: c.busy ? null : () => _scanPairingQr(context, c),
+            icon: const Icon(Icons.qr_code_scanner),
+            label: Text(context.tr('Scan kiosk QR')),
+          ),
+          const SizedBox(height: 8),
           TextButton.icon(
             onPressed: c.busy ? null : context.session.toggleDemo,
             icon: const Icon(Icons.play_circle_outline_rounded),
@@ -133,7 +154,11 @@ class _KioskRow extends StatelessWidget {
     final kiosk = device;
     final paired = saved;
     final favorite = context.prefs.favoriteIds.contains(paired?.id);
-    final name = _shortName(paired?.name ?? kiosk!.name);
+    final name = _shortName(
+      paired == null
+          ? kiosk!.name
+          : context.prefs.kioskName(paired.id, paired.name),
+    );
     final host = kiosk?.address.authority;
     final status = kiosk == null
         ? context.tr('Offline')
@@ -210,6 +235,10 @@ class _KioskRow extends StatelessWidget {
                 color: context.layer,
                 onSelected: (action) async {
                   final prefs = context.prefs;
+                  if (action == 'label') {
+                    await _editKioskLabel(context, paired);
+                    return;
+                  }
                   if (action == 'favorite') {
                     await context.prefs.toggleFavorite(paired.id);
                     return;
@@ -233,6 +262,10 @@ class _KioskRow extends StatelessWidget {
                   }
                 },
                 itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'label',
+                    child: Text(context.tr('Kiosk name and group')),
+                  ),
                   PopupMenuItem(
                     value: 'favorite',
                     child: Text(

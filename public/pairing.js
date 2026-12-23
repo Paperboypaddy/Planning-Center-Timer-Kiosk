@@ -17,6 +17,38 @@
   bar.style.cssText = 'height:.3vmin;background:#65dfc4;margin-top:1vmin;transform-origin:left';
   panel.append(icons, bar);
   document.body.append(panel);
+  const qrPanel = document.createElement('div');
+  qrPanel.hidden = true;
+  qrPanel.style.cssText = 'position:fixed;left:2vw;bottom:3vh;padding:1.2vmin;background:#101b27;border:1px solid #48736d;border-radius:1.2vmin;color:white;text-align:center;font:600 1.6vmin system-ui;z-index:900';
+  const qrLabel = document.createElement('p');
+  qrLabel.textContent = 'Scan in Service Timer';
+  const qrImage = document.createElement('img');
+  qrImage.alt = 'Service Timer pairing QR code';
+  qrImage.style.cssText = 'width:18vmin;height:18vmin;display:block;margin:auto;image-rendering:pixelated';
+  qrPanel.append(qrLabel, qrImage);
+  document.body.append(qrPanel);
+  let locator = null, qrHide;
+  async function refreshQr() {
+    try {
+      const response = await fetch('/api/pairing/qr', { cache:'no-store', signal:AbortSignal.timeout(3000) });
+      if (!response.ok) throw Error('QR unavailable');
+      const data = await response.json();
+      const idle = location.pathname === '/nowplaying';
+      if (data.locator && (idle || data.visible) && typeof qrcode === 'function') {
+        if (locator !== data.locator) {
+          const code = qrcode(0, 'M');
+          code.addData(data.locator); code.make();
+          qrImage.src = code.createDataURL(5, 20);
+          locator = data.locator;
+        }
+        qrPanel.hidden = false;
+        clearTimeout(qrHide);
+        if (!idle) qrHide = setTimeout(() => { qrPanel.hidden = true; }, data.ttl);
+      } else { qrPanel.hidden = true; }
+    } catch { qrPanel.hidden = true; }
+    setTimeout(refreshQr, 2500);
+  }
+  refreshQr();
   let hide;
   async function poll() {
     try {

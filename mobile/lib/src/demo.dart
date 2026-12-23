@@ -6,16 +6,21 @@ import 'controller.dart';
 import 'models.dart';
 import 'operator.dart';
 import 'platform.dart';
+import 'production.dart';
 
 /// An isolated, in-memory rehearsal kiosk. It never opens a socket, uses native
 /// discovery, writes a real pairing, or exports a home-screen widget.
-TimerController createDemoController({OperatorSettings? settings}) {
-  final api = _DemoApi();
+TimerController createDemoController({
+  OperatorSettings? settings,
+  PlanPreview? plan,
+}) {
+  final api = _DemoApi(plan);
   return TimerController(
     api,
     _DemoDevice(api.kiosk),
     operatorSettings: settings,
     demoMode: true,
+    rehearsalMode: plan != null,
   );
 }
 
@@ -55,12 +60,27 @@ class _DemoDevice implements DevicePlatform {
 }
 
 class _DemoApi implements KioskApi {
+  _DemoApi(this.plan) {
+    if (plan != null) {
+      _order = plan!.items
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      _services = [
+        {'id': 'rehearsal-local', 'name': plan!.name},
+      ];
+      _active = 'rehearsal-local';
+      _paused = (_order.first['seconds'] as num).toInt() * 1000;
+    }
+  }
+  final PlanPreview? plan;
+  Json? _cue, _undo;
+  bool _held = false;
   final kiosk = Kiosk(
     name: 'Demo auditorium',
     address: Uri.parse('https://demo.invalid'),
     der: Uint8List.fromList([83, 84, 68, 69, 77, 79]),
   );
-  final List<Json> _order = [
+  List<Json> _order = [
     {'title': 'Pre-service countdown', 'seconds': 300, 'pre': true},
     {'title': 'Welcome & prayer', 'seconds': 120},
     {'title': 'Opening worship', 'seconds': 480},
@@ -68,27 +88,29 @@ class _DemoApi implements KioskApi {
     {'title': 'Message', 'seconds': 1500},
     {'title': 'Closing prayer', 'seconds': 120},
   ];
-  final List<Json> _services = [
+  List<Json> _services = [
     {'id': 'demo-morning', 'name': 'Sunday Worship · Morning service'},
     {'id': 'demo-rehearsal', 'name': 'Wednesday Rehearsal'},
   ];
   final Stopwatch _clock = Stopwatch()..start();
   late final int _epoch = DateTime.now().millisecondsSinceEpoch;
   int get _now => _epoch + _clock.elapsedMilliseconds;
-  late final List<Json> _times = [
-    {
-      'id': 'morning',
-      'timeType': 'Morning service',
-      'startsAt': DateTime.fromMillisecondsSinceEpoch(_now + 600000)
-          .toIso8601String(),
-    },
-    {
-      'id': 'evening',
-      'timeType': 'Evening service',
-      'startsAt': DateTime.fromMillisecondsSinceEpoch(_now + 3600000)
-          .toIso8601String(),
-    },
-  ];
+  late final List<Json> _times =
+      plan?.times.map((entry) => Map<String, dynamic>.from(entry)).toList() ??
+      [
+        {
+          'id': 'morning',
+          'timeType': 'Morning service',
+          'startsAt': DateTime.fromMillisecondsSinceEpoch(_now + 600000)
+              .toIso8601String(),
+        },
+        {
+          'id': 'evening',
+          'timeType': 'Evening service',
+          'startsAt': DateTime.fromMillisecondsSinceEpoch(_now + 3600000)
+              .toIso8601String(),
+        },
+      ];
   bool _authenticated = true, _configured = true, _showNext = true;
   int _revision = 0, _index = 0, _paused = 300000, _warning = 60;
   int? _deadline;
@@ -129,6 +151,10 @@ class _DemoApi implements KioskApi {
       'schedule': _schedule,
       'times': _times,
       'starts': _starts,
+      if (plan != null) 'capabilities': {'productionSuite': 1},
+      'hold': _held ? {'by': 'Rehearsal', 'at': _now} : null,
+      'cue': _cue,
+      'canUndo': _undo != null && !_held,
     };
   }
 
@@ -145,6 +171,9 @@ class _DemoApi implements KioskApi {
     _index = 0;
     _paused = (_order.first['seconds'] as int) * 1000;
     _deadline = null;
+    _held = false;
+    _undo = null;
+    _cue = null;
     _manual();
   }
 
@@ -158,7 +187,30 @@ class _DemoApi implements KioskApi {
       );
     }
     final remaining = _remaining;
-    switch (body['action']) {
+    final action = body['action'];
+    if (_held &&
+        ![
+          'releaseHold',
+          'cue',
+          'clearCue',
+          'settings',
+          'display',
+        ].contains(action)) {
+      throw const ApiException(409, 'Emergency hold is active.');
+    }
+    if (!['undo', 'hold', 'releaseHold', 'display', 'load'].contains(action)) {
+      _undo = {
+        'index': _index,
+        'paused': _paused,
+        'deadline': _deadline,
+        'schedule': _schedule,
+        'starts': List<int>.of(_starts),
+        'cue': _cue,
+        'warning': _warning,
+        'showNext': _showNext,
+      };
+    }
+    switch (action) {
       case 'load':
         _load(body['id'] as String);
       case 'start':
@@ -184,7 +236,7 @@ class _DemoApi implements KioskApi {
         if (_deadline != null) _deadline = _now + _paused;
       case 'adjust':
         final seconds = body['seconds'] as int;
-        if (![15, 30, 60, 120, 300].contains(seconds.abs())) {
+        if (seconds == 0 || seconds.abs() > 86400) {
           throw const ApiException(400, 'Invalid adjustment.');
         }
         _manual();
@@ -193,6 +245,45 @@ class _DemoApi implements KioskApi {
         } else {
           _deadline = _deadline! + seconds * 1000;
         }
+      case 'duration':
+        final seconds = body['seconds'] as int;
+        if (seconds < 0 || seconds > 86400) {
+          throw const ApiException(400, 'Invalid duration.');
+        }
+        _manual();
+        _paused = seconds * 1000;
+        if (_deadline != null) _deadline = _now + _paused;
+      case 'hold':
+        _manual();
+        _paused = remaining;
+        _deadline = null;
+        _held = true;
+        _undo = null;
+      case 'releaseHold':
+        _held = false;
+        _undo = null;
+      case 'cue':
+        final text = (body['text'] as String? ?? '').trim();
+        if (text.isEmpty || text.runes.length > 180) {
+          throw const ApiException(400, 'Enter a stage cue.');
+        }
+        _cue = {'text': text, 'by': 'Rehearsal', 'at': _now};
+      case 'clearCue':
+        _cue = null;
+      case 'undo':
+        final undo = _undo;
+        if (undo == null) {
+          throw const ApiException(400, 'No timer action to undo.');
+        }
+        _index = undo['index'] as int;
+        _paused = undo['paused'] as int;
+        _deadline = undo['deadline'] as int?;
+        _schedule = undo['schedule'] as String?;
+        _starts = List<int>.from(undo['starts'] as List);
+        _cue = undo['cue'] as Json?;
+        _warning = undo['warning'] as int;
+        _showNext = undo['showNext'] as bool;
+        _undo = null;
       case 'settings':
         _warning = body['seconds'] as int;
         _showNext = body['showNext'] == true;
@@ -203,7 +294,13 @@ class _DemoApi implements KioskApi {
         _schedule = time['id'] as String;
         var cursor =
             DateTime.parse(time['startsAt'] as String).millisecondsSinceEpoch -
-            (_order.first['seconds'] as int) * 1000;
+            _order
+                .where((item) => item['pre'] == true)
+                .fold<int>(
+                  0,
+                  (total, item) =>
+                      total + (item['seconds'] as num).toInt() * 1000,
+                );
         _starts = [
           for (final item in _order)
             (() {

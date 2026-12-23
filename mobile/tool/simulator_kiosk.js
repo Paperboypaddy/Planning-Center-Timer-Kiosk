@@ -54,6 +54,7 @@ async function main() {
   }).listen(Number(process.env.TIMER_SMOKE_PORT || 18443), '127.0.0.1');
   await once(server, 'listening');
   console.log(`Synthetic kiosk ready: https://127.0.0.1:${server.address().port}`);
+  console.log(`Synthetic display ready: http://127.0.0.1:${display.address().port}`);
   function stop() {
     clearInterval(ticker);
     server.close(); display.close(); pco.close();

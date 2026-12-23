@@ -117,12 +117,19 @@ struct ServiceTimerWidgetView: View {
     }
 }
 
-@main
 struct ServiceTimerWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "ServiceTimerWidget", provider: TimerProvider()) { entry in ServiceTimerWidgetView(entry: entry) }
             .configurationDisplayName("Service Timer")
             .description("See the latest synced countdown and next service item.")
             .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+@main
+struct ServiceTimerWidgets: WidgetBundle {
+    @WidgetBundleBuilder var body: some Widget {
+        ServiceTimerWidget()
+        if #available(iOSApplicationExtension 16.1, *) { ServiceTimerLiveActivity() }
     }
 }

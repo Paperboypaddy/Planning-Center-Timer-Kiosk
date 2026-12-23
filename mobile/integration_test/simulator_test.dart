@@ -1,4 +1,7 @@
 import 'package:flutter/widgets.dart';
+
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:servicetimer/main.dart';
@@ -12,6 +15,8 @@ const address = String.fromEnvironment(
   'TIMER_SMOKE_ADDRESS',
   defaultValue: '127.0.0.1:18443',
 );
+
+const captureProduction = bool.fromEnvironment('CAPTURE_PRODUCTION');
 
 const verifyLegacyMigration = bool.fromEnvironment('VERIFY_LEGACY_MIGRATION');
 
@@ -81,9 +86,28 @@ void main() {
       await controller.importPlan(plans.single['id'].toString());
     }
     expect(controller.services.single['name'], contains('Sunday service'));
-    await controller.command('load', {'id': controller.services.single['id']});
+    final serviceId = controller.services.single['id'].toString();
+    final preview = await controller.previewPlan(serviceId);
+    expect(preview?.hash, isNotEmpty);
+    expect(preview?.items.length, 2);
+    await controller.command('load', {
+      'id': serviceId,
+      'planHash': preview!.hash,
+    });
     expect(controller.timer!.title, 'Welcome');
-    await controller.command('start');
+    final prefs = controller.operatorSettings;
+    await prefs.setCompanionEnabled(true);
+    if (Platform.isIOS) {
+      await prefs.setLiveActivity(true);
+    }
+    if (captureProduction) {
+      await controller.command('start');
+      debugPrint('PRODUCTION_CAPTURE_READY');
+      await waitUntil(tester, () => controller.timer!.running);
+      await Future<void>.delayed(const Duration(seconds: 15));
+      await tester.pump();
+    }
+    if (!controller.timer!.running) await controller.command('start');
     expect(controller.timer!.running, true);
     await controller.adjustTime(120);
     expect(controller.timer!.remaining(), greaterThan(160000));
@@ -93,6 +117,31 @@ void main() {
     await controller.operatorSettings.setControlsLocked(false);
     await controller.command('pause');
     expect(controller.timer!.running, false);
+    await controller.command('duration', {'seconds': 37});
+    expect(controller.timer!.remaining(), 37000);
+    await controller.adjustTime(-7);
+    expect(controller.timer!.remaining(), 30000);
+    await controller.command('hold');
+    expect(controller.timer!.held, true);
+    await controller.command('cue', {'text': 'Synthetic stage cue'});
+    expect(controller.timer!.stageCue, 'Synthetic stage cue');
+    await controller.command('releaseHold');
+    expect(controller.timer!.held, false);
+    expect(controller.timer!.running, false);
+    await controller.command('clearCue');
+    expect(controller.timer!.stageCue, isNull);
+    await controller.command('duration', {'seconds': 42});
+    expect(controller.timer!.canUndo, true);
+    await controller.command('undo');
+    expect(controller.timer!.remaining(), 30000);
+    expect(controller.timer!.lastAction?['action'], 'undo');
+    final events = await controller.productionRead('timer/events');
+    expect(events?['events'], isNotEmpty);
+    expect(
+      controller.diagnosticReport(),
+      isNot(contains('synthetic-password')),
+    );
+    expect((await controller.previewPlan(serviceId))?.changed, false);
     await controller.command('jump', {'index': 1});
     expect(controller.timer!.title, 'Message');
     await controller.command('settings', {'seconds': 30, 'showNext': false});
@@ -100,6 +149,7 @@ void main() {
     expect(controller.timer!.showNext, false);
     await controller.command('schedule', {'timeId': 't1'});
     expect(controller.timer!.scheduled, true);
+    expect(controller.timer!.variance, isNotNull);
     await controller.command('display');
     expect(controller.message, isNull);
     await controller.lifecycle(false);
@@ -107,6 +157,10 @@ void main() {
     await waitUntil(tester, () => !controller.reconnecting);
     await controller.idle();
     expect(controller.timer!.items, isEmpty);
+    final history = await controller.productionRead('timer/history');
+    expect(history?['runs'], isNotEmpty);
+    await prefs.setCompanionEnabled(false);
+    await prefs.setLiveActivity(false);
     await controller.logout();
     expect(controller.page, app.Page.login);
     expect(

@@ -16,9 +16,13 @@ function tick() {
   const ms = running ? state.deadline - state.now - (performance.now() - received) : state.remaining;
   const value = format(Math.ceil(ms / 1000));
   el('clock').textContent = value;
-  el('phase').textContent = (running ? '' : 'Paused ') + (ms < 0 ? 'Over time' : '');
+  el('phase').textContent = state.hold ? 'Emergency hold • Stand by' : (running ? '' : 'Paused ') + (ms < 0 ? 'Over time' : '');
   document.querySelector('section').className =
-    (ms < 0 ? 'over' : ms <= state.warning * 1000 ? 'warn' : '') + (value.length > 6 ? ' long' : '');
+    (state.hold ? 'held' : ms < 0 ? 'over' : ms <= state.warning * 1000 ? 'warn' : '') + (value.length > 6 ? ' long' : '');
+  if (!tv && state.variance) {
+    const variance = state.variance.varianceMs + (!running ? performance.now() - received : 0);
+    el('variance').textContent = `${format(Math.round(Math.abs(variance) / 1000))} ${variance > 0 ? 'behind' : 'ahead'} · estimated finish ${new Date(state.variance.predictedFinishAt + (!running ? performance.now() - received : 0)).toLocaleTimeString()}`;
+  }
 }
 
 function update(data) {
@@ -26,6 +30,8 @@ function update(data) {
   state = data;
   received = performance.now();
   if (!changed) return;
+  const readOnly = data.account?.role === 'viewer';
+  if (!tv) el('load').disabled = !!data.hold || readOnly;
   if (!data.items) {
     if (!document.querySelector('article').hidden || tv && el('clock').textContent !== '--:--') location.reload();
     return;
@@ -35,12 +41,21 @@ function update(data) {
   el('plan').textContent = data.name;
   el('title').textContent = items[index]?.title ?? (items[0].pre ? 'Pre-service starts in' : 'Service starts in');
   el('up').textContent = data.showNext && items[index + 1] ? 'Next · ' + items[index + 1].title : '';
+  const stageCue = el('stage-cue');
+  stageCue.textContent = data.cue?.text || '';
+  stageCue.hidden = !data.cue?.text;
   tick();
   if (tv) return;
   document.querySelector('article').hidden = false;
-  el('prev').disabled = index <= 0;
-  el('next').disabled = index === items.length - 1;
-  el('reset').disabled = index < 0;
+  el('prev').disabled = !!data.hold || readOnly || index <= 0;
+  el('next').disabled = !!data.hold || readOnly || index === items.length - 1;
+  el('reset').disabled = !!data.hold || readOnly || index < 0;
+  for (const id of ['play','minus','plus','set-duration','load']) el(id).disabled = !!data.hold || readOnly;
+  for (const id of ['hold','send-cue','clear-cue','settings','display','show-qr']) el(id).disabled = readOnly;
+  el('undo').disabled = !data.canUndo || readOnly;
+  el('hold').textContent = data.hold ? 'Release hold (stay paused)' : 'Emergency hold';
+  el('variance').textContent = data.variance ? el('variance').textContent : 'No scheduled start selected.';
+  el('last-action').textContent = data.lastAction ? `${data.lastAction.actor.username} · ${data.lastAction.action} · ${new Date(data.lastAction.at).toLocaleTimeString()}` : '';
   el('play').textContent = deadline == null ? 'Start' : 'Pause';
   el('warning').value = data.warning;
   el('showNext').checked = data.showNext;
@@ -49,21 +64,22 @@ function update(data) {
     'Manual control. Choose a start to follow the clock automatically. Untimed items are skipped.';
   el('order').replaceChildren(...items.map((item, i) => {
     const button = document.createElement('button');
-    const at = data.starts ? new Date(data.starts[i]).toLocaleTimeString() + ' � ' : '';
-    button.textContent = at + (item.pre ? 'Pre-service � ' : '') + item.title;
+    const at = data.starts ? new Date(data.starts[i]).toLocaleTimeString() + ' · ' : '';
+    button.textContent = at + (item.pre ? 'Pre-service · ' : '') + item.title;
     const time = document.createElement('span');
     time.textContent = item.seconds ? format(item.seconds) : 'Untimed';
     button.append(time);
     if (i === index) button.className = 'current';
+    button.disabled = !!data.hold || readOnly;
     button.onclick = () => command('jump', { index: i });
     return button;
   }));
   el('times').replaceChildren(...data.times.map(t => {
     const button = document.createElement('button');
     const when = new Date(t.startsAt).toLocaleString();
-    button.textContent = (data.schedule && data.schedule === t.id ? 'Following ' : 'Follow ') + t.timeType + ' � ' + when;
+    button.textContent = (data.schedule && data.schedule === t.id ? 'Following ' : 'Follow ') + t.timeType + ' · ' + when;
     if (data.schedule === t.id) button.className = 'current';
-    button.disabled = !data.canSchedule || data.schedule === t.id;
+    button.disabled = !!data.hold || readOnly || !data.canSchedule || data.schedule === t.id;
     button.onclick = () => {
       if (confirm('Switch to automatic timing for ' + when + '? This replaces the current countdown.')) {
         command('schedule', { timeId:t.id });
@@ -129,6 +145,14 @@ if (!tv) {
   el('plus').onclick = () => command('adjust', { seconds:60 });
   el('settings').onclick = () => command('settings', { seconds:el('warning').valueAsNumber, showNext:el('showNext').checked });
   for (const action of ['reset','display']) el(action).onclick = () => command(action);
+  el('set-duration').onclick = () => command('duration', { seconds: el('duration').valueAsNumber });
+  el('hold').onclick = () => {
+    if (!state.hold || confirm('Release the emergency hold? Playback remains paused.')) command(state.hold ? 'releaseHold' : 'hold');
+  };
+  el('undo').onclick = () => { if (confirm('Undo the last timer action?')) command('undo'); };
+  el('send-cue').onclick = () => command('cue', { text: el('cue').value });
+  el('clear-cue').onclick = () => command('clearCue');
+  el('show-qr').onclick = () => request('pairing/showqr', {}).then(() => { el('message').textContent = 'Pairing QR shown for 60 seconds.'; }).catch(error => { el('message').textContent = error.message; });
 }
 poll();
 setInterval(poll, 750);

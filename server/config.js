@@ -29,6 +29,8 @@ function defaults() {
     reboot: { cron: null },
     // Admin account (created from the panel's first-run setup screen).
     admin: { username: null, passwordHash: null },
+    // The original admin remains the recovery/management account.
+    operators: [],
     // Software updates: also offer pre-release (beta) builds.
     update: { includePrereleases: false },
     // Optional Planning Center API credentials (personal access token, or
@@ -83,6 +85,19 @@ function normalize(data) {
     username: data.admin && typeof data.admin.username === 'string' && data.admin.username ? data.admin.username : null,
     passwordHash: data.admin && typeof data.admin.passwordHash === 'string' && data.admin.passwordHash ? data.admin.passwordHash : null,
   };
+  if (Array.isArray(data.operators)) {
+    const names = new Set([cfg.admin.username]);
+    for (const account of data.operators) {
+      if (cfg.operators.length >= 100) break;
+      if (!account || typeof account.username !== 'string' ||
+          typeof account.passwordHash !== 'string' ||
+          !['admin', 'operator', 'viewer'].includes(account.role)) continue;
+      const username = account.username.trim();
+      if (!username || username.length > 80 || names.has(username) || !account.passwordHash) continue;
+      names.add(username);
+      cfg.operators.push({ username, passwordHash: account.passwordHash, role: account.role });
+    }
+  }
   cfg.update = { includePrereleases: !!(data.update && data.update.includePrereleases) };
 
   if (data.pco && typeof data.pco === 'object') {

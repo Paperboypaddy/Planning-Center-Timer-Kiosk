@@ -33,6 +33,9 @@ const {
   recordLoginFailure,
   requestIsSecure,
   requireAuth,
+  requireRole,
+  revokeSessions,
+  ROLES,
   sessionToken,
   setSessionCookie,
   clearSessionCookie,
@@ -45,6 +48,13 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
 function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, rebootFn = null, version = require('../package.json').version }) {
   kiosk.idleUrl = idleUrl || `http://127.0.0.1:3001/nowplaying`;
+  const authScope = crypto.randomUUID();
+  config.operators ||= [];
+  const sessionFor = req => getSession(sessionToken(req), authScope);
+  const accountFor = username => username === config.admin?.username && config.admin?.passwordHash
+    ? { ...config.admin, role: 'admin' }
+    : config.operators.find(account => account.username === username);
+  const publicAccount = ({ username, role }) => ({ username, role });
 
   function persist() {
     try {
@@ -86,6 +96,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       wifi: { supported: wifi.isAvailable() },
       adminConfigured: adminConfigured(),
       version,
+      capabilities: { productionSuite: 1, exactDuration: true, roles: true, hold: true, cues: true, history: true, planPreview: true },
       updatePrereleases: config.update.includePrereleases,
       canApplyUpdate: canApplyUpdate(),
     };
@@ -118,12 +129,13 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   app.use(express.json());
   app.use(express.static(PUBLIC_DIR));
 
-  require('./pairing').mountPairing(app);
+  const pairing = require('./pairing').mountPairing(app);
 
   // --- Authentication (cookie sessions; first-run admin setup) ---
   app.get('/api/auth/status', (req, res) => {
-    const authenticated = !!getSession(sessionToken(req));
-    res.json({ authenticated, setupRequired: !adminConfigured() });
+    const session = sessionFor(req);
+    res.json({ authenticated: !!session, setupRequired: !adminConfigured(),
+      ...(session && { account: publicAccount(session) }) });
   });
 
   // First-run only: create the admin account.
@@ -139,13 +151,19 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     const body = req.body || {};
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
-    if (!username) return res.status(400).json({ error: 'username is required' });
+    if (!username || username.length > 80) return res.status(400).json({ error: 'username must be between 1 and 80 characters' });
     if (password.length < 8) return res.status(400).json({ error: 'password must be at least 8 characters' });
-    config.admin = { username, passwordHash: await hashPassword(password) };
-    if (!persist()) return res.status(500).json({ error: 'failed to save config' });
+    const passwordHash = await hashPassword(password);
+    if (adminConfigured()) return res.status(400).json({ error: 'an admin account already exists' });
+    const previous = config.admin;
+    config.admin = { username, passwordHash };
+    if (!persist()) {
+      config.admin = previous;
+      return res.status(500).json({ error: 'failed to save config' });
+    }
     clearLoginFailures(ip);
-    setSessionCookie(res, createSession(username), requestIsSecure(req));
-    res.json({ ok: true, authenticated: true, setupRequired: false });
+    setSessionCookie(res, createSession(username, { role: 'admin', scope: authScope }), requestIsSecure(req));
+    res.json({ ok: true, authenticated: true, setupRequired: false, account: { username, role: 'admin' } });
   });
 
   app.post('/api/auth/login', async (req, res) => {
@@ -160,17 +178,19 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     const body = req.body || {};
     const username = typeof body.username === 'string' ? body.username : '';
     const password = typeof body.password === 'string' ? body.password : '';
-    if (username !== config.admin.username || !(await verifyPassword(password, config.admin.passwordHash))) {
+    const account = accountFor(username);
+    if (!account || !(await verifyPassword(password, account.passwordHash)) ||
+        accountFor(username)?.passwordHash !== account.passwordHash || accountFor(username)?.role !== account.role) {
       if (!isLoopback(ip)) recordLoginFailure(ip);
       return res.status(401).json({ error: 'invalid username or password' });
     }
     clearLoginFailures(ip);
-    setSessionCookie(res, createSession(username), requestIsSecure(req));
-    res.json({ ok: true });
+    setSessionCookie(res, createSession(username, { role: account.role, scope: authScope }), requestIsSecure(req));
+    res.json({ ok: true, account: publicAccount(account) });
   });
 
   app.post('/api/auth/logout', (req, res) => {
-    destroySession(sessionToken(req));
+    if (sessionFor(req)) destroySession(sessionToken(req));
     clearSessionCookie(res);
     res.json({ ok: true });
   });
@@ -185,7 +205,53 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
 
   // Everything else under /api requires a session (loopback is always allowed,
   // so the kiosk window and local control keep working without a login).
-  app.use('/api', requireAuth);
+  app.use('/api', (req, res, next) => { req.authScope = authScope; next(); }, requireAuth, requireRole);
+  app.post('/api/pairing/showqr', (req, res) => { pairing.showQr(); res.json({ ok: true, ttl: 60000 }); });
+
+  app.get('/api/operators', (req, res) => {
+    res.set('Cache-Control', 'no-store').json({ accounts: [
+      ...(adminConfigured() ? [{ username: config.admin.username, role: 'admin', primary: true }] : []),
+      ...config.operators.map(publicAccount),
+    ] });
+  });
+  app.post('/api/operators', async (req, res) => {
+    const { username: raw, role, password } = req.body || {};
+    const username = typeof raw === 'string' ? raw.trim() : '';
+    if (!username || username.length > 80 || !ROLES.includes(role) || username === config.admin?.username) {
+      return res.status(400).json({ error: 'Enter a unique username and an account role.' });
+    }
+    const existing = config.operators.find(account => account.username === username);
+    if (!existing && config.operators.length >= 100) return res.status(400).json({ error: 'Account limit reached.' });
+    if ((!existing || password !== undefined) && (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72)) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters and at most 72 UTF-8 bytes.' });
+    }
+    const passwordHash = password === undefined ? existing.passwordHash : await hashPassword(password);
+    const current = config.operators.find(account => account.username === username);
+    if (current !== existing || username === config.admin?.username || (!existing && config.operators.length >= 100)) {
+      return res.status(409).json({ error: 'Accounts changed. Refresh and try again.' });
+    }
+    const account = { username, role, passwordHash };
+    const previous = config.operators;
+    config.operators = existing ? previous.map(item => item === existing ? account : item) : [...previous, account];
+    if (!persist()) {
+      config.operators = previous;
+      return res.status(500).json({ error: 'failed to save config' });
+    }
+    revokeSessions(username, authScope);
+    res.json({ account: publicAccount(account) });
+  });
+  app.post('/api/operators/remove', (req, res) => {
+    const username = req.body?.username;
+    if (!config.operators.some(account => account.username === username)) return res.status(404).json({ error: 'Account not found.' });
+    const previous = config.operators;
+    config.operators = previous.filter(account => account.username !== username);
+    if (!persist()) {
+      config.operators = previous;
+      return res.status(500).json({ error: 'failed to save config' });
+    }
+    revokeSessions(username, authScope);
+    res.json({ ok: true });
+  });
 
   const timer = require('./timer')(app, { configPath, findService, pcoApiKey, kiosk,
     activate(id) {
@@ -256,14 +322,24 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     const current = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const next = typeof body.newPassword === 'string' ? body.newPassword : '';
     if (!adminConfigured()) return res.status(400).json({ error: 'no admin account configured' });
-    if (!(await verifyPassword(current, config.admin.passwordHash))) {
+    const oldHash = config.admin.passwordHash;
+    if (!(await verifyPassword(current, oldHash))) {
       return res.status(401).json({ error: 'current password is incorrect' });
     }
     if (next.length < 8) {
       return res.status(400).json({ error: 'new password must be at least 8 characters' });
     }
-    config.admin.passwordHash = await hashPassword(next);
-    if (!persist()) return res.status(500).json({ error: 'failed to save config' });
+    const updated = await hashPassword(next);
+    if (config.admin.passwordHash !== oldHash) return res.status(409).json({ error: 'Password changed. Sign in and try again.' });
+    config.admin.passwordHash = updated;
+    if (!persist()) {
+      config.admin.passwordHash = oldHash;
+      return res.status(500).json({ error: 'failed to save config' });
+    }
+    revokeSessions(config.admin.username, authScope);
+    if (req.actor?.username === config.admin.username) {
+      setSessionCookie(res, createSession(config.admin.username, { role: 'admin', scope: authScope }), requestIsSecure(req));
+    }
     res.json({ ok: true });
   });
 
@@ -418,9 +494,10 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   app.delete('/api/services/:id', (req, res) => {
     const idx = config.services.findIndex((s) => s.id === req.params.id);
     if (idx === -1) return res.status(404).json({ error: 'service not found' });
+    if (config.activeServiceId === config.services[idx].id && timer.holding()) return res.status(409).json({ error: 'Release the emergency hold first.', code: 'held' });
     const [removed] = config.services.splice(idx, 1);
     if (config.activeServiceId === removed.id) {
-      timer.close();
+      timer.close(req.actor, 'deleted');
       config.activeServiceId = null;
       syncKiosk();
     }
@@ -429,15 +506,17 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   });
 
   app.post('/api/deselect', async (req, res) => {
+    if (req.body?.revision && req.body.revision !== timer.revision()) return res.status(409).json({ error: 'The timer changed. Review the current item and try again.' });
+    if (!timer.close(req.actor)) return res.status(409).json({ error: 'Release the emergency hold first.', code: 'held' });
+    config.activeServiceId = null;
+    persist();
     try {
       await kiosk.navigate(kiosk.idleUrl);
     } catch (err) {
       logger.warn(`[kiosk] deselect navigate failed: ${err.message}`);
     }
-    timer.close();
-    config.activeServiceId = null;
-    persist();
-    res.json({ ok: true, activeServiceId: null });
+    if (timer.active()) await syncKiosk();
+    res.json({ ok: true, activeServiceId: config.activeServiceId });
   });
 
   // --- Optional Planning Center API integration (read-only) ---
@@ -602,6 +681,7 @@ function renderNowPlaying() {
     <h1 id="name">Waiting for a service selection&hellip;</h1>
     <p id="sub"></p>
   </main>
+  <script defer src="/vendor/qrcode-generator.js"></script>
   <script defer src="/pairing.js"></script>
   <script>
     (async function tick() {

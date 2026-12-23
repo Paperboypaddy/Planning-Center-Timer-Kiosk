@@ -18,7 +18,9 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 
 const SESSION_COOKIE = 'kiosk_session';
-const sessions = new Map(); // token -> { username, createdAt }
+const sessions = new Map(); // token -> { username, role, scope, createdAt }
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const ROLES = Object.freeze(['admin', 'operator', 'viewer']);
 
 // Login-attempt limiting. Failures are tracked per client IP so a brute-force
 // attempt on the LAN panel can't hammer the login/setup endpoints. In-memory
@@ -96,7 +98,10 @@ function parseCookies(req) {
   const out = {};
   for (const part of header.split(';')) {
     const eq = part.indexOf('=');
-    if (eq > 0) out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim());
+    if (eq > 0) {
+      const name = part.slice(0, eq).trim();
+      try { out[name] = decodeURIComponent(part.slice(eq + 1).trim()); } catch { /* malformed cookie */ }
+    }
   }
   return out;
 }
@@ -105,15 +110,29 @@ function sessionToken(req) {
   return parseCookies(req)[SESSION_COOKIE];
 }
 
-function createSession(username) {
+function createSession(username, { role = 'admin', scope = null } = {}) {
+  if (!ROLES.includes(role)) throw new TypeError('Unknown account role');
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { username, createdAt: Date.now() });
+  sessions.set(token, { username, role, scope, createdAt: Date.now() });
   return token;
 }
 
-function getSession(token) {
-  return token ? sessions.get(token) || null : null;
+function getSession(token, scope) {
+  const session = token ? sessions.get(token) : null;
+  if (!session) return null;
+  if (Date.now() - session.createdAt >= SESSION_TTL_MS) {
+    sessions.delete(token);
+    return null;
+  }
+  return scope !== undefined && session.scope !== scope ? null : session;
 }
+
+function revokeSessions(username, scope) {
+  for (const [token, session] of sessions) {
+    if (session.username === username && session.scope === scope) sessions.delete(token);
+  }
+}
+
 
 function destroySession(token) {
   if (token) sessions.delete(token);
@@ -131,10 +150,34 @@ function clearSessionCookie(res) {
 // session cookie. Uses clientAddress() so LAN clients that arrive via the Caddy
 // reverse proxy (direct peer is loopback) are not mistaken for local traffic.
 function requireAuth(req, res, next) {
-  if (isLoopback(clientAddress(req))) return next();
-  if (getSession(sessionToken(req))) return next();
+  const session = getSession(sessionToken(req), req.authScope);
+  if (session) {
+    req.actor = { username: session.username, role: session.role };
+    return next();
+  }
+  if (isLoopback(clientAddress(req))) {
+    req.actor = { username: 'Local kiosk', role: 'admin', local: true };
+    return next();
+  }
   res.status(401).json({ error: 'authentication required' });
 }
+
+// The default for new routes is administrator-only. Each lower role receives
+// only the existing and explicitly supported live-operation endpoints.
+const viewerReads = new Set(['/state', '/health', '/timer', '/timer/events', '/timer/history', '/timer/history/summary', '/timer/plan', '/timer/plan/check']);
+const operatorReads = new Set([...viewerReads, '/pco/status', '/pco/plans', '/tv/status']);
+const operatorWrites = new Set(['/timer', '/deselect', '/pco/import', '/timer/plan', '/timer/plan/check', '/pairing/showqr']);
+function requireRole(req, res, next) {
+  const role = req.actor?.role;
+  if (role === 'admin') return next();
+  const method = req.method;
+  const route = req.path;
+  if (role === 'viewer' && method === 'GET' && viewerReads.has(route)) return next();
+  if (role === 'operator' && ((method === 'GET' && operatorReads.has(route)) ||
+      (method === 'POST' && operatorWrites.has(route)))) return next();
+  res.status(403).json({ error: 'This account does not have permission for this action.', code: 'forbidden' });
+}
+
 
 function hashPassword(plain) {
   return bcrypt.hash(plain, 10);
@@ -153,6 +196,8 @@ function requestIsSecure(req) {
 
 module.exports = {
   SESSION_COOKIE,
+  ROLES,
+  SESSION_TTL_MS,
   LOGIN_MAX_FAILURES,
   LOGIN_WINDOW_MS,
   clearLoginFailures,
@@ -168,6 +213,8 @@ module.exports = {
   recordLoginFailure,
   requestIsSecure,
   requireAuth,
+  requireRole,
+  revokeSessions,
   sessionToken,
   setSessionCookie,
   clearSessionCookie,

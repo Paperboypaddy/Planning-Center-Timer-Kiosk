@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const { isLoopback, clientAddress } = require('./auth');
 
 // Keep the ordered alphabet and byte selection in sync with KioskClient.
@@ -15,6 +16,7 @@ function symbols(cert, nonce) {
 function mountPairing(app, { now = Date.now, file } = {}) {
   let current = null;
   let nextAllowed = 0;
+  let qrUntil = 0;
   const attempts = [];
   const local = req => isLoopback(clientAddress(req));
   app.use('/api/pairing', (req, res, next) => {
@@ -51,6 +53,29 @@ function mountPairing(app, { now = Date.now, file } = {}) {
     res.json({ emojis: current.emojis, ttl: current.until - now() });
   });
 
+  // The QR code is a locator and public certificate identifier, never a session.
+  // The phone still checks the certificate and the fresh TV symbols as usual.
+  app.get('/api/pairing/qr', (req, res) => {
+    if (!local(req)) return res.sendStatus(403);
+    try {
+      const cert = new crypto.X509Certificate(fs.readFileSync(file || process.env.KIOSK_CERT || '/etc/caddy/kiosk-cert.pem'));
+      const fingerprint = crypto.createHash('sha256').update(cert.raw).digest('base64');
+      const configuredPort = Number(process.env.KIOSK_PANEL_PORT || 443);
+      const port = Number.isInteger(configuredPort) && configuredPort > 0 && configuredPort <= 65535 ? configuredPort : 443;
+      const hosts = Object.values(os.networkInterfaces()).flat().filter(entry => entry && !entry.internal && entry.family === 'IPv4').map(entry => entry.address);
+      const hostname = os.hostname().toLowerCase();
+      if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(hostname)) hosts.unshift(hostname.endsWith('.local') || hostname.includes('.') ? hostname : hostname + '.local');
+      const addresses = [...new Set(hosts)].slice(0, 5).map(host => `https://${host}:${port}`);
+      if (!addresses.length) return res.json({ visible: false });
+      const locator = new URL('servicetimer://pair');
+      for (const address of addresses) locator.searchParams.append('address', address);
+      locator.searchParams.set('id', fingerprint);
+      res.json({ locator: locator.toString(), visible: qrUntil > now(), ttl: Math.max(0, qrUntil - now()) });
+    } catch {
+      res.json({ visible: false });
+    }
+  });
+
   app.post('/api/pairing/finish', (req, res) => {
     if (!current || current.id !== req.body?.id)
       return res.status(409).json({ error: 'Pairing expired. Select the kiosk again.' });
@@ -60,5 +85,6 @@ function mountPairing(app, { now = Date.now, file } = {}) {
       return res.status(409).json({ error: 'Waiting for the TV. Check the display and try again.' });
     res.json({ ok: true });
   });
+  return { showQr() { qrUntil = now() + 60000; } };
 }
 module.exports = { mountPairing, symbols };

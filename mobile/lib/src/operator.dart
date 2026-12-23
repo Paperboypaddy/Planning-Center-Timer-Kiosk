@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 
 import 'models.dart';
+import 'production.dart';
 
 enum OperatorTheme { system, light, dark, amoled }
 
@@ -50,10 +51,24 @@ class OperatorPlatform {
 }
 
 class OperatorSettings extends ChangeNotifier {
-  OperatorSettings({OperatorPlatform? platform})
-    : platform = platform ?? OperatorPlatform();
+  OperatorSettings({
+    OperatorPlatform? platform,
+    ProductionPlatform? productionPlatform,
+  }) : platform = platform ?? OperatorPlatform(),
+       productionPlatform = productionPlatform ?? ProductionPlatform();
 
   final OperatorPlatform platform;
+  final ProductionPlatform productionPlatform;
+  Map<String, KioskLabel> kioskLabels = const {};
+  List<ControlPanel> controlPanels = ControlPanel.values;
+  Set<ControlPanel> hiddenPanels = const {};
+  List<ServiceReminder> reminders = const [];
+  bool liveActivityEnabled = false, companionEnabled = false;
+  String kioskName(String id, String fallback) =>
+      kioskLabels[id]?.name.isNotEmpty == true
+      ? kioskLabels[id]!.name
+      : fallback;
+  String kioskGroup(String id) => kioskLabels[id]?.group ?? '';
   bool loaded = false;
   OperatorTheme theme = OperatorTheme.dark;
   String? locale;
@@ -95,6 +110,41 @@ class OperatorSettings extends ChangeNotifier {
       observerMode = data['observerMode'] == true;
       controlsLocked = data['controlsLocked'] == true;
       widgetEnabled = data['widgetEnabled'] == true;
+      liveActivityEnabled = data['liveActivityEnabled'] == true;
+      companionEnabled = data['companionEnabled'] == true;
+      if (data['kioskLabels'] is Map) {
+        kioskLabels = Map.unmodifiable({
+          for (final entry in (data['kioskLabels'] as Map).entries)
+            if (entry.key is String && entry.value is Map)
+              entry.key as String: KioskLabel.fromJson(
+                Map<String, dynamic>.from(entry.value as Map),
+              ),
+        });
+      }
+      if (data['controlPanels'] is List) {
+        controlPanels = [
+          ...{
+            for (final name in data['controlPanels'] as List)
+              for (final panel in ControlPanel.values)
+                if (panel.name == name) panel,
+            ...ControlPanel.values,
+          },
+        ];
+      }
+      if (data['hiddenPanels'] is List) {
+        hiddenPanels = {
+          for (final name in data['hiddenPanels'] as List)
+            for (final panel in ControlPanel.values)
+              if (panel.name == name && panel != ControlPanel.production) panel,
+        };
+      }
+      if (data['reminders'] is List) {
+        reminders = List.unmodifiable(
+          jsonList(data['reminders'])
+              .map(ServiceReminder.fromJson)
+              .where((entry) => entry.fireAt.isAfter(DateTime.now())),
+        );
+      }
       final increment = data['adjustmentSeconds'];
       if ([15, 30, 60, 120, 300].contains(increment)) {
         adjustmentSeconds = increment as int;
@@ -128,6 +178,14 @@ class OperatorSettings extends ChangeNotifier {
     'observerMode': observerMode,
     'controlsLocked': controlsLocked,
     'widgetEnabled': widgetEnabled,
+    'liveActivityEnabled': liveActivityEnabled,
+    'companionEnabled': companionEnabled,
+    'kioskLabels': {
+      for (final entry in kioskLabels.entries) entry.key: entry.value.toJson(),
+    },
+    'controlPanels': controlPanels.map((value) => value.name).toList(),
+    'hiddenPanels': hiddenPanels.map((value) => value.name).toList(),
+    'reminders': reminders.map((value) => value.toJson()).toList(),
     'adjustmentSeconds': adjustmentSeconds,
     'favoriteIds': favoriteIds.toList(),
   };
@@ -149,6 +207,64 @@ class OperatorSettings extends ChangeNotifier {
         notifyListeners();
       }
     });
+  }
+
+  Future<void> setKioskLabel(String id, KioskLabel label) {
+    final next = {...kioskLabels};
+    if (label.name.isEmpty && label.group.isEmpty) {
+      next.remove(id);
+    } else {
+      next[id] = label;
+    }
+    kioskLabels = Map.unmodifiable(next);
+    return _persist();
+  }
+
+  Future<void> setControlLayout(
+    List<ControlPanel> panels,
+    Set<ControlPanel> hidden,
+  ) {
+    controlPanels = [
+      ...{...panels, ...ControlPanel.values},
+    ];
+    hiddenPanels = {...hidden}..remove(ControlPanel.production);
+    return _persist();
+  }
+
+  Future<bool> setLiveActivity(bool enabled) async {
+    if (enabled && !await productionPlatform.requestLiveActivity()) {
+      return false;
+    }
+    liveActivityEnabled = enabled;
+    if (!enabled) await productionPlatform.updateLiveActivity(null);
+    await _persist();
+    return true;
+  }
+
+  Future<void> setCompanionEnabled(bool enabled) async {
+    companionEnabled = enabled;
+    if (!enabled) await productionPlatform.updateCompanion(null);
+    await _persist();
+  }
+
+  Future<bool> addReminder(ServiceReminder reminder) async {
+    if (!reminder.fireAt.isAfter(DateTime.now()) ||
+        !await productionPlatform.requestNotifications()) {
+      return false;
+    }
+    await productionPlatform.scheduleReminder(reminder);
+    reminders = List.unmodifiable([
+      ...reminders.where((entry) => entry.id != reminder.id),
+      reminder,
+    ]);
+    await _persist();
+    return true;
+  }
+
+  Future<void> cancelReminder(String id) async {
+    await productionPlatform.cancelReminder(id);
+    reminders = List.unmodifiable(reminders.where((entry) => entry.id != id));
+    await _persist();
   }
 
   Future<void> setTheme(OperatorTheme value) {

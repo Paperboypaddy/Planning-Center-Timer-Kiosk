@@ -25,6 +25,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterFragmentActivity() {
+    private var production: ProductionBridge? = null
     private val handler = Handler(Looper.getMainLooper())
     private var events: EventChannel.EventSink? = null
     private var discovery: NsdManager.DiscoveryListener? = null
@@ -39,6 +40,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        production?.dispose()
+        production = ProductionBridge(this, messenger)
         EventChannel(messenger, "servicetimer/discovery").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink }
             override fun onCancel(arguments: Any?) { events = null; stopDiscovery() }
@@ -230,5 +233,10 @@ class MainActivity : FlutterFragmentActivity() {
         discovery = null
     }
 
-    override fun onDestroy() { stopDiscovery(); events = null; super.onDestroy() }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        production?.permissionResult(requestCode)
+    }
+
+    override fun onDestroy() { production?.dispose(); production = null; stopDiscovery(); events = null; super.onDestroy() }
 }

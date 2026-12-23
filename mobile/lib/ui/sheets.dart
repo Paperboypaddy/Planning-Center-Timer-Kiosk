@@ -235,6 +235,26 @@ Future<void> _services(BuildContext context, app.TimerController c) async {
     final service = c.services
         .where((s) => s['id'].toString() == choice)
         .firstOrNull;
+    if (service != null && c.supportsProduction && !c.demoMode) {
+      final preview = await c.previewPlan(choice);
+      if (!context.mounted || preview == null) return;
+      final action = await _reviewPlan(context, preview);
+      if (!context.mounted) return;
+      if (action == 'rehearse') {
+        context.session.startRehearsal(preview);
+      }
+      if (action == 'load') {
+        await c.command('load', {'id': choice, 'planHash': preview.hash});
+      }
+      if (action == 'reminder' && context.mounted) {
+        await _sheet<void>(
+          context,
+          'Service reminders',
+          _Reminders(c, preview: preview),
+        );
+      }
+      return;
+    }
     if (service != null &&
         await _confirm(
           context,
@@ -267,6 +287,7 @@ Future<void> _settings(BuildContext context, app.TimerController c) async {
               ('idle', 'Show idle screen', Icons.bedtime_outlined),
             ],
             ('preferences', 'App preferences', Icons.settings_outlined),
+            ('production', 'Production tools', Icons.dashboard_outlined),
             ('diagnostics', 'Connection details', Icons.network_check_rounded),
             if (!c.demoMode && !context.restricted)
               ('identify', 'Identify TV', Icons.verified_outlined),
@@ -292,6 +313,8 @@ Future<void> _settings(BuildContext context, app.TimerController c) async {
   );
   if (!context.mounted || c.page != app.Page.timer || action == null) return;
   switch (action) {
+    case 'production':
+      await _productionHub(context, c);
     case 'preferences':
       await _preferences(context, c);
     case 'diagnostics':

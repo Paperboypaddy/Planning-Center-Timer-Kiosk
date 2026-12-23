@@ -7,10 +7,12 @@ import WidgetKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let bridge = DeviceBridge()
+  private let production = ProductionBridge()
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     bridge.register(engineBridge.applicationRegistrar.messenger())
+    production.register(engineBridge.applicationRegistrar.messenger())
   }
 }
 

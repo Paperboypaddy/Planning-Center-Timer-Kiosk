@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'src/demo.dart';
 import 'src/operator.dart';
+import 'src/production.dart';
 
 import 'src/api.dart';
 import 'src/controller.dart' as app;
@@ -18,6 +21,7 @@ part 'ui/sheets.dart';
 part 'ui/preferences.dart';
 part 'ui/localization.dart';
 part 'ui/plans.dart';
+part 'ui/production.dart';
 
 void main() => runApp(
   ServiceTimerApp(
@@ -51,13 +55,15 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
 
   void _setFocus(bool value) => setState(() => _focused = value);
 
-  void _toggleDemo() {
+  void _toggleDemo() => _swapPractice();
+
+  void _swapPractice([PlanPreview? plan]) {
     if (controller.busy || settings.locked) return;
     _navigator.currentState?.popUntil((route) => route.isFirst);
     controller.removeListener(_dismissStaleRoutes);
     if (_demo == null) {
       unawaited(widget.controller.lifecycle(false));
-      _demo = createDemoController(settings: settings);
+      _demo = createDemoController(settings: settings, plan: plan);
       unawaited(controller.initialize());
     } else {
       _demo!.dispose();
@@ -75,6 +81,9 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     WidgetsBinding.instance.addObserver(this);
     _page = controller.page;
     controller.addListener(_dismissStaleRoutes);
+    settings.productionPlatform.setCommandHandler(
+      (data) => controller.companionCommand(data),
+    );
     unawaited(controller.initialize());
   }
 
@@ -93,6 +102,7 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    settings.productionPlatform.setCommandHandler(null);
     controller.removeListener(_dismissStaleRoutes);
     _demo?.dispose();
     widget.controller.dispose();
@@ -110,6 +120,8 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
       };
       return _Session(
         settings: settings,
+        controller: controller,
+        startRehearsal: (plan) => _swapPractice(plan),
         toggleDemo: _toggleDemo,
         setFocus: _setFocus,
         focused: _focused,
@@ -151,8 +163,12 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
           },
           home: ListenableBuilder(
             listenable: controller,
-            builder: (context, _) =>
-                _Home(controller, key: ObjectKey(controller)),
+            builder: (context, _) => Focus(
+              autofocus: true,
+              onKeyEvent: (node, event) =>
+                  _handleProductionShortcut(context, controller, event),
+              child: _Home(controller, key: ObjectKey(controller)),
+            ),
           ),
         ),
       );
@@ -163,6 +179,8 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
 class _Session extends InheritedWidget {
   const _Session({
     required this.settings,
+    required this.controller,
+    required this.startRehearsal,
     required this.toggleDemo,
     required this.setFocus,
     required this.focused,
@@ -170,6 +188,8 @@ class _Session extends InheritedWidget {
   });
 
   final OperatorSettings settings;
+  final app.TimerController controller;
+  final ValueChanged<PlanPreview> startRehearsal;
   final VoidCallback toggleDemo;
   final ValueChanged<bool> setFocus;
   final bool focused;
@@ -181,7 +201,59 @@ class _Session extends InheritedWidget {
 extension _SessionAccess on BuildContext {
   _Session get session => dependOnInheritedWidgetOfExactType<_Session>()!;
   OperatorSettings get prefs => session.settings;
-  bool get restricted => prefs.observerMode || prefs.controlsLocked;
+  bool get restricted =>
+      prefs.observerMode ||
+      prefs.controlsLocked ||
+      !session.controller.canOperate ||
+      session.controller.timer?.held == true;
+}
+
+KeyEventResult _handleProductionShortcut(
+  BuildContext context,
+  app.TimerController c,
+  KeyEvent event,
+) {
+  if (event is! KeyDownEvent ||
+      ModalRoute.of(context)?.isCurrent == false ||
+      !c.canSendProductionCommand ||
+      c.timer == null) {
+    return KeyEventResult.ignored;
+  }
+  final focus = FocusManager.instance.primaryFocus?.context;
+  if (focus?.widget is EditableText ||
+      focus?.findAncestorWidgetOfExactType<EditableText>() != null) {
+    return KeyEventResult.ignored;
+  }
+  final timer = c.timer!, key = event.logicalKey;
+  if (key == LogicalKeyboardKey.escape && c.supportsProduction && !timer.held) {
+    unawaited(c.command('hold'));
+    return KeyEventResult.handled;
+  }
+  if (timer.held) return KeyEventResult.ignored;
+  if ([
+    LogicalKeyboardKey.space,
+    LogicalKeyboardKey.mediaPlayPause,
+    LogicalKeyboardKey.gameButtonA,
+  ].contains(key)) {
+    unawaited(c.command(timer.running ? 'pause' : 'start'));
+  } else if ([
+        LogicalKeyboardKey.arrowRight,
+        LogicalKeyboardKey.mediaTrackNext,
+        LogicalKeyboardKey.gameButtonRight1,
+      ].contains(key) &&
+      timer.index + 1 < timer.items.length) {
+    unawaited(c.command('jump', {'index': timer.index + 1}));
+  } else if ([
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.mediaTrackPrevious,
+        LogicalKeyboardKey.gameButtonLeft1,
+      ].contains(key) &&
+      timer.index > 0) {
+    unawaited(c.command('jump', {'index': timer.index - 1}));
+  } else {
+    return KeyEventResult.ignored;
+  }
+  return KeyEventResult.handled;
 }
 
 class _Home extends StatelessWidget {
@@ -272,7 +344,11 @@ class _Home extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (wide && c.timer?.items.isNotEmpty == true)
+                          if (wide &&
+                              !context.prefs.hiddenPanels.contains(
+                                ControlPanel.order,
+                              ) &&
+                              c.timer?.items.isNotEmpty == true)
                             Expanded(
                               flex: 10,
                               child: SingleChildScrollView(
@@ -343,8 +419,19 @@ class _Header extends StatelessWidget {
               children: [
                 Text(
                   c.demoMode
-                      ? context.tr('Demo service')
-                      : _shortName(c.selected?.name ?? 'Service Timer'),
+                      ? context.tr(
+                          c.rehearsalMode
+                              ? 'Imported rehearsal'
+                              : 'Demo service',
+                        )
+                      : _shortName(
+                          c.selected == null
+                              ? 'Service Timer'
+                              : context.prefs.kioskName(
+                                  c.selected!.id,
+                                  c.selected!.name,
+                                ),
+                        ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: _type(

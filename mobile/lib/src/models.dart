@@ -86,6 +86,21 @@ class TimerSnapshot {
   bool get connected => data['connected'] == true;
   bool get running => data['deadline'] != null;
   bool get scheduled => data['schedule'] != null;
+  bool get held => data['hold'] is Map;
+  bool get canUndo => data['canUndo'] == true;
+  String? get stageCue =>
+      data['cue'] is Map ? data['cue']['text'] as String? : null;
+  Json? get variance => data['variance'] is Map
+      ? Map<String, dynamic>.from(data['variance'] as Map)
+      : null;
+  Json? get lastAction => data['lastAction'] is Map
+      ? Map<String, dynamic>.from(data['lastAction'] as Map)
+      : null;
+  String? get role =>
+      data['account'] is Map ? data['account']['role'] as String? : null;
+  bool get supportsProduction =>
+      data['capabilities'] is Map &&
+      data['capabilities']['productionSuite'] == 1;
   int get warning => (data['warning'] as num?)?.toInt() ?? 60;
   bool get showNext => data['showNext'] != false;
   final List<Json> items, times;

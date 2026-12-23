@@ -89,32 +89,51 @@ class _Console extends StatelessWidget {
         if (context.restricted || c.reconnecting)
           _Restriction(c)
         else
-          _Transport(c, t),
-        if (!context.restricted && !c.reconnecting && t.times.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          _Option(
-            title: schedule == null
-                ? context.tr('Follow scheduled time')
-                : context.tr('Following schedule'),
-            detail: schedule == null
-                ? null
-                : _date(context, schedule['startsAt']),
-            icon: Icons.schedule_rounded,
-            highlight: schedule != null,
-            onTap: c.busy ? null : () => _schedule(context, c, t),
-          ),
-          if (schedule != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                context.tr(
-                  'Using timer controls or selecting an item returns to manual timing.',
-                ),
-                style: _type(14, color: context.muted),
+          _Transport(c, t, essential: true),
+        for (final panel in context.prefs.controlPanels)
+          if (!context.prefs.hiddenPanels.contains(panel)) ...[
+            if (panel == ControlPanel.adjustments &&
+                !context.restricted &&
+                !c.reconnecting) ...[
+              const SizedBox(height: 10),
+              _Transport(c, t, adjustmentsOnly: true),
+            ],
+            if (panel == ControlPanel.scheduling &&
+                !context.restricted &&
+                !c.reconnecting &&
+                t.times.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _Option(
+                title: schedule == null
+                    ? context.tr('Follow scheduled time')
+                    : context.tr('Following schedule'),
+                detail: schedule == null
+                    ? null
+                    : _date(context, schedule['startsAt']),
+                icon: Icons.schedule_rounded,
+                highlight: schedule != null,
+                onTap: c.busy ? null : () => _schedule(context, c, t),
               ),
-            ),
-        ],
-        if (!wide) ...[const SizedBox(height: 26), _Order(c, t)],
+              if (schedule != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    context.tr(
+                      'Using timer controls or selecting an item returns to manual timing.',
+                    ),
+                    style: _type(14, color: context.muted),
+                  ),
+                ),
+            ],
+            if (panel == ControlPanel.production && c.supportsProduction) ...[
+              const SizedBox(height: 16),
+              _ProductionControls(c, t),
+            ],
+            if (panel == ControlPanel.order && !wide) ...[
+              const SizedBox(height: 26),
+              _Order(c, t),
+            ],
+          ],
       ],
     );
   }
@@ -166,7 +185,9 @@ class _ClockState extends State<_Clock> {
     final ms = t.remaining();
     final overtime = ms < 0;
     final warning = ms <= t.warning * 1000;
-    final tone = overtime
+    final tone = t.held
+        ? context.rose
+        : overtime
         ? context.rose
         : warning
         ? context.amber
@@ -180,7 +201,9 @@ class _ClockState extends State<_Clock> {
         : t.running
         ? context.tr('Remaining')
         : context.tr('Paused');
-    final mode = t.scheduled
+    final mode = t.held
+        ? context.tr('Emergency hold')
+        : t.scheduled
         ? context.tr('Scheduled')
         : t.running
         ? context.tr('Running')
@@ -203,7 +226,9 @@ class _ClockState extends State<_Clock> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  overtime
+                  t.held
+                      ? Icons.pause_circle_outline
+                      : overtime
                       ? Icons.timer_off_outlined
                       : warning
                       ? Icons.warning_amber_rounded
@@ -218,7 +243,7 @@ class _ClockState extends State<_Clock> {
                 const SizedBox(width: 4),
                 Flexible(
                   child: Text(
-                    warning ? '$mode · $label' : mode,
+                    warning && !t.held ? '$mode · $label' : mode,
                     style: _type(14, color: tone, weight: FontWeight.w700),
                   ),
                 ),
@@ -301,8 +326,13 @@ class _Ticks extends CustomPainter {
 }
 
 class _Transport extends StatelessWidget {
-  const _Transport(this.c, this.t, {this.essential = false});
-  final bool essential;
+  const _Transport(
+    this.c,
+    this.t, {
+    this.essential = false,
+    this.adjustmentsOnly = false,
+  });
+  final bool essential, adjustmentsOnly;
   final app.TimerController c;
   final TimerSnapshot t;
   @override
@@ -383,7 +413,7 @@ class _Transport extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
-            if (compact) ...[
+            if (!adjustmentsOnly && compact) ...[
               play,
               Row(
                 spacing: 10,
@@ -392,7 +422,7 @@ class _Transport extends StatelessWidget {
                   Expanded(child: after),
                 ],
               ),
-            ] else
+            ] else if (!adjustmentsOnly)
               Row(
                 spacing: 10,
                 children: [
@@ -550,12 +580,15 @@ class _Restriction extends StatelessWidget {
   final app.TimerController c;
   @override
   Widget build(BuildContext context) {
-    final observer = context.prefs.observerMode;
+    final observer = context.prefs.observerMode || !c.canOperate;
+    final held = c.timer?.held == true;
     final retry = c.reconnecting;
     return _Option(
       title: context.tr(
         retry
             ? 'Reconnecting…'
+            : held
+            ? 'Emergency hold'
             : observer
             ? 'Observer mode'
             : 'Controls locked',
@@ -568,12 +601,16 @@ class _Restriction extends StatelessWidget {
       detail: context.tr(
         retry
             ? 'Showing the last sync. Tap to retry.'
+            : held
+            ? 'Release the hold to resume controls'
             : observer
             ? 'Read-only on this device'
             : 'Tap to unlock',
       ),
       onTap: retry
           ? c.retryConnection
+          : held || !c.canOperate
+          ? null
           : observer
           ? () => _preferences(context, c)
           : () => _toggleLock(context),
@@ -614,7 +651,46 @@ class _Stage extends StatelessWidget {
         if (c.reconnecting || context.restricted)
           _Restriction(c)
         else
-          _Transport(c, t, essential: focused),
+          _Transport(
+            c,
+            t,
+            essential:
+                focused ||
+                context.prefs.hiddenPanels.contains(ControlPanel.adjustments),
+          ),
+        if (c.supportsProduction) ...[
+          if (t.stageCue case final cue?)
+            Text(cue, style: _type(16, color: context.accent)),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(foregroundColor: context.rose),
+            onPressed: c.canSendProductionCommand
+                ? () async {
+                    if (!t.held ||
+                        await _confirm(
+                          context,
+                          'Release emergency hold?',
+                          'Playback remains paused.',
+                          action: 'Release',
+                        )) {
+                      await c.command(t.held ? 'releaseHold' : 'hold');
+                    }
+                  }
+                : null,
+            icon: const Icon(Icons.pause_circle_outline),
+            label: Text(
+              context.tr(t.held ? 'Release emergency hold' : 'Emergency hold'),
+            ),
+          ),
+          if (!focused)
+            TextButton(
+              onPressed: () => _sheet<void>(
+                context,
+                'Production controls',
+                _ProductionControls(c, t),
+              ),
+              child: Text(context.tr('Production tools')),
+            ),
+        ],
       ],
     );
     Widget pane(Widget child) => Center(
@@ -653,20 +729,23 @@ class _Stage extends StatelessWidget {
                   Wrap(
                     alignment: WrapAlignment.center,
                     children: [
-                      TextButton.icon(
-                        onPressed: () => _sheet<void>(
-                          context,
-                          'Timeline',
-                          ListenableBuilder(
-                            listenable: c,
-                            builder: (context, _) => c.timer == null
-                                ? const SizedBox()
-                                : _Order(c, c.timer!),
+                      if (!context.prefs.hiddenPanels.contains(
+                        ControlPanel.order,
+                      ))
+                        TextButton.icon(
+                          onPressed: () => _sheet<void>(
+                            context,
+                            'Timeline',
+                            ListenableBuilder(
+                              listenable: c,
+                              builder: (context, _) => c.timer == null
+                                  ? const SizedBox()
+                                  : _Order(c, c.timer!),
+                            ),
                           ),
+                          icon: const Icon(Icons.format_list_bulleted_rounded),
+                          label: Text(context.tr('Service order')),
                         ),
-                        icon: const Icon(Icons.format_list_bulleted_rounded),
-                        label: Text(context.tr('Service order')),
-                      ),
                       if (!context.restricted && !c.reconnecting)
                         IconButton(
                           tooltip: context.tr('Services'),
@@ -677,7 +756,10 @@ class _Stage extends StatelessWidget {
                         ),
                       if (!context.restricted &&
                           !c.reconnecting &&
-                          t.times.isNotEmpty)
+                          t.times.isNotEmpty &&
+                          !context.prefs.hiddenPanels.contains(
+                            ControlPanel.scheduling,
+                          ))
                         IconButton(
                           tooltip: context.tr('Follow scheduled time'),
                           onPressed: c.busy

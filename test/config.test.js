@@ -24,6 +24,7 @@ test('defaults has the local TV page', () => {
     tv: { autoOn: false, leadMinutes: 30 },
     reboot: { cron: null },
     admin: { username: null, passwordHash: null },
+    operators: [],
     update: { includePrereleases: false },
     pco: { apiKey: null },
   });

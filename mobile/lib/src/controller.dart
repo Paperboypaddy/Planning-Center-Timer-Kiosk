@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'api.dart';
 import 'models.dart';
 import 'operator.dart';
+import 'production.dart';
 import 'platform.dart';
 
 enum Page { kiosks, login, timer }
@@ -27,12 +28,30 @@ class TimerController extends ChangeNotifier {
     this.device, {
     OperatorSettings? operatorSettings,
     this.demoMode = false,
+    this.rehearsalMode = false,
   }) : operatorSettings = operatorSettings ?? OperatorSettings() {
     this.operatorSettings.addListener(_operatorChanged);
   }
   final OperatorSettings operatorSettings;
   final bool demoMode;
+  final bool rehearsalMode;
   bool Function()? controlsRestricted;
+  String role = 'admin';
+  bool supportsProduction = false;
+  bool get canOperate => role != 'viewer';
+  bool get canAdminister => role == 'admin';
+  bool get canSendProductionCommand =>
+      canOperate &&
+      !_restricted &&
+      !busy &&
+      !reconnecting &&
+      _available &&
+      page == Page.timer;
+  final Map<String, KioskOverview> overviews = {};
+  Json? _lastSurface;
+  DateTime? _lastSurfaceAt;
+  Future<void> _surfaceWrite = Future.value();
+  bool _liveWasEnabled = false, _watchWasEnabled = false;
   DateTime? lastSynchronized;
   Duration? roundTripTime;
   int _failedPolls = 0;
@@ -78,6 +97,7 @@ class TimerController extends ChangeNotifier {
       operatorSettings.controlsLocked ||
       operatorSettings.observerMode ||
       operatorSettings.locked ||
+      !canOperate ||
       controlsRestricted?.call() == true;
   bool get _available => !operatorSettings.locked && _active && !_disposed;
 
@@ -101,6 +121,7 @@ class TimerController extends ChangeNotifier {
       _widgetWasEnabled = operatorSettings.widgetEnabled;
       _publishWidget();
     }
+    _publishSurfaces();
     notifyListeners();
   }
 
@@ -117,9 +138,119 @@ class TimerController extends ChangeNotifier {
     );
   }
 
+  void _publishSurfaces({bool clear = false}) {
+    if (demoMode) return;
+    final settings = operatorSettings;
+    final live = settings.liveActivityEnabled,
+        watch = settings.companionEnabled;
+    if (!live && !watch && !_liveWasEnabled && !_watchWasEnabled) return;
+    final oldLive = _liveWasEnabled, oldWatch = _watchWasEnabled;
+    _liveWasEnabled = live;
+    _watchWasEnabled = watch;
+    final now = DateTime.now();
+    final current = timer, kiosk = selected;
+    final payload =
+        clear ||
+            settings.locked ||
+            current == null ||
+            current.items.isEmpty ||
+            kiosk == null
+        ? null
+        : displaySnapshot(
+            current,
+            identity: kiosk.id,
+            kioskName: settings.kioskName(kiosk.id, kiosk.name),
+            controlsEnabled: canSendProductionCommand && !current.held,
+            now: now,
+            synchronizedAt: lastSynchronized,
+          );
+    final last = _lastSurface;
+    if (payload != null &&
+        last != null &&
+        _lastSurfaceAt != null &&
+        live == oldLive &&
+        watch == oldWatch &&
+        now.difference(_lastSurfaceAt!) < const Duration(seconds: 5) &&
+        [
+          'identity',
+          'revision',
+          'index',
+          'running',
+          'held',
+          'controlsEnabled',
+        ].every((key) => payload[key] == last[key])) {
+      return;
+    }
+    if (payload == null &&
+        last == null &&
+        live == oldLive &&
+        watch == oldWatch &&
+        _lastSurfaceAt != null) {
+      return;
+    }
+    _lastSurface = payload;
+    _lastSurfaceAt = now;
+    _surfaceWrite = _surfaceWrite.then((_) async {
+      try {
+        if (live || oldLive) {
+          await settings.productionPlatform.updateLiveActivity(
+            live ? payload : null,
+          );
+        }
+      } catch (_) {}
+      try {
+        if (watch || oldWatch) {
+          await settings.productionPlatform.updateCompanion(
+            watch ? payload : null,
+          );
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<Json> companionCommand(Json data) async {
+    final current = timer;
+    if (demoMode ||
+        !operatorSettings.companionEnabled ||
+        !canSendProductionCommand ||
+        current == null ||
+        current.held ||
+        selected?.id != data['identity'] ||
+        current.revision != data['revision'] ||
+        current.index != data['index']) {
+      return {
+        'ok': false,
+        'message': 'Open Service Timer on your phone and refresh.',
+      };
+    }
+    switch (data['action']) {
+      case 'start':
+        if (current.running) return {'ok': false};
+        await command('start');
+      case 'pause':
+        if (!current.running) return {'ok': false};
+        await command('pause');
+      case 'next':
+        if (current.index + 1 >= current.items.length) return {'ok': false};
+        await command('jump', {'index': current.index + 1});
+      case 'previous':
+        if (current.index <= 0) return {'ok': false};
+        await command('jump', {'index': current.index - 1});
+      default:
+        return {'ok': false};
+    }
+    return {
+      'ok': message == null,
+      if (message != null)
+        'message': 'Timer action was not confirmed. Refresh on the phone.',
+    };
+  }
+
   void _acceptTimer(Json data, {Duration? latency}) {
     final current = TimerSnapshot(data);
     timer = current;
+    supportsProduction = supportsProduction || current.supportsProduction;
+    role = current.role ?? role;
     lastSynchronized = DateTime.now();
     if (latency != null) roundTripTime = latency;
     _failedPolls = 0;
@@ -145,6 +276,7 @@ class TimerController extends ChangeNotifier {
     _lastFeedbackItem = item;
     _lastFeedbackBand = band;
     _publishWidget();
+    _publishSurfaces();
   }
 
   final KioskApi api;
@@ -275,6 +407,7 @@ class TimerController extends ChangeNotifier {
     if (!active) {
       if (page == Page.timer) _needsRevalidation = true;
       _publishWidget(connected: false);
+      _publishSurfaces();
       notifyListeners();
     }
     _operatorActive = active;
@@ -311,8 +444,10 @@ class TimerController extends ChangeNotifier {
       _lastFeedbackBand = null;
       _lastFeedbackItem = null;
       _publishWidget(clear: true);
+      _publishSurfaces(clear: true);
     } else {
       _publishWidget(connected: false);
+      _publishSurfaces();
     }
     _poll?.cancel();
     _rescan?.cancel();
@@ -321,6 +456,8 @@ class TimerController extends ChangeNotifier {
     page = Page.kiosks;
     selected = null;
     timer = null;
+    role = 'admin';
+    supportsProduction = false;
     busy = false;
     _polling = false;
     if (!keepMessage) message = null;
@@ -541,6 +678,7 @@ class TimerController extends ChangeNotifier {
 
   Future<void> forget(String id) async {
     saved.remove(id);
+    overviews.remove(id);
     try {
       await _save();
       _notice(null);
@@ -569,6 +707,8 @@ class TimerController extends ChangeNotifier {
     _scanTimeout?.cancel();
     _queue.clear();
     selected = kiosk;
+    role = 'admin';
+    supportsProduction = false;
     page = Page.login;
     setupRequired = false;
     timer = null;
@@ -608,6 +748,9 @@ class TimerController extends ChangeNotifier {
       );
       await _save();
       if (state['authenticated'] == true) {
+        if (state['account'] is Map) {
+          role = state['account']['role'] as String? ?? 'admin';
+        }
         await _openTimer();
       } else {
         setupRequired = state['setupRequired'] == true;
@@ -625,16 +768,22 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> login(String username, String password) => _action(() async {
-    await _request(
+    final response = await _request(
       setupRequired ? 'auth/setup' : 'auth/login',
       body: {'username': username.trim(), 'password': password},
     );
+    if (response['account'] is Map) {
+      role = response['account']['role'] as String? ?? 'admin';
+    }
     await _openTimer();
   });
 
   Future<void> _openTimer() async {
     final response = await _request('state');
     services = jsonList(response['services']);
+    supportsProduction =
+        response['capabilities'] is Map &&
+        response['capabilities']['productionSuite'] == 1;
     final elapsed = Stopwatch()..start();
     final data = await _request('timer');
     page = Page.timer;
@@ -674,6 +823,7 @@ class TimerController extends ChangeNotifier {
           _failedPolls = 0;
           _reconnectId = null;
           _publishWidget(clear: true);
+          _publishSurfaces(clear: true);
           setupRequired = false;
           unawaited(device.keepAwake(false).catchError((_) {}));
           notifyListeners();
@@ -703,6 +853,7 @@ class TimerController extends ChangeNotifier {
     } finally {
       if (stamp == _generation) {
         busy = false;
+        _publishSurfaces();
         notifyListeners();
         _schedulePoll();
       }
@@ -755,6 +906,7 @@ class TimerController extends ChangeNotifier {
       if (stamp == _generation && page == Page.timer) {
         _failedPolls++;
         _publishWidget(connected: false);
+        _publishSurfaces();
         if (_failedPolls >= 3) {
           await findKiosks(reconnectId: selected?.id, keepMessage: true);
         } else {
@@ -765,6 +917,7 @@ class TimerController extends ChangeNotifier {
       if (stamp == _generation) {
         _failedPolls++;
         _publishWidget(connected: false);
+        _publishSurfaces();
         message = 'Connection lost. Looking for the kiosk…';
         if (_failedPolls >= 3) {
           await findKiosks(reconnectId: selected?.id, keepMessage: true);
@@ -782,6 +935,19 @@ class TimerController extends ChangeNotifier {
 
   Future<void> command(String name, [Json args = const {}]) async {
     if (_restricted || reconnecting) return;
+    if (timer?.held == true &&
+        ![
+          'releaseHold',
+          'cue',
+          'clearCue',
+          'settings',
+          'display',
+        ].contains(name)) {
+      _notice(
+        'Emergency hold is active. Release the hold before changing playback.',
+      );
+      return;
+    }
     await _action(() async {
       final current = timer;
       if (current == null || _restricted) return;
@@ -792,6 +958,10 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> adjustTime(int seconds) async {
+    if (supportsProduction && seconds != 0 && seconds.abs() <= 86400) {
+      await command('adjust', {'seconds': seconds});
+      return;
+    }
     final accepted = demoMode ? [15, 30, 60, 120, 300] : [60, 120, 300];
     if (!accepted.contains(seconds.abs()) || _restricted || reconnecting) {
       return;
@@ -822,6 +992,140 @@ class TimerController extends ChangeNotifier {
       unawaited(operatorSettings.feedback(OperatorFeedback.command));
     });
   }
+
+  Future<Kiosk?> verifyPairingLocator(PairingLocator locator) async {
+    if (busy || !_available || page != Page.kiosks || demoMode) return null;
+    Kiosk? matching;
+    await _action(() async {
+      for (final address in locator.addresses) {
+        try {
+          final candidate = await api.inspect(address, address.host);
+          if (candidate.id != locator.id) continue;
+          if (!_available || page != Page.kiosks) return;
+          matching = candidate;
+          online[candidate.id] = candidate;
+          _candidates[candidate.id] = [candidate];
+          return;
+        } catch (_) {
+          /* Try the next locator address. */
+        }
+      }
+      throw const ApiException(
+        400,
+        'Could not verify the kiosk identity from this QR code.',
+      );
+    });
+    return matching;
+  }
+
+  /// Independent read-only checks, retaining each kiosk's own verified identity
+  /// and session. Dashboard polling does not change the selected live kiosk.
+  Future<List<KioskOverview>> refreshDashboard() async {
+    if (!_available || demoMode) return [];
+    final entries = saved.values.toList();
+    Future<KioskOverview> inspect(SavedKiosk entry) async {
+      if (entry.cookie == null) {
+        return KioskOverview(entry.id, error: 'Sign in required');
+      }
+      try {
+        final candidate = selected?.id == entry.id
+            ? selected!
+            : await api.inspect(entry.address, entry.name);
+        if (candidate.id != entry.id) {
+          return KioskOverview(entry.id, error: 'Identity changed');
+        }
+        final response = await api.request(
+          candidate,
+          'timer',
+          cookie: entry.cookie,
+        );
+        return KioskOverview(
+          entry.id,
+          snapshot: TimerSnapshot(response.json),
+          syncedAt: DateTime.now(),
+        );
+      } on ApiException catch (error) {
+        return KioskOverview(
+          entry.id,
+          error: error.status == 401 ? 'Sign in required' : 'Kiosk unavailable',
+        );
+      } catch (_) {
+        return KioskOverview(entry.id, error: 'Kiosk unavailable');
+      }
+    }
+
+    for (var i = 0; i < entries.length; i += 4) {
+      final batch = entries.skip(i).take(4).toList();
+      final results = await Future.wait(batch.map(inspect));
+      if (!_available) return [];
+      for (var j = 0; j < batch.length; j++) {
+        if (saved[batch[j].id]?.cookie == batch[j].cookie) {
+          overviews[batch[j].id] = results[j];
+        }
+      }
+    }
+    overviews.removeWhere((id, _) => !saved.containsKey(id));
+    return overviews.values.toList();
+  }
+
+  Future<PlanPreview?> previewPlan(String id) async {
+    if (!supportsProduction || !canOperate || demoMode) return null;
+    PlanPreview? preview;
+    await _action(() async {
+      preview = PlanPreview(await _request('timer/plan', body: {'id': id}));
+    });
+    return preview;
+  }
+
+  Future<Json?> productionRead(String path) async {
+    if (!supportsProduction || demoMode) return null;
+    Json? result;
+    await _action(() async {
+      result = await _request(path);
+    });
+    return result;
+  }
+
+  Future<bool> saveOperator({
+    required String username,
+    required String role,
+    String? password,
+  }) async {
+    if (!supportsProduction || !canAdminister || demoMode) return false;
+    var success = false;
+    await _action(() async {
+      await _request(
+        'operators',
+        body: {'username': username, 'role': role, 'password': ?password},
+      );
+      success = true;
+    });
+    return success;
+  }
+
+  Future<bool> removeOperator(String username) async {
+    if (!supportsProduction || !canAdminister || demoMode) return false;
+    var success = false;
+    await _action(() async {
+      await _request('operators/remove', body: {'username': username});
+      success = true;
+    });
+    return success;
+  }
+
+  Future<void> showPairingQr() async {
+    if (!supportsProduction || !canOperate || demoMode) return;
+    await _action(() async {
+      await _request('pairing/showqr', body: {});
+    });
+  }
+
+  String diagnosticReport() => redactedDiagnosticReport(
+    diagnostics,
+    monitoredKiosks: overviews.length,
+    companionEnabled: operatorSettings.companionEnabled,
+    liveActivityEnabled: operatorSettings.liveActivityEnabled,
+  );
 
   Future<void> refreshServices() => _action(() async {
     services = jsonList((await _request('state'))['services']);
@@ -856,7 +1160,12 @@ class TimerController extends ChangeNotifier {
   Future<void> idle() async {
     if (_restricted || reconnecting) return;
     await _action(() async {
-      await _request('deselect', body: {});
+      await _request(
+        'deselect',
+        body: {
+          if (supportsProduction && timer != null) 'revision': timer!.revision,
+        },
+      );
       _acceptTimer(await _request('timer'));
       unawaited(operatorSettings.feedback(OperatorFeedback.command));
     });
@@ -875,6 +1184,7 @@ class TimerController extends ChangeNotifier {
     page = Page.login;
     timer = null;
     _publishWidget(clear: true);
+    _publishSurfaces(clear: true);
     setupRequired = false;
     unawaited(device.keepAwake(false).catchError((_) {}));
   });
@@ -884,6 +1194,7 @@ class TimerController extends ChangeNotifier {
   @override
   void dispose() {
     operatorSettings.removeListener(_operatorChanged);
+    _publishSurfaces(clear: true);
     _disposed = true;
     _generation++;
     _scanGeneration++;
