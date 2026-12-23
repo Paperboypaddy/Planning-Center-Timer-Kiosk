@@ -110,3 +110,43 @@ test('fresh computer: phone QR, PKCE, import, playback, restart, rotation and di
   assert.equal(fs.existsSync(file), false);
   assert.equal((await call('timer')).status, 200);
 });
+
+test('desktop transport uses the public client and protected storage across restart', async t => {
+  const { computerSetup } = require('../server/computer-setup');
+  const { OAUTH_BASE } = require('../server/kiosk-setup');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'computer-transport-'));
+  const configPath = path.join(dir, 'config.json');
+  const original = global.fetch;
+  t.after(() => { global.fetch = original; fs.rmSync(dir, { recursive: true, force: true }); });
+  const admin = { username: 'Owner', role: 'admin' };
+  const safeStorage = {
+    encryptString: value => Buffer.from('fixture:' + Buffer.from(value).toString('base64')),
+    decryptString: bytes => Buffer.from(bytes.toString().slice(8), 'base64').toString(),
+  };
+  const calls = [];
+  global.fetch = async (url, options) => {
+    calls.push(url);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.ok(options.body instanceof URLSearchParams);
+    assert.equal(options.body.has('client_secret'), false);
+    assert.match(options.headers['User-Agent'], /github.com/);
+    if (url === OAUTH_BASE + '/revoke') {
+      assert.equal(options.body.get('token'), 'test-refresh');
+      return new Response(null, { status: 204 });
+    }
+    assert.equal(url, OAUTH_BASE + '/token');
+    assert.equal(options.body.get('grant_type'), 'authorization_code');
+    return Response.json({ access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600 });
+  };
+  const create = () => computerSetup({ configPath, admin: { configured: () => true }, safeStorage });
+  const setup = create();
+  const { url } = await setup.start(admin);
+  await setup.finish(admin, { state: new URL(url).searchParams.get('state'), code: 'test-code' });
+  assert.doesNotMatch(fs.readFileSync(configPath + '.pco-credentials', 'utf8'), /test-access|test-refresh/);
+  const again = create();
+  assert.equal(await again.credential(), 'test-access');
+  await again.disconnect(admin);
+  assert.deepEqual(calls, [OAUTH_BASE + '/token', OAUTH_BASE + '/revoke']);
+  assert.equal(create().connected(), false);
+});

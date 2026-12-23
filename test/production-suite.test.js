@@ -77,6 +77,11 @@ test('server enforces account roles, revokes changed roles and attributes timer 
   assert.ok(accounts.data.accounts.every(account => !('passwordHash' in account)));
   assert.equal((await operator('auth/login','POST',{ username:'operator',password:'synthetic-operator' })).data.account.role,'operator');
   assert.equal((await viewer('auth/login','POST',{ username:'viewer',password:'synthetic-viewer' })).data.account.role,'viewer');
+  for (const client of [operator, viewer]) {
+    for (const path of ['pco/oauth/start', 'pco/oauth/finish', 'pco/oauth/disconnect', 'wifi/handover']) {
+      assert.equal((await client(path, 'POST', {})).status, 403);
+    }
+  }
   const initial = (await viewer('timer')).data;
   assert.equal(initial.account.role,'viewer');
   assert.equal((await viewer('timer','POST',{ action:'load', id:'morning', revision:initial.revision })).status,403);
