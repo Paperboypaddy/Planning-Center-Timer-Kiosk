@@ -18,7 +18,12 @@ function scratch(t) {
 test('versions, packaged JS and desktop dependency set agree', t => {
   const dir = scratch(t);
   const version = require('../package.json').version;
-  assert.equal(require('../app/package.json').version, version);
+  const desktop = require('../app/package.json');
+  assert.equal(desktop.version, version);
+  const windowsLock = require('../app/package-lock.json').packages[''];
+  assert.deepEqual(windowsLock.dependencies, desktop.dependencies);
+  assert.deepEqual(windowsLock.devDependencies, desktop.devDependencies);
+  assert.equal(windowsLock.version, version);
   assert.ok(read('installer/windows/kiosk.iss').includes('#define MyAppVersion "' + version + '"'));
   assert.ok(read('nix/package.nix').includes('version = "' + version + '"'));
   for (const file of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(root, file), path.join(dir, file));

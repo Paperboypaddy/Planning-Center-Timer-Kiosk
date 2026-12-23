@@ -16,8 +16,11 @@ $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $App = Join-Path $Root 'app'
 
 Write-Host "==> Bundling shared code into $App"
-Copy-Item -Recurse -Force (Join-Path $Root 'server') (Join-Path $App 'server')
-Copy-Item -Recurse -Force (Join-Path $Root 'public') (Join-Path $App 'public')
+foreach ($folder in @('server', 'public')) {
+  $target = Join-Path $App $folder
+  New-Item -ItemType Directory -Force $target | Out-Null
+  Copy-Item -Recurse -Force (Join-Path $Root "$folder\*") $target
+}
 New-Item -ItemType Directory -Force (Join-Path $App 'kiosk') | Out-Null
 Copy-Item -Force (Join-Path $Root 'kiosk\gen-cert.js') (Join-Path $App 'kiosk\gen-cert.js')
 
@@ -27,7 +30,8 @@ Write-Host "==> Generating the app/tray icon"
 Write-Host "==> Installing Electron + server dependencies"
 Push-Location $App
 try {
-  npm install
+  npm ci --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
 } finally {
   Pop-Location
 }
@@ -43,7 +47,8 @@ if (-not $isAdmin -and -not $devMode) {
 }
 Push-Location $App
 try {
-  npx electron-builder --win portable
+  & (Join-Path $App 'node_modules\.bin\electron-builder.cmd') --win portable --publish never
+  if ($LASTEXITCODE -ne 0) { throw "Portable build failed" }
 } finally {
   Pop-Location
 }
@@ -54,6 +59,7 @@ if (-not $iscc) { $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).S
 if (-not $iscc) { throw "Inno Setup (iscc.exe) not found. Install it or set the ISCC env var." }
 & $iscc (Join-Path $PSScriptRoot 'kiosk.iss')
 
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 Write-Host "==> Done."
-Write-Host "    Portable app:  $(Join-Path $App 'dist\Planning-Center-Kiosk-*.exe')"
+Write-Host "    Portable app:  $(Join-Path $App 'dist\Planning-Center-Kiosk.exe')"
 Write-Host "    Installer:     $(Join-Path $PSScriptRoot 'output\KioskSetup.exe')"
