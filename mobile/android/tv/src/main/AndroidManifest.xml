@@ -2,9 +2,14 @@
     <uses-feature android:name="android.software.leanback" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <application android:label="Service Timer TV" android:theme="@style/AppTheme"
         android:icon="@drawable/tv_icon" android:banner="@drawable/tv_banner"
         android:allowBackup="false" android:usesCleartextTraffic="false">
+        <service android:name=".HostService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Local service timer kiosk host with continuous LAN remote control during services" />
+        </service>
         <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

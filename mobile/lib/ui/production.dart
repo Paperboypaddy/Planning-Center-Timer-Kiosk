@@ -41,6 +41,16 @@ Future<void> _productionHub(BuildContext context, app.TimerController c) async {
                 icon: Icons.manage_accounts_outlined,
                 onTap: () => Navigator.pop(sheet, 'accounts'),
               ),
+            if (c.supportsPcoSignIn && c.canAdminister)
+              _Option(
+                title: context.tr(
+                  c.pcoConnected
+                      ? 'Disconnect Planning Center'
+                      : 'Sign in to Planning Center',
+                ),
+                icon: Icons.link_rounded,
+                onTap: () => Navigator.pop(sheet, 'pco'),
+              ),
             if (c.canOperate)
               _Option(
                 title: context.tr('Show pairing QR'),
@@ -79,6 +89,22 @@ Future<void> _productionHub(BuildContext context, app.TimerController c) async {
   );
   if (!context.mounted) return;
   switch (choice) {
+    case 'pco':
+      if (c.pcoConnected) {
+        if (await _confirm(
+              context,
+              'Disconnect Planning Center?',
+              'You can keep controlling the loaded timer. Sign in again to import or load another plan.',
+              action: 'Disconnect',
+            ) &&
+            context.mounted) {
+          if (await c.disconnectPlanningCenter() && context.mounted) {
+            _feedbackNotice(context, 'Planning Center disconnected.');
+          }
+        }
+      } else {
+        await c.connectPlanningCenter();
+      }
     case 'dashboard':
       await _dashboard(context, c);
     case 'checklist':
@@ -497,7 +523,12 @@ Future<void> _scanPairingQr(BuildContext context, app.TimerController c) async {
   );
   if (value == null || !context.mounted) return;
   try {
-    final result = await c.verifyPairingLocator(PairingLocator.parse(value));
+    final locator = PairingLocator.parse(value);
+    if (locator.setupToken != null) {
+      await c.connectSetupLocator(locator);
+      return;
+    }
+    final result = await c.verifyPairingLocator(locator);
     if (context.mounted && result != null) {
       if (c.saved.containsKey(result.id)) {
         await c.select(result);

@@ -184,7 +184,7 @@ class PlanError extends Error {
 
 module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, kiosk, nativeConnected = () => false, nativeOnly = false, activate }) {
   const file = configPath && configPath + '.timer.json';
-  const url = new URL('/timer.html?tv&v=3', kiosk.idleUrl).href;
+  const url = !kiosk.idleUrl ? null : new URL('/timer.html?tv&v=3', kiosk.idleUrl).href;
   let state = { revision: randomUUID(), events: [], history: [] };
   if (file && fs.existsSync(file)) {
     state = { ...state, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
@@ -232,7 +232,7 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
   async function readPlan(id) {
     const service = findService(id);
     if (!service) throw new PlanError(404, 'Select a saved service.');
-    const opts = { apiKey: pcoApiKey(), signal: AbortSignal.timeout(20000) };
+    const opts = { apiKey: await pcoApiKey(), signal: AbortSignal.timeout(20000) };
     if (!opts.apiKey) throw new PlanError(400, 'Configure Planning Center in the kiosk panel first.');
     const plan = service.serviceId;
     const type = service.serviceTypeId || await pco.resolveServiceTypeId(plan, opts);

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'api.dart';
 import 'models.dart';
 import 'operator.dart';
+import 'pco_sign_in.dart';
 import 'production.dart';
 import 'platform.dart';
 
@@ -27,12 +28,16 @@ class TimerController extends ChangeNotifier {
     this.api,
     this.device, {
     OperatorSettings? operatorSettings,
+    PcoSignIn? pcoSignIn,
     this.demoMode = false,
     this.rehearsalMode = false,
-  }) : operatorSettings = operatorSettings ?? OperatorSettings() {
+  }) : operatorSettings = operatorSettings ?? OperatorSettings(),
+       pcoSignIn = pcoSignIn ?? PcoSignIn() {
     this.operatorSettings.addListener(_operatorChanged);
   }
   final OperatorSettings operatorSettings;
+  final PcoSignIn pcoSignIn;
+  bool supportsPcoSignIn = false, pcoConnected = false;
   final bool demoMode;
   final bool rehearsalMode;
   bool Function()? controlsRestricted;
@@ -296,6 +301,7 @@ class TimerController extends ChangeNotifier {
   Future<void> _storage = Future.value();
   Page page = Page.kiosks;
   Kiosk? selected;
+  String? _setupToken;
   TimerSnapshot? timer;
   bool busy = false, setupRequired = false, scanning = false;
   String? message, storageWarning;
@@ -455,9 +461,12 @@ class TimerController extends ChangeNotifier {
     unawaited(device.keepAwake(false).catchError((_) {}));
     page = Page.kiosks;
     selected = null;
+    _setupToken = null;
     timer = null;
     role = 'admin';
     supportsProduction = false;
+    supportsPcoSignIn = false;
+    pcoConnected = false;
     busy = false;
     _polling = false;
     if (!keepMessage) message = null;
@@ -707,8 +716,11 @@ class TimerController extends ChangeNotifier {
     _scanTimeout?.cancel();
     _queue.clear();
     selected = kiosk;
+    _setupToken = null;
     role = 'admin';
     supportsProduction = false;
+    supportsPcoSignIn = false;
+    pcoConnected = false;
     page = Page.login;
     setupRequired = false;
     timer = null;
@@ -768,10 +780,44 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> login(String username, String password) => _action(() async {
-    final response = await _request(
-      setupRequired ? 'auth/setup' : 'auth/login',
-      body: {'username': username.trim(), 'password': password},
-    );
+    final token = _setupToken;
+    final kiosk = selected;
+    final Json response;
+    if (setupRequired && token != null && kiosk != null) {
+      final stamp = _generation;
+      final result = await api.request(
+        kiosk,
+        'auth/setup',
+        body: {
+          'username': username.trim(),
+          'password': password,
+          'setupToken': token,
+        },
+      );
+      if (stamp != _generation || _disposed) throw const _Superseded();
+      if (result.json['authenticated'] != true || result.cookie == null) {
+        throw const ApiException(
+          502,
+          'Invalid kiosk setup response. Scan the TV again.',
+        );
+      }
+      saved[kiosk.id] = SavedKiosk(
+        id: kiosk.id,
+        name: kiosk.name,
+        address: kiosk.address,
+        cookie: result.cookie,
+      );
+      _setupToken = null;
+      setupRequired = false;
+      await _save();
+      if (stamp != _generation || _disposed) throw const _Superseded();
+      response = result.json;
+    } else {
+      response = await _request(
+        setupRequired ? 'auth/setup' : 'auth/login',
+        body: {'username': username.trim(), 'password': password},
+      );
+    }
     if (response['account'] is Map) {
       role = response['account']['role'] as String? ?? 'admin';
     }
@@ -784,6 +830,12 @@ class TimerController extends ChangeNotifier {
     supportsProduction =
         response['capabilities'] is Map &&
         response['capabilities']['productionSuite'] == 1;
+    supportsPcoSignIn =
+        response['capabilities'] is Map &&
+        response['capabilities']['pcoOAuth'] == 1;
+    pcoConnected =
+        supportsPcoSignIn &&
+        (await _request('pco/status'))['connected'] == true;
     final elapsed = Stopwatch()..start();
     final data = await _request('timer');
     page = Page.timer;
@@ -813,6 +865,12 @@ class TimerController extends ChangeNotifier {
       }
       return result.json;
     } on ApiException catch (e) {
+      if (stamp == _generation &&
+          supportsPcoSignIn &&
+          e.code == 'unauthorized') {
+        pcoConnected = false;
+        notifyListeners();
+      }
       if (stamp == _generation && e.status == 401 && e.code != 'unauthorized') {
         saved[kiosk.id] = saved[kiosk.id]!.withCookie(null);
         await _save();
@@ -1018,6 +1076,37 @@ class TimerController extends ChangeNotifier {
     return matching;
   }
 
+  /// First-run QR pairing. Until the TV accepts its one-time setup token,
+  /// this is only a verified candidate. No session or token is persisted.
+  Future<void> connectSetupLocator(PairingLocator locator) async {
+    if (locator.setupToken == null) return;
+    final kiosk = await verifyPairingLocator(locator);
+    if (kiosk == null || page != Page.kiosks || !_available) return;
+    await _action(() async {
+      final stamp = _generation;
+      final result = await api.request(kiosk, 'auth/status');
+      if (stamp != _generation || _disposed || !_available) return;
+      if (result.json['setupRequired'] != true ||
+          result.json['setupTokenRequired'] != true) {
+        throw const ApiException(
+          409,
+          'This setup QR is no longer valid. Scan the TV again.',
+        );
+      }
+      _scanGeneration++;
+      _rescan?.cancel();
+      _scanTimeout?.cancel();
+      _queue.clear();
+      selected = kiosk;
+      _setupToken = locator.setupToken;
+      role = 'admin';
+      setupRequired = true;
+      page = Page.login;
+      timer = null;
+      unawaited(device.stopDiscovery().catchError((_) {}));
+    });
+  }
+
   /// Independent read-only checks, retaining each kiosk's own verified identity
   /// and session. Dashboard polling does not change the selected live kiosk.
   Future<List<KioskOverview>> refreshDashboard() async {
@@ -1126,6 +1215,55 @@ class TimerController extends ChangeNotifier {
     companionEnabled: operatorSettings.companionEnabled,
     liveActivityEnabled: operatorSettings.liveActivityEnabled,
   );
+
+  Future<bool> connectPlanningCenter() async {
+    if (!supportsPcoSignIn ||
+        !canAdminister ||
+        demoMode ||
+        page != Page.timer ||
+        _restricted) {
+      return false;
+    }
+    var completed = false;
+    await _action(() async {
+      final stamp = _generation;
+      final start = await _request('pco/oauth/start', body: {});
+      final url = start['url'];
+      if (url is! String) {
+        throw const ApiException(
+          502,
+          'The kiosk did not provide a sign-in URL.',
+        );
+      }
+      final callback = await pcoSignIn.authorize(url);
+      if (stamp != _generation || _disposed || operatorSettings.locked) return;
+      final result = await _request('pco/oauth/finish', body: callback);
+      if (result['connected'] != true) {
+        throw const ApiException(
+          502,
+          'Planning Center sign-in could not be verified.',
+        );
+      }
+      pcoConnected = true;
+      completed = true;
+    });
+    return completed;
+  }
+
+  Future<bool> disconnectPlanningCenter() async {
+    if (!supportsPcoSignIn || !canAdminister || _restricted || demoMode) {
+      return false;
+    }
+    var completed = false;
+    await _action(() async {
+      final data = await _request('pco/oauth/disconnect', body: {});
+      if (data['connected'] == false) {
+        pcoConnected = false;
+        completed = true;
+      }
+    });
+    return completed;
+  }
 
   Future<void> refreshServices() => _action(() async {
     services = jsonList((await _request('state'))['services']);

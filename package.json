@@ -22,6 +22,7 @@
     "selfsigned": "^5.5.0"
   },
   "devDependencies": {
+    "esbuild": "0.25.12",
     "ws": "^8.18.0"
   }
 }

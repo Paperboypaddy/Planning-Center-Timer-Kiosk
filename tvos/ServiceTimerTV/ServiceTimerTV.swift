@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import SwiftUI
 import UIKit
@@ -51,11 +52,18 @@ final class Discovery: NSObject, ObservableObject, NetServiceBrowserDelegate, Ne
 private struct PollKey: Equatable {
   let connection: DisplayConnection?
   let active: Bool
+  let local: Bool
 }
 
 struct DisplayView: View {
   @Environment(\.scenePhase) private var scenePhase
-  @State private var connection = DisplayConnection.restore()
+  @State private var connection: DisplayConnection? = {
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["SERVICE_TIMER_QA_LOCAL_HOST"] == "1" { return nil }
+    #endif
+    return DisplayConnection.restore()
+  }()
+  @State private var externalSetup = false
   @State private var snapshot: DisplaySnapshot?
   @State private var received = ProcessInfo.processInfo.systemUptime
   @State private var address = ""
@@ -64,6 +72,8 @@ struct DisplayView: View {
   @State private var message = ""
   @State private var busy = false
   @State private var settings = false
+  @State private var settingsRevealed = false
+  @FocusState private var settingsFocused: Bool
   @StateObject private var discovery = Discovery()
   private let mint = Color(red: 0.38, green: 0.91, blue: 0.75)
   private let muted = Color(red: 0.63, green: 0.71, blue: 0.80)
@@ -71,7 +81,7 @@ struct DisplayView: View {
   var body: some View {
     ZStack {
       background.ignoresSafeArea()
-      if connection == nil { setup } else { monitor }
+      if connection == nil && externalSetup { setup } else { monitor }
     }
     .preferredColorScheme(.dark)
     #if DEBUG
@@ -90,8 +100,23 @@ struct DisplayView: View {
         }
       }
     #endif
-    .task(id: PollKey(connection: connection, active: scenePhase == .active)) {
-      if scenePhase == .active, let connection { await poll(connection) }
+    .task(
+      id: PollKey(
+        connection: connection, active: scenePhase == .active,
+        local: !externalSetup && connection == nil)
+    ) {
+      guard scenePhase == .active else {
+        TVHostRuntime.shared.stop()
+        return
+      }
+      if let connection {
+        TVHostRuntime.shared.stop()
+        await poll(connection)
+      } else if !externalSetup {
+        await pollHost()
+      } else {
+        TVHostRuntime.shared.stop()
+      }
     }
     .onChange(of: scenePhase) { phase in
       if phase != .active {
@@ -102,6 +127,7 @@ struct DisplayView: View {
     .onDisappear {
       UIApplication.shared.isIdleTimerDisabled = false
       discovery.stop()
+      TVHostRuntime.shared.stop()
     }
     .onReceive(discovery.$address) { if !$0.isEmpty && connection == nil { address = $0 } }
     .onReceive(discovery.$message) { if !$0.isEmpty && connection == nil { message = $0 } }
@@ -119,6 +145,10 @@ struct DisplayView: View {
       HStack(spacing: 30) {
         Button("Find servers") { discovery.start() }
         Button(busy ? "Connecting…" : "Connect") { Task { await enroll() } }.disabled(busy)
+        Button("Use TV as kiosk") {
+          externalSetup = false
+          snapshot = nil
+        }
       }
       Text(message).font(.system(size: 25)).foregroundStyle(mint)
     }.frame(maxWidth: 1150).padding(60)
@@ -126,7 +156,7 @@ struct DisplayView: View {
   private var monitor: some View {
     TimelineView(.periodic(from: .now, by: 0.2)) { _ in
       let age = max(0, ProcessInfo.processInfo.systemUptime - received)
-      let fresh = snapshot != nil && age <= 10
+      let fresh = snapshot != nil && (age <= 10 || (connection == nil && !externalSetup))
       let data = fresh ? snapshot : nil
       let loaded = data?.active == true
       let remaining = data?.seconds(age: age) ?? 0
@@ -135,61 +165,131 @@ struct DisplayView: View {
       let timerColor =
         held || remaining < 0 ? Color(red: 1, green: 0.45, blue: 0.47) : warning ? .yellow : mint
       VStack(spacing: 18) {
-        Text(data?.name ?? "SERVICE TIMER").font(.system(size: 32, weight: .semibold))
-          .foregroundStyle(muted).lineLimit(1)
-        Text(data?.title ?? (snapshot == nil ? "Waiting for service" : "Connection lost")).font(
-          .system(size: 64, weight: .semibold)
-        ).lineLimit(2).minimumScaleFactor(0.6)
-        Spacer(minLength: 2)
-        Text(loaded ? data!.countdown(age: age) : "--:--").font(
-          .system(size: 238, weight: .heavy, design: .monospaced)
-        ).minimumScaleFactor(0.35).lineLimit(1).foregroundStyle(timerColor).accessibilityLabel(
-          "Countdown")
-        Spacer(minLength: 2)
-        Text(
-          held
-            ? "EMERGENCY HOLD · STAND BY"
-            : loaded
-              ? (data?.deadline == nil ? "PAUSED" : remaining < 0 ? "OVERTIME" : data?.mode ?? "")
-              : "Select a service on your phone"
-        ).font(.system(size: 36, weight: .semibold)).foregroundStyle(held ? timerColor : muted)
-        if let cue = data?.cue {
-          Text(cue).font(.system(size: 42, weight: .bold)).foregroundStyle(mint).lineLimit(3)
-            .minimumScaleFactor(0.5)
-        }
-        if let next = data?.next {
-          Text("Next · \(next)").font(.system(size: 34)).lineLimit(1).minimumScaleFactor(0.6)
-        }
-        HStack(spacing: 24) {
-          if let pairing = data?.pairing, let emojis = pairing.emojis,
-            (pairing.ttl ?? 0) > age * 1000
-          {
-            Text("Match on phone  \(emojis)").font(.system(size: 36))
+        if connection == nil && data?.setupRequired == true {
+          Text("Set up Service Timer").font(.system(size: 60, weight: .bold))
+          if let locator = data?.locator {
+            HostQRView(locator: locator).frame(width: 340, height: 340)
+            Text("Scan kiosk QR in the phone app").font(.system(size: 36)).multilineTextAlignment(
+              .center)
+            Text("App Store · Google Play").font(.system(size: 26)).foregroundStyle(muted)
+          } else {
+            Text("Connect this Apple TV to Wi-Fi or Ethernet").font(.system(size: 38))
+              .foregroundStyle(muted)
           }
-          if let qr = data?.qr, qr.ttl > age * 1000 {
-            QRView(rows: qr.rows).frame(width: 150, height: 150).accessibilityLabel(
-              "Scan in Service Timer")
-          }
-          Spacer()
+        } else {
+          Text(data?.name ?? "SERVICE TIMER").font(.system(size: 32, weight: .semibold))
+            .foregroundStyle(muted).lineLimit(1)
           Text(
-            fresh
-              ? (age > 2.5 ? "Reconnecting · \(Int(age))s ago" : data?.display ?? "Connected")
-              : "Reconnecting…"
-          ).font(.system(size: 24)).foregroundStyle(muted)
-          Button("Settings") { settings = true }.font(.system(size: 26))
+            data?.title
+              ?? (data != nil
+                ? "Ready for service" : snapshot == nil ? "Waiting for service" : "Connection lost")
+          ).font(
+            .system(size: 64, weight: .semibold)
+          ).lineLimit(2).minimumScaleFactor(0.6)
+          Spacer(minLength: 2)
+          Text(loaded ? data!.countdown(age: age) : "--:--").font(
+            .system(size: 238, weight: .heavy, design: .monospaced)
+          ).minimumScaleFactor(0.35).lineLimit(1).foregroundStyle(timerColor).accessibilityLabel(
+            "Countdown")
+          Spacer(minLength: 2)
+          Text(
+            held
+              ? "EMERGENCY HOLD · STAND BY"
+              : loaded
+                ? (data?.deadline == nil ? "PAUSED" : remaining < 0 ? "OVERTIME" : data?.mode ?? "")
+                : connection == nil && data?.pcoConnected != true
+                  ? "Sign in to Planning Center on your phone" : "Select a service on your phone"
+          ).font(.system(size: 36, weight: .semibold)).foregroundStyle(held ? timerColor : muted)
+          if let cue = data?.cue {
+            Text(cue).font(.system(size: 42, weight: .bold)).foregroundStyle(mint).lineLimit(3)
+              .minimumScaleFactor(0.5)
+          }
+          if let next = data?.next {
+            Text("Next · \(next)").font(.system(size: 34)).lineLimit(1).minimumScaleFactor(0.6)
+          }
+          HStack(spacing: 24) {
+            if let symbols = data?.symbols {
+              Text("Match on phone  \(symbols)").font(.system(size: 36))
+            }
+            if let locator = data?.locator {
+              HostQRView(locator: locator).frame(width: 150, height: 150)
+            }
+            if let pairing = data?.pairing, let emojis = pairing.emojis,
+              (pairing.ttl ?? 0) > age * 1000
+            {
+              Text("Match on phone  \(emojis)").font(.system(size: 36))
+            }
+            if let qr = data?.qr, qr.ttl > age * 1000 {
+              QRView(rows: qr.rows).frame(width: 150, height: 150).accessibilityLabel(
+                "Scan in Service Timer")
+            }
+            Text(
+              fresh
+                ? (age > 2.5
+                  ? "Reconnecting · \(Int(age))s ago"
+                  : data?.pcoConnected == true
+                    ? "\(data?.organization ?? "Planning Center") · Connected"
+                    : data?.display ?? "Connected")
+                : "Reconnecting…"
+            ).font(.system(size: 24)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.65)
+            Spacer()
+          }
         }
       }.padding(42)
+        .overlay(alignment: .bottomTrailing) {
+          Button {
+            if settingsRevealed {
+              settingsRevealed = false
+              settings = true
+            } else {
+              settingsRevealed = true
+            }
+          } label: {
+            Text("Settings")
+              .font(.system(size: 26, weight: .semibold))
+              .padding(.horizontal, 22)
+              .padding(.vertical, 14)
+              .foregroundStyle(settingsRevealed ? Color.black : Color.clear)
+              .background(settingsRevealed ? Color.white : Color.clear, in: Capsule())
+          }
+          .buttonStyle(SettingsControlStyle())
+          .modifier(SettingsFocusEffect())
+          .focused($settingsFocused)
+          .accessibilityLabel(settingsRevealed ? "Open Settings" : "Reveal Settings")
+          .padding(.trailing, 42)
+          .padding(.bottom, 44)
+        }
+        .onAppear { settingsFocused = true }
         .onChange(of: loaded) {
-          UIApplication.shared.isIdleTimerDisabled = $0 && scenePhase == .active
+          UIApplication.shared.isIdleTimerDisabled =
+            ($0 || connection == nil) && scenePhase == .active
         }
     }
+    .task(id: settingsRevealed) {
+      if settingsRevealed {
+        try? await Task.sleep(for: .seconds(6))
+        if !Task.isCancelled { settingsRevealed = false }
+      }
+    }
+    .onChange(of: settings) { open in
+      if !open { settingsFocused = true }
+    }
     .confirmationDialog("Display settings", isPresented: $settings, titleVisibility: .visible) {
-      Button("Forget display", role: .destructive) {
-        DisplayConnection.forget()
-        connection = nil
-        snapshot = nil
-        message = "Display disconnected."
-        UIApplication.shared.isIdleTimerDisabled = false
+      if connection == nil {
+        Button("Connect external kiosk") {
+          TVHostRuntime.shared.stop()
+          externalSetup = true
+          snapshot = nil
+        }
+      } else {
+        Button("Forget display", role: .destructive) {
+          DisplayConnection.forget()
+          connection = nil
+          externalSetup = true
+          snapshot = nil
+          message = "Display disconnected."
+          UIApplication.shared.isIdleTimerDisabled = false
+        }
       }
       Button("Return", role: .cancel) {}
     }
@@ -213,6 +313,18 @@ struct DisplayView: View {
       message =
         (error as? DisplayError)?.errorDescription
         ?? "Connection failed. Check address, fingerprint and Wi-Fi."
+    }
+  }
+  @MainActor private func pollHost() async {
+    TVHostRuntime.shared.start()
+    UIApplication.shared.isIdleTimerDisabled = true
+    while !Task.isCancelled && connection == nil && !externalSetup {
+      if let result = await TVHostRuntime.shared.display() {
+        guard !Task.isCancelled, connection == nil, !externalSetup else { return }
+        received = ProcessInfo.processInfo.systemUptime
+        snapshot = result
+      }
+      try? await Task.sleep(for: .milliseconds(750))
     }
   }
   @MainActor private func poll(_ current: DisplayConnection) async {
@@ -256,5 +368,30 @@ struct QRView: View {
         }
       }
     }
+  }
+}
+
+private struct HostQRView: View {
+  let locator: String
+  var body: some View {
+    if let filter = CIFilter(name: "CIQRCodeGenerator") {
+      let _ = filter.setValue(Data(locator.utf8), forKey: "inputMessage")
+      if let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+        let image = CIContext().createCGImage(output, from: output.extent)
+      {
+        Image(decorative: image, scale: 1).resizable().interpolation(.none).scaledToFit()
+          .padding(12).background(Color.white).accessibilityLabel("Scan in Service Timer")
+      }
+    }
+  }
+}
+
+private struct SettingsControlStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+private struct SettingsFocusEffect: ViewModifier {
+  @ViewBuilder func body(content: Content) -> some View {
+    if #available(tvOS 17.0, *) { content.focusEffectDisabled() } else { content }
   }
 }

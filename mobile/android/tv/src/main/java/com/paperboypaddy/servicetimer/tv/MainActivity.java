@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
@@ -33,6 +34,10 @@ public class MainActivity extends Activity {
     private TextView plan, clock, title, mode, cue, next, status, symbols;
     private ImageView qr;
     private LinearLayout root;
+    private FrameLayout frame;
+    private Button settingsButton;
+    private boolean settingsOpen, hostMode;
+    private String hostQr;
     private EditText address, pin, code;
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
@@ -41,7 +46,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         connection = Connection.restore(this);
         if (connection == null)
-            setup("");
+            startLocalHost();
         else
             screen();
     }
@@ -59,6 +64,8 @@ public class MainActivity extends Activity {
         busy = false;
         handler.removeCallbacks(ticker);
         handler.removeCallbacks(poller);
+        handler.removeCallbacks(hideSettings);
+        hideSettings.run();
         stopDiscovery();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onPause();
@@ -85,7 +92,10 @@ public class MainActivity extends Activity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(dp(36), dp(24), dp(36), dp(24));
         root.setBackgroundColor(background);
-        setContentView(root);
+        frame = new FrameLayout(this);
+        frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(frame);
+        settingsButton = null;
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
             | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
@@ -112,7 +122,22 @@ public class MainActivity extends Activity {
         b.setOnClickListener(action);
         return b;
     }
+    private void startLocalHost() {
+        hostMode = true;
+        generation++;
+        busy = false;
+        connection = null;
+        snapshot = null;
+        hostQr = null;
+        screen();
+        android.content.Intent hostIntent = new android.content.Intent(this, HostService.class);
+        if (BuildConfig.DEBUG && getIntent().getBooleanExtra("qaSyntheticPco", false)) hostIntent.putExtra("qaSyntheticPco", true);
+        startForegroundService(hostIntent);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
     private void setup(String message) {
+        hostMode = false;
+        stopService(new android.content.Intent(this, HostService.class));
         generation++;
         busy = false;
         snapshot = null;
@@ -134,6 +159,7 @@ public class MainActivity extends Activity {
         actions.setGravity(Gravity.CENTER);
         actions.addView(button("Find servers", v -> discover()));
         actions.addView(button("Connect", v -> enroll()));
+        actions.addView(button("Use TV as kiosk", v -> startLocalHost()));
         add(actions);
         address.requestFocus();
     }
@@ -254,39 +280,94 @@ public class MainActivity extends Activity {
         foot.setGravity(Gravity.CENTER);
         foot.addView(symbols);
         foot.addView(qr, new LinearLayout.LayoutParams(dp(94), dp(94)));
-        foot.addView(button("Settings", v -> settings()));
         add(foot);
         add(status);
+        root.setFocusableInTouchMode(true);
+        root.requestFocus();
+        settingsButton = button("Settings", v -> openSettings());
+        FrameLayout.LayoutParams corner =
+            new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        corner.setMargins(dp(24), dp(24), dp(38), dp(36));
+        frame.addView(settingsButton, corner);
+        settingsButton.setVisibility(View.GONE);
     }
-    private void settings() {
-        new android.app.AlertDialog.Builder(this)
-            .setTitle("Display settings")
-            .setMessage("This TV is paired to " + connection.address)
-            .setNegativeButton("Return", null)
-            .setPositiveButton("Forget display",
-                (dialog, which) -> {
-                    Connection.forget(this);
-                    setup("Display disconnected.");
-                })
-            .show();
+    private final Runnable hideSettings = () -> {
+        if (settingsButton != null) {
+            settingsButton.setVisibility(View.GONE);
+            root.requestFocus();
+        }
+    };
+    private void revealSettings() {
+        if (settingsButton == null)
+            return;
+        settingsButton.setVisibility(View.VISIBLE);
+        settingsButton.requestFocus();
+        handler.removeCallbacks(hideSettings);
+        handler.postDelayed(hideSettings, 6000);
+    }
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        boolean select = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
+            || key == KeyEvent.KEYCODE_NUMPAD_ENTER || key == KeyEvent.KEYCODE_BUTTON_A;
+        if (settingsButton != null && !settingsOpen && select) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                if (settingsButton.getVisibility() == View.VISIBLE)
+                    openSettings();
+                else
+                    revealSettings();
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    private void openSettings() {
+        handler.removeCallbacks(hideSettings);
+        hideSettings.run();
+        settingsOpen = true;
+        if (hostMode) {
+            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Kiosk settings")
+                .setMessage("This TV hosts Service Timer on your local network. Use the phone app to manage your service.")
+                .setNegativeButton("Return", null)
+                .setPositiveButton("Connect external kiosk", (d, w) -> setup(""))
+                .create();
+            dialog.setOnDismissListener(d -> settingsOpen = false);
+            dialog.show();
+            return;
+        }
+        android.app.AlertDialog dialog =
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("Display settings")
+                .setMessage("This TV is paired to " + connection.address)
+                .setNegativeButton("Return", null)
+                .setPositiveButton("Forget display",
+                    (d, which) -> {
+                        Connection.forget(this);
+                        setup("Display disconnected.");
+                    })
+                .create();
+        dialog.setOnDismissListener(d -> settingsOpen = false);
+        dialog.show();
     }
     private final Runnable poller = new Runnable() {
         public void run() {
             if (!active)
                 return;
-            if (connection != null && !busy)
+            if ((connection != null || hostMode) && !busy)
                 poll();
             handler.postDelayed(this, 750);
         }
     };
     private void poll() {
         Connection current = connection;
+        boolean local = hostMode;
         long attempt = generation;
         busy = true;
         io.execute(() -> {
             try {
                 long sent = SystemClock.elapsedRealtime();
-                JSONObject result = current.request("snapshot", null);
+                JSONObject result = local ? HostRuntime.display() : current.request("snapshot", null);
                 long stamp = sent + (SystemClock.elapsedRealtime() - sent) / 2;
                 runOnUiThread(() -> {
                     if (attempt != generation || !active)
@@ -314,7 +395,7 @@ public class MainActivity extends Activity {
         public void run() {
             if (!active)
                 return;
-            if (connection != null)
+            if (connection != null || hostMode)
                 render();
             handler.postDelayed(this, 200);
         }
@@ -323,7 +404,7 @@ public class MainActivity extends Activity {
         if (snapshot == null || clock == null)
             return;
         long age = Math.max(0, SystemClock.elapsedRealtime() - received);
-        if (age > 10000) {
+        if (age > 10000 && !hostMode) {
             clock.setText("--:--");
             title.setText("Connection lost");
             cue.setText("");
@@ -335,11 +416,11 @@ public class MainActivity extends Activity {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             return;
         }
-        status.setText(age > 2500 ? "Reconnecting · Last update " + (age / 1000) + "s ago"
+        status.setText(age > 2500 ? (hostMode ? "Local update delayed · " : "Reconnecting · Last update ") + (age / 1000) + "s ago"
                                   : snapshot.optString("display", "Connected"));
         boolean loaded = snapshot.optBoolean("active"), running = !snapshot.isNull("deadline"),
                 held = snapshot.optBoolean("hold");
-        if (loaded)
+        if (loaded || hostMode)
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -364,6 +445,10 @@ public class MainActivity extends Activity {
                             : "Select a service on your phone");
         cue.setText(snapshot.isNull("cue") ? "" : snapshot.optString("cue"));
         next.setText(snapshot.isNull("next") ? "" : "Next · " + snapshot.optString("next"));
+        if (hostMode) {
+            renderHostSetup(loaded);
+            return;
+        }
         JSONObject pairing = snapshot.optJSONObject("pairing");
         boolean showSymbols =
             pairing != null && pairing.optLong("ttl") > age && pairing.has("emojis");
@@ -376,6 +461,38 @@ public class MainActivity extends Activity {
         if (showQr && qr.getTag() != qrData) {
             qr.setTag(qrData);
             displayQr(qrData.optJSONArray("rows"));
+        }
+    }
+    private void renderHostSetup(boolean loaded) {
+        boolean setup = snapshot.optBoolean("setupRequired");
+        String locator = snapshot.isNull("locator") ? "" : snapshot.optString("locator", "");
+        String pairing = snapshot.isNull("symbols") ? "" : snapshot.optString("symbols", "");
+        symbols.setVisibility(pairing.isEmpty() ? View.GONE : View.VISIBLE);
+        symbols.setText("Match on phone  " + pairing);
+        qr.setVisibility(locator.isEmpty() ? View.GONE : View.VISIBLE);
+        qr.getLayoutParams().width = dp(setup ? 210 : 94);
+        qr.getLayoutParams().height = dp(setup ? 210 : 94);
+        qr.requestLayout();
+        if (!locator.isEmpty() && !locator.equals(hostQr)) {
+            try {
+                com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter()
+                    .encode(locator, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512);
+                Bitmap bitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888);
+                int[] pixels = new int[512 * 512];
+                for (int y=0;y<512;y++) for(int x=0;x<512;x++) pixels[y*512+x] = matrix.get(x,y) ? Color.BLACK : Color.WHITE;
+                bitmap.setPixels(pixels,0,512,0,0,512,512);
+                qr.setImageBitmap(bitmap); hostQr = locator;
+            } catch (Exception ignored) { qr.setVisibility(View.GONE); }
+        }
+        clock.setVisibility(setup ? View.GONE : View.VISIBLE);
+        if (setup) {
+            title.setText(locator.isEmpty() ? "Connect this TV to Wi-Fi" : "Scan with Service Timer");
+            mode.setText("Open the phone app and choose Scan kiosk QR");
+            status.setText("Get Service Timer on the App Store or Google Play");
+        } else if (!loaded) {
+            title.setText("Ready for service");
+            mode.setText(snapshot.optBoolean("pcoConnected") ? "Choose a service on your phone" : "Sign in to Planning Center on your phone");
+            status.setText(snapshot.optBoolean("pcoConnected") ? snapshot.optString("organization", "Planning Center") + " · Connected" : "Local TV kiosk · connected");
         }
     }
     private void displayQr(JSONArray rows) {

@@ -28,9 +28,10 @@ class KioskOverview {
 }
 
 class PairingLocator {
-  const PairingLocator(this.id, this.addresses);
+  const PairingLocator(this.id, this.addresses, {this.setupToken});
   final String id;
   final List<Uri> addresses;
+  final String? setupToken;
   factory PairingLocator.parse(String value) {
     if (value.length > 2048) {
       throw const FormatException('Invalid kiosk QR code.');
@@ -44,6 +45,14 @@ class PairingLocator {
         uri.hasFragment) {
       throw const FormatException('Invalid kiosk QR code.');
     }
+    final fields = uri.queryParametersAll;
+    if (fields['id']?.length != 1 || (fields['setupToken']?.length ?? 0) > 1) {
+      throw const FormatException('Invalid kiosk QR code.');
+    }
+    final token = uri.queryParameters['setupToken'];
+    if (token != null && !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(token)) {
+      throw const FormatException('Invalid kiosk setup code.');
+    }
     final fingerprint = uri.queryParameters['id'];
     if (fingerprint == null || base64Decode(fingerprint).length != 32) {
       throw const FormatException('Invalid kiosk identity in QR code.');
@@ -55,6 +64,7 @@ class PairingLocator {
     return PairingLocator(
       fingerprint,
       List.unmodifiable(addresses.map(kioskAddress).toSet()),
+      setupToken: token,
     );
   }
 }

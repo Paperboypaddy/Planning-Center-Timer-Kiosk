@@ -115,7 +115,9 @@ class HttpsKioskApi implements KioskApi {
         }
         if (body != null) {
           request.headers.contentType = ContentType.json;
-          request.write(jsonEncode(body));
+          final bytes = utf8.encode(jsonEncode(body));
+          request.contentLength = bytes.length;
+          request.add(bytes);
         }
         final response = await request.close();
         final status = response.statusCode;

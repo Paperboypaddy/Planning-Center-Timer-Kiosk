@@ -58,7 +58,7 @@ class ProductionApi implements KioskApi {
   int rev = 0, remaining = 60000;
   bool held = false;
   String? cue;
-  bool replaceSecond = false;
+  bool replaceSecond = false, needsSetup = false;
   @override
   Future<Kiosk> inspect(Uri address, String name) async =>
       address == one.address
@@ -74,6 +74,20 @@ class ProductionApi implements KioskApi {
     String? cookie,
   }) async {
     requests.add((kiosk.id, path, cookie, body));
+    if (path == 'auth/status' && needsSetup) {
+      return const ApiResult({
+        'authenticated': false,
+        'setupRequired': true,
+        'setupTokenRequired': true,
+      }, null);
+    }
+    if (path == 'auth/setup' && needsSetup) {
+      needsSetup = false;
+      return const ApiResult({
+        'authenticated': true,
+        'account': {'username': 'Owner', 'role': 'admin'},
+      }, 'new-session');
+    }
     if (path == 'auth/status') {
       return ApiResult({
         'authenticated': true,
@@ -259,6 +273,65 @@ void main() {
     );
     expect(api.requests.where((r) => r.$3 == 'second-session'), isEmpty);
   });
+  test(
+    'first-run QR carries a transient setup token only to the pinned TV',
+    () async {
+      final api = ProductionApi()..needsSetup = true;
+      final c = TimerController(
+        api,
+        TestDevice(api.one),
+        operatorSettings: OperatorSettings(platform: FakeOperatorPlatform()),
+      );
+      addTearDown(c.dispose);
+      await c.initialize();
+      final token = List.filled(43, 'A').join();
+      final uri = Uri(
+        scheme: 'servicetimer',
+        host: 'pair',
+        queryParameters: {
+          'address': api.two.address.toString(),
+          'id': api.two.id,
+          'setupToken': token,
+        },
+      );
+      final locator = PairingLocator.parse(uri.toString());
+      api.replaceSecond = true;
+      await c.connectSetupLocator(locator);
+      expect(api.requests.where((r) => r.$1 == api.two.id), isEmpty);
+      expect(c.saved.containsKey(api.two.id), isFalse);
+      api.replaceSecond = false;
+      await c.connectSetupLocator(locator);
+      expect(c.page, Page.login);
+      expect(c.setupRequired, isTrue);
+      expect(c.saved.containsKey(api.two.id), isFalse);
+      expect(api.requests.where((r) => r.$2.startsWith('pairing/')), isEmpty);
+      await c.login('Owner', 'synthetic-password');
+      expect(c.page, Page.timer);
+      final setup = api.requests.singleWhere((r) => r.$2 == 'auth/setup');
+      expect(setup.$1, api.two.id);
+      expect(setup.$3, isNull);
+      expect(setup.$4?['setupToken'], token);
+      expect(c.saved[api.two.id]?.cookie, 'new-session');
+      expect(
+        jsonEncode(c.saved.values.map((v) => v.toJson()).toList()),
+        isNot(contains(token)),
+      );
+      expect(
+        () => PairingLocator.parse(
+          uri
+              .replace(
+                queryParameters: {
+                  ...uri.queryParameters,
+                  'setupToken': 'short',
+                },
+              )
+              .toString(),
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
   test('production role, exact durations, hold and watch guard route real commands', () async {
     final api = ProductionApi();
     final native = NativeFixture();

@@ -156,6 +156,8 @@ struct DisplaySnapshot: Decodable {
   let hold: Bool?
   let pairing: Pairing?
   let qr: QR?
+  let setupRequired, pcoConnected: Bool?
+  let locator, symbols, organization: String?
   func seconds(age: Double) -> Double {
     (deadline.map { $0 - now - age * 1000 } ?? remaining ?? 0) / 1000
   }

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        B10000000000000000000001 /* HostPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* HostPlatform.swift */; };
+        B10000000000000000000003 /* HostRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* HostRuntime.swift */; };
 		3F54FA870673B62C874C053B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CACBC4F588B7390A1D03FC3A /* Foundation.framework */; };
 		57CA48CE2836CD4B6076D0D7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 94931F3112CD073CA75D7412 /* PrivacyInfo.xcprivacy */; };
 		A44FCAF7C614771169F7A1BB /* ServiceTimerTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B9A754529FF5E148279C10 /* ServiceTimerTV.swift */; };
@@ -15,6 +17,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        B10000000000000000000002 /* HostPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostPlatform.swift; sourceTree = "<group>"; };
+        B10000000000000000000004 /* HostRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostRuntime.swift; sourceTree = "<group>"; };
 		0F3F2BA78F4737010CB6D506 /* ServiceTimerTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ServiceTimerTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		834915EDD49BA2C8045D59AC /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		94931F3112CD073CA75D7412 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -48,6 +52,8 @@
 			isa = PBXGroup;
 			children = (
 				E9310E23D4DB0420411AD84E /* Connection.swift */,
+                B10000000000000000000002 /* HostPlatform.swift */,
+                B10000000000000000000004 /* HostRuntime.swift */,
 				E6B9A754529FF5E148279C10 /* ServiceTimerTV.swift */,
 				834915EDD49BA2C8045D59AC /* Info.plist */,
 				A8C84134413120ABBF1B949B /* Assets.xcassets */,
@@ -92,6 +98,7 @@
 				176BEE0935B17D70AE70501C /* Sources */,
 				91BF1C7555EB68D5D1BC3EE6 /* Frameworks */,
 				690065F8B0752249619D1908 /* Resources */,
+                B10000000000000000000005 /* Bundle TV host */,
 			);
 			buildRules = (
 			);
@@ -143,12 +150,18 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+        B10000000000000000000005 /* Bundle TV host */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Bundle TV host"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH\ncd \"$SRCROOT/..\"\nnode tv-host/build.js \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/service-timer-host.js\"\n"; };
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		176BEE0935B17D70AE70501C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				F62D71AA79817203FD6E5411 /* Connection.swift in Sources */,
+                B10000000000000000000001 /* HostPlatform.swift in Sources */,
+                B10000000000000000000003 /* HostRuntime.swift in Sources */,
 				A44FCAF7C614771169F7A1BB /* ServiceTimerTV.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

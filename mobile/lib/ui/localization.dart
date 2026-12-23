@@ -194,6 +194,12 @@ const _korean = <String, String>{
       '저장된 예배가 없습니다. 순서를 가져와 시작하세요.',
   'Untitled service': '제목 없는 예배',
   'Loaded': '불러옴',
+  'Disconnect Planning Center': 'Planning Center 연결 해제',
+  'Disconnect Planning Center?': 'Planning Center 연결을 해제할까요?',
+  'Planning Center disconnected.': 'Planning Center 연결이 해제되었습니다.',
+  'You can keep controlling the loaded timer. Sign in again to import or load another plan.':
+      '불러온 타이머를 계속 조작할 수 있습니다. 다른 순서를 가져오거나 불러오려면 다시 로그인하세요.',
+  'Sign in to Planning Center': 'Planning Center에 로그인',
   'Upcoming plans': '예정된 순서',
   'No new upcoming plans.': '새로 가져올 순서가 없습니다.',
   'The first item will appear paused on the TV, replacing the current countdown.':

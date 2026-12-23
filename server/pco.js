@@ -27,7 +27,7 @@ class PcoError extends Error {
 function authHeaders(apiKey) {
   const headers = {
     Accept: 'application/vnd.api+json',
-    'User-Agent': 'planningcenter-timer-kiosk',
+    'User-Agent': 'planningcenter-timer-kiosk (https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk)',
   };
   if (!apiKey) return headers;
   if (apiKey.includes(':')) {
@@ -205,4 +205,10 @@ async function listItems(plan, type, opts) {
     }));
 }
 
-module.exports = { listItems, PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };
+async function organizationName(opts = {}) {
+  const payload = await pcoFetch('', opts);
+  const row = Array.isArray(payload.data) ? payload.data[0] : payload.data;
+  return typeof row?.attributes?.name === 'string' ? row.attributes.name.slice(0, 120) : null;
+}
+
+module.exports = { organizationName, listItems, PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };

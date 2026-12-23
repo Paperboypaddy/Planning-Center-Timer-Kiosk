@@ -23,6 +23,18 @@ class _Console extends StatelessWidget {
           const SizedBox(height: 24),
           if (context.restricted || c.reconnecting)
             _Restriction(c)
+          else if (c.supportsPcoSignIn && !c.pcoConnected && c.canAdminister)
+            FilledButton.icon(
+              onPressed: c.busy
+                  ? null
+                  : () async {
+                      if (await c.connectPlanningCenter() && context.mounted) {
+                        await _services(context, c);
+                      }
+                    },
+              icon: const Icon(Icons.login_rounded),
+              label: Text(context.tr('Sign in to Planning Center')),
+            )
           else
             FilledButton.icon(
               onPressed: c.busy ? null : () => _services(context, c),
