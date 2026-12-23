@@ -16,6 +16,12 @@ extension _Strings on BuildContext {
 }
 
 const _korean = <String, String>{
+  'Scan the QR on the kiosk screen to create the administrator.': '관리자 계정을 만들려면 키오스크 화면의 QR 코드를 스캔하세요.',
+  'Connect kiosk to Wi-Fi': '키오스크를 Wi-Fi에 연결',
+  'Wi-Fi name': 'Wi-Fi 이름',
+  'Wi-Fi password (optional)': 'Wi-Fi 비밀번호(선택 사항)',
+  'Join the same Wi-Fi on your phone, then reopen the kiosk.': '휴대폰을 같은 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
+  'The setup network will disconnect. Join the new Wi-Fi on your phone, then reopen the kiosk.': '설정용 네트워크의 연결이 끊어집니다. 휴대폰을 새 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
   'Countdown mode': '카운트다운 모드',
   'Full item length': '항목 전체 시간',
   'End item on time': '항목 종료 시간 준수',

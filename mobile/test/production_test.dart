@@ -95,6 +95,8 @@ class ProductionApi implements KioskApi {
         'account': {'username': 'Operator', 'role': role},
       }, null);
     }
+    if (path == 'wifi/handover')
+      return const ApiResult({'accepted': true}, null);
     if (path == 'state') {
       return const ApiResult({
         'services': [
@@ -274,6 +276,47 @@ void main() {
     expect(api.requests.where((r) => r.$3 == 'second-session'), isEmpty);
   });
   test(
+    'Wi-Fi handover stays on the selected admin kiosk and is never saved',
+    () async {
+      final api = ProductionApi()..role = 'admin';
+      final c = TimerController(
+        api,
+        TestDevice(api.one),
+        operatorSettings: OperatorSettings(platform: FakeOperatorPlatform()),
+      );
+      addTearDown(c.dispose);
+      await c.initialize();
+      await c.select(api.one);
+      expect(
+        await c.joinVenueWifi(api.one.id, 'Church', 'fixture-password'),
+        isFalse,
+      );
+      c.setupHotspot = true;
+      expect(
+        await c.joinVenueWifi(api.two.id, 'Church', 'fixture-password'),
+        isFalse,
+      );
+      c.role = 'viewer';
+      expect(
+        await c.joinVenueWifi(api.one.id, 'Church', 'fixture-password'),
+        isFalse,
+      );
+      c.role = 'admin';
+      expect(
+        await c.joinVenueWifi(api.one.id, 'Church', 'fixture-password'),
+        isTrue,
+      );
+      expect(
+        api.requests.singleWhere((r) => r.$2 == 'wifi/handover').$1,
+        api.one.id,
+      );
+      expect(
+        jsonEncode(c.saved.values.map((v) => v.toJson()).toList()),
+        isNot(contains('fixture-password')),
+      );
+    },
+  );
+  test(
     'first-run QR carries a transient setup token only to the pinned TV',
     () async {
       final api = ProductionApi()..needsSetup = true;
@@ -284,6 +327,9 @@ void main() {
       );
       addTearDown(c.dispose);
       await c.initialize();
+      await c.select(api.one);
+      expect(c.page, Page.kiosks);
+      expect(c.message, contains('Scan the QR'));
       final token = List.filled(43, 'A').join();
       final uri = Uri(
         scheme: 'servicetimer',

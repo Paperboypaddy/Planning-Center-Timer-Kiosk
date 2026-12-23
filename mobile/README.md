@@ -23,8 +23,8 @@ Install the debug APK from `build/app/outputs/flutter-apk/app-debug.apk`. Becaus
 ## Test on the local network
 
 1. Start the matching kiosk branch with HTTPS and an accessible public certificate. Enable Avahi `_servicetimer._tcp` on port 443 for automatic discovery. On iOS grant Local Network permission when prompted.
-2. Connect the phone to the kiosk LAN. Choose a discovered kiosk or enter its HTTPS hostname/IP and optional port.
-3. Compare the five pairing symbols with the TV. Confirm before the prompt expires, then use the kiosk account. The first-run flow creates the administrator when necessary.
+2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR**, create the administrator and sign in to Planning Center. A Pi with setup hotspot enabled may first need [Wi-Fi handover](../docs/SETUP.md).
+3. For a configured kiosk choose a discovered device or enter its HTTPS address. Compare the five pairing symbols with the TV and sign in.
 4. Choose or import a Planning Center service. Confirm loading. Verify start/pause, reset, back/next, arbitrary item selection, ±1 minute, schedule following, display preferences, idle and TV identification.
 5. Test loss of Wi-Fi, background/resume, multiple phones, a changed kiosk IP and certificate replacement. Confirm that playback stays on the kiosk and a changed leaf requires a new pairing.
 6. Repeat on a real Android phone and iPhone; simulator LAN and multicast behavior can differ from physical devices.
@@ -52,7 +52,7 @@ adb -s <emulator-id> reverse --remove tcp:18443
 flutter test integration_test/simulator_test.dart -d <ios-simulator-id>
 ```
 
-Stop the synthetic kiosk with Ctrl-C when finished. Restart the fixture before each run to exercise first-run account creation and fresh plan import. The test uses the native Keystore/Keychain and verifies pairing, login, persistence, import, scheduling, playback, display settings, logout and unpairing.
+Stop the synthetic kiosk with Ctrl-C when finished. The fixture creates an administrator on loopback before the test starts. Restart it for fresh pairing and plan import. Run `flutter test tool/computer_contract_test.dart` separately for the first-claim flow against the Node server. The test uses the native Keystore/Keychain and verifies pairing, login, persistence, import, scheduling, playback, display settings, logout and unpairing.
 
 To exercise migration on a disposable Android emulator, install a debug Service Timer APK first and run `python3 tool/seed_legacy_test.py <emulator-id>`. With the synthetic kiosk running and `adb reverse` configured, run `flutter test integration_test/simulator_test.dart -d <emulator-id> --dart-define=VERIFY_LEGACY_MIGRATION=true`. The seed uses only synthetic values and refuses to overwrite an existing nonempty Java store. The Flutter integration runner may uninstall its test app during teardown.
 

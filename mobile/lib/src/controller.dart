@@ -37,6 +37,7 @@ class TimerController extends ChangeNotifier {
   }
   final OperatorSettings operatorSettings;
   final PcoSignIn pcoSignIn;
+  bool setupHotspot = false;
   bool supportsPcoSignIn = false, pcoConnected = false, demoKiosk = false;
   final bool demoMode;
   final bool rehearsalMode;
@@ -465,6 +466,7 @@ class TimerController extends ChangeNotifier {
     timer = null;
     role = 'admin';
     supportsProduction = false;
+    setupHotspot = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
     demoKiosk = false;
@@ -720,6 +722,7 @@ class TimerController extends ChangeNotifier {
     _setupToken = null;
     role = 'admin';
     supportsProduction = false;
+    setupHotspot = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
     demoKiosk = false;
@@ -751,6 +754,13 @@ class TimerController extends ChangeNotifier {
       }
       if (state == null) {
         throw failure ?? const ApiException(502, 'Kiosk unavailable.');
+      }
+      if (state['setupRequired'] == true &&
+          state['setupTokenRequired'] == true) {
+        _reconnectId = null;
+        message =
+            'Scan the QR on the kiosk screen to create the administrator.';
+        return;
       }
       final chosen = selected!;
       verified = true;
@@ -832,7 +842,10 @@ class TimerController extends ChangeNotifier {
     supportsProduction =
         response['capabilities'] is Map &&
         response['capabilities']['productionSuite'] == 1;
+    setupHotspot =
+        response['wifi'] is Map && response['wifi']['setupHotspot'] == true;
     supportsPcoSignIn =
+        canAdminister &&
         response['capabilities'] is Map &&
         response['capabilities']['pcoOAuth'] == 1;
     demoKiosk =
@@ -1221,6 +1234,36 @@ class TimerController extends ChangeNotifier {
     companionEnabled: operatorSettings.companionEnabled,
     liveActivityEnabled: operatorSettings.liveActivityEnabled,
   );
+
+  Future<bool> joinVenueWifi(
+    String kioskId,
+    String ssid,
+    String password,
+  ) async {
+    if (!setupHotspot ||
+        selected?.id != kioskId ||
+        !canAdminister ||
+        _restricted ||
+        demoMode ||
+        page != Page.timer ||
+        reconnecting ||
+        ssid.trim().isEmpty) {
+      return false;
+    }
+    var accepted = false;
+    await _action(() async {
+      final result = await _request(
+        'wifi/handover',
+        body: {'ssid': ssid, 'password': password},
+      );
+      accepted = result['accepted'] == true;
+    });
+    if (accepted && !_disposed && selected?.id == kioskId) {
+      message = 'Join the same Wi-Fi on your phone, then reopen the kiosk.';
+      await findKiosks(keepMessage: true);
+    }
+    return accepted;
+  }
 
   Future<bool> connectPlanningCenter() async {
     if (!supportsPcoSignIn ||
