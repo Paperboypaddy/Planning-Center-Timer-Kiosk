@@ -32,6 +32,19 @@ echo '==> PASS: Nix module and package evaluated on both systems, ARM64 checks b
 # disposable guest. Nix itself stays native, including dependency downloads.
 echo '==> Verifying x86_64 build under emulation'
 apt-get install -y -qq --no-install-recommends qemu-user-static
+# Noble's 8.2 emulator crashed while starting the locked x86_64 Node.
+# Extract just the standalone emulator from a signed Ubuntu archive. Keep
+# the Noble registration and leave the guest's package sources unchanged.
+(
+  cd /var/tmp
+  echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://ports.ubuntu.com/ubuntu-ports resolute universe' > emulator.list
+  opts=(-o Dir::Etc::sourcelist=/var/tmp/emulator.list -o Dir::Etc::sourceparts=-)
+  apt-get "${opts[@]}" update -qq
+  apt-get "${opts[@]}" download qemu-user
+  dpkg-deb -x qemu-user_*_arm64.deb emulator
+  emulator/usr/bin/qemu-x86_64 --version
+  cp emulator/usr/bin/qemu-x86_64 /usr/bin/qemu-x86_64-static
+)
 systemctl restart systemd-binfmt
 grep -q enabled /proc/sys/fs/binfmt_misc/qemu-x86_64
 nix build --no-link --no-write-lock-file -L --option extra-platforms x86_64-linux \
