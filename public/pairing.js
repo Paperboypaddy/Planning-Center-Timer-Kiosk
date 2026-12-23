@@ -25,17 +25,44 @@
   const qrImage = document.createElement('img');
   qrImage.alt = 'Service Timer pairing QR code';
   qrImage.style.cssText = 'width:18vmin;height:18vmin;display:block;margin:auto;image-rendering:pixelated';
+  qrLabel.style.cssText = 'max-width:34vmin;margin:0 auto 1vmin;line-height:1.3';
   qrPanel.append(qrLabel, qrImage);
   document.body.append(qrPanel);
+  const wifi = document.createElement('div');
+  wifi.hidden = true;
+  wifi.style.cssText = 'position:fixed;right:3vw;bottom:3vh;text-align:center;background:#101b27;color:white;padding:1vmin;font:600 1.8vmin system-ui;z-index:901';
+  const wifiLabel = document.createElement('p');
+  const wifiCode = document.createElement('img');
+  wifiCode.alt = 'Join temporary kiosk Wi-Fi';
+  wifiCode.style.cssText = 'width:29vmin;height:29vmin;image-rendering:pixelated';
+  wifi.append(wifiLabel, wifiCode);
+  document.body.append(wifi);
+  let wifiLocator;
   let locator = null, qrHide;
   async function refreshQr() {
     try {
       const response = await fetch('/api/pairing/qr', { cache:'no-store', signal:AbortSignal.timeout(3000) });
       if (!response.ok) throw Error('QR unavailable');
       const data = await response.json();
+      wifi.hidden = !data.wifi;
+      wifiCode.hidden = !data.wifi?.qr;
+      if (data.wifi?.qr && wifiLocator !== data.wifi.qr) {
+        const code = qrcode(0, 'M');
+        code.addData(data.wifi.qr); code.make();
+        wifiCode.src = code.createDataURL(5, 20);
+        wifiLocator = data.wifi.qr;
+      }
+      qrPanel.style.left = data.wifi ? 'auto' : '2vw';
+      qrPanel.style.right = data.wifi ? '12vw' : 'auto';
+      wifi.style.left = '12vw';
+      wifi.style.right = 'auto';
+      wifiLabel.style.cssText = 'max-width:32vmin;margin:0 auto 1vmin;line-height:1.3';
+      wifiLabel.textContent = data.wifi?.switching ? 'Connecting. Rejoin the new Wi-Fi on your phone.'
+        : '1. Use your phone camera to join ' + data.wifi?.ssid;
+      document.body.dataset.hotspot = String(!!data.wifi);
       const idle = location.pathname === '/nowplaying';
-      if (data.locator && (idle || data.visible) && typeof qrcode === 'function') {
-        qrLabel.textContent = data.setupRequired ? 'Open Service Timer on your phone and scan to set up' : 'Scan in Service Timer';
+      if (!data.wifi?.switching && data.locator && (idle || data.visible) && typeof qrcode === 'function') {
+        qrLabel.textContent = data.wifi ? '2. Scan in Service Timer' : data.setupRequired ? 'Open Service Timer on your phone and scan to set up' : 'Scan in Service Timer';
         qrImage.style.width = qrImage.style.height = data.setupRequired ? '34vmin' : '18vmin';
         if (locator !== data.locator) {
           const code = qrcode(0, 'M');
@@ -47,7 +74,7 @@
         clearTimeout(qrHide);
         if (!idle) qrHide = setTimeout(() => { qrPanel.hidden = true; }, data.ttl);
       } else { qrPanel.hidden = true; }
-    } catch { qrPanel.hidden = true; }
+    } catch { qrPanel.hidden = wifi.hidden = true; }
     setTimeout(refreshQr, 2500);
   }
   refreshQr();

@@ -13,8 +13,7 @@
 #   KIOSK_CONFIG_DIR         config + profile dir      (default /var/lib/kiosk)
 #   KIOSK_BROWSER_USER       X session (browser) user  (default kiosk)
 #   KIOSK_CONTROL_USER       control server user       (default kiosk)
-#   KIOSK_PANEL_USER         panel login username      (default kiosk)
-#   KIOSK_PANEL_PASSWORD     panel login password      (default: random)
+#   KIOSK_PI_SETUP           opt in to offline first-run Pi hotspot (1)
 #   KIOSK_TAILSCALE          "yes"/"no" Tailscale      (default: prompt)
 #   KIOSK_TAILSCALE_AUTHKEY  Tailscale auth key        (optional)
 #   KIOSK_SKIP_PACKAGES      "1" skip apt installs     (pre-provisioned boxes)
@@ -36,6 +35,8 @@ if [[ -f "$CONFIG_DIR/.install-env" ]]; then
   set -a; . "$CONFIG_DIR/.install-env"; set +a
 fi
 
+PI_SETUP="${KIOSK_PI_SETUP:-0}"
+case "$PI_SETUP" in 0|1) ;; *) echo "KIOSK_PI_SETUP must be 0 or 1" >&2; exit 1 ;; esac
 PANEL_PORT="${KIOSK_PANEL_PORT:-443}"
 if ! [[ "$PANEL_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( PANEL_PORT > 65535 )); then
   echo "Invalid HTTPS panel port" >&2
@@ -176,7 +177,7 @@ fi
 usermod -aG video "$CONTROL_USER" 2>/dev/null || true
 
 # Persist the install choices so update.sh can reinstall faithfully.
-printf 'KIOSK_BROWSER_USER=%s\nKIOSK_CONTROL_USER=%s\nKIOSK_PANEL_PORT=%s\n' "$BROWSER_USER" "$CONTROL_USER" "$PANEL_PORT" \
+printf 'KIOSK_BROWSER_USER=%s\nKIOSK_CONTROL_USER=%s\nKIOSK_PANEL_PORT=%s\nKIOSK_PI_SETUP=%s\n' "$BROWSER_USER" "$CONTROL_USER" "$PANEL_PORT" "$PI_SETUP" \
   > "$CONFIG_DIR/.install-env"
 chown "$CONTROL_USER":"$CONTROL_USER" "$CONFIG_DIR/.install-env" 2>/dev/null || true
 
@@ -193,7 +194,7 @@ visudo -c >/dev/null 2>&1 && echo "==> sudoers entries for '$CONTROL_USER' valid
 echo "==> Writing systemd units"
 sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@NODE_BIN@|$NODE_BIN|g" \
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" -e "s|@CONTROL_USER@|$CONTROL_USER|g" \
-    -e "s|@PANEL_PORT@|$PANEL_PORT|g" "$SRC_DIR/kiosk/kiosk-control.service" > /etc/systemd/system/kiosk-control.service
+    -e "s|@PI_SETUP@|$PI_SETUP|g" -e "s|@PANEL_PORT@|$PANEL_PORT|g" "$SRC_DIR/kiosk/kiosk-control.service" > /etc/systemd/system/kiosk-control.service
 
 sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
     -e "s|@BROWSER_USER@|$BROWSER_USER|g" \

@@ -58,7 +58,7 @@ function hardware() {
 
 function runNmcli(args, timeoutMs = 20000) {
   return new Promise((resolve) => {
-    execFile('nmcli', args, { timeout: timeoutMs }, (err, stdout, stderr) => {
+    execFile('nmcli', args, { timeout: timeoutMs, env: { ...process.env, LC_ALL: 'C' } }, (err, stdout, stderr) => {
       if (err) return resolve({ ok: false, error: (stderr || err.message || '').trim() || err.message });
       resolve({ ok: true, out: stdout });
     });
@@ -147,4 +147,4 @@ async function status({ signal } = {}) {
   return { supported: true, connectedSsid };
 }
 
-module.exports = { connectNetwork, hardware, isAvailable, listNetworks, parseFields, sanitizeError, status };
+module.exports = { nmcli: runNmcli, connectNetwork, hardware, isAvailable, listNetworks, parseFields, sanitizeError, status };

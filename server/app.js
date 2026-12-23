@@ -48,7 +48,12 @@ const wifiModule = require('./wifi');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
-function createApp({ updatePlatform = process.platform, spawnUpdater = spawn, setupOptions = {}, config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false, rebootFn = null, version = require('../package.json').version }) {
+function createApp({
+  config, kiosk, configPath, idleUrl, logger = console,
+  cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false,
+  rebootFn = null, version = require('../package.json').version,
+  updatePlatform = process.platform, spawnUpdater = spawn, piOptions = {}, setupOptions = {},
+}) {
   kiosk.idleUrl = idleUrl || `http://127.0.0.1:3001/nowplaying`;
   const authScope = crypto.randomUUID();
   config.operators ||= [];
@@ -80,6 +85,7 @@ function createApp({ updatePlatform = process.platform, spawnUpdater = spawn, se
     syncKiosk();
   });
 
+  const pi = require('./pi-setup').piSetup({ wifi, configPath, claimed: adminConfigured, ...piOptions });
   let organization = null;
   function state() {
     return {
@@ -98,7 +104,7 @@ function createApp({ updatePlatform = process.platform, spawnUpdater = spawn, se
       tv: { available: cec.isAvailable(), autoOn: config.tv.autoOn, leadMinutes: config.tv.leadMinutes },
       reboot: { cron: config.reboot.cron },
       platform: { os: process.platform },
-      wifi: { supported: wifi.isAvailable() },
+      wifi: { supported: wifi.isAvailable(), ...(pi.active() && { setupHotspot: true }) },
       adminConfigured: adminConfigured(),
       version,
       capabilities: { pcoOAuth: legacyKey() ? 0 : 1, productionSuite: 1, exactDuration: true, roles: true, hold: true, cues: true, history: true, planPreview: true },
@@ -147,7 +153,7 @@ function createApp({ updatePlatform = process.platform, spawnUpdater = spawn, se
   const setup = computerSetup({ ...setupOptions, configPath,
     admin: { configured: adminConfigured, create: saveAdmin } });
   const pcoApiKey = async () => legacyKey() || await setup.credential();
-  const pairing = require('./pairing').mountPairing(app, { setup, now: setupOptions.now });
+  const pairing = require('./pairing').mountPairing(app, { setup, pi, now: setupOptions.now });
   const displays = require('./native-display').nativeDisplays(app, { config, persist, pairing, snapshot: () => timer.displaySnapshot() });
 
   // --- Authentication (cookie sessions; first-run admin setup) ---
@@ -665,6 +671,16 @@ function createApp({ updatePlatform = process.platform, spawnUpdater = spawn, se
     }
   });
 
+  app.post('/api/wifi/handover', (req, res) => {
+    const { ssid, password = '' } = req.body || {};
+    if (typeof ssid !== 'string' || !ssid.trim() || Buffer.byteLength(ssid) > 32 ||
+        typeof password !== 'string' || password.length > 128 || /[\0\r\n]/.test(ssid + password))
+      return res.status(400).json({ error: 'Enter a valid Wi-Fi name and password.' });
+    if (!adminConfigured() || !pi.handover(ssid, password))
+      return res.status(409).json({ error: 'The setup hotspot is unavailable or busy.' });
+    res.status(202).json({ accepted: true });
+  });
+
   app.post('/api/wifi/connect', async (req, res) => {
     try {
       const body = req.body || {};
@@ -696,7 +712,7 @@ function createApp({ updatePlatform = process.platform, spawnUpdater = spawn, se
     scheduler.start();
   }
 
-  return { app, kiosk, config, scheduler };
+  return { app, kiosk, config, scheduler, pi };
 }
 
 function renderNowPlaying() {
@@ -725,6 +741,9 @@ function renderNowPlaying() {
   #sub { margin-top: 3vmin; font-size: 4vmin; color: #7d8590; }
   body[data-setup="true"] main { margin-left: 44vmin; max-width: 50vw; }
   body[data-setup="true"] #name { font-size: 7vmin; }
+  body[data-hotspot="true"] main { margin: 0 auto 43vmin; max-width: 80vw; }
+  body[data-hotspot="true"] #name { font-size: 6vmin; }
+  body[data-hotspot="true"] #sub { font-size: 3vmin; }
   body[data-active="true"] #name { color: #f0883e; }
 </style>
 </head>
@@ -744,7 +763,10 @@ function renderNowPlaying() {
         var name = document.getElementById('name');
         var sub = document.getElementById('sub');
         document.body.dataset.setup = String(!s.adminConfigured);
-        if (!s.adminConfigured) {
+        if (s.wifi.setupHotspot) {
+          name.textContent = 'Connect the kiosk to Wi-Fi';
+          sub.textContent = 'Join the temporary network, then enter your venue Wi-Fi details in Service Timer.';
+        } else if (!s.adminConfigured) {
           name.textContent = 'Set up Service Timer';
           sub.textContent = 'Get the app on the App Store or Google Play. Join the same network and scan the QR code in the app.';
           document.body.dataset.active = 'false';

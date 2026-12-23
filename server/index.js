@@ -33,7 +33,8 @@ const kiosk = new KioskDriver({
   idleUrl: `http://127.0.0.1:${PORT}/nowplaying`,
 });
 
-const { app } = createApp({
+const { app, pi } = createApp({
+  piOptions: { enabled: process.env.KIOSK_PI_SETUP === '1' },
   config,
   kiosk,
   configPath: CONFIG_PATH,
@@ -44,6 +45,9 @@ const { app } = createApp({
 });
 
 if (!NATIVE_ONLY) kiosk.start();
+if (process.env.KIOSK_PI_SETUP === '1') {
+  setTimeout(() => pi.start().catch(() => console.warn('[setup] Wi-Fi setup unavailable')), 30000).unref();
+}
 
 if (TLS) {
   if (!CERT_FILE || !KEY_FILE) {

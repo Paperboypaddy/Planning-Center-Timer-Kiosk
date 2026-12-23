@@ -13,7 +13,7 @@ function symbols(cert, nonce) {
   return Array.from(hash.subarray(0, 5), byte => pool.splice(byte % pool.length, 1)[0]).join(' ');
 }
 
-function mountPairing(app, { now = Date.now, file, setup } = {}) {
+function mountPairing(app, { now = Date.now, file, setup, pi } = {}) {
   let current = null;
   let nextAllowed = 0;
   let qrUntil = 0;
@@ -83,7 +83,7 @@ function mountPairing(app, { now = Date.now, file, setup } = {}) {
   }
   app.get('/api/pairing/qr', (req, res) => {
     if (!local(req)) return res.sendStatus(403);
-    res.json(qr(true));
+    res.json({ ...qr(true), ...(pi?.screen() && { wifi: pi.screen() }) });
   });
 
   app.post('/api/pairing/finish', (req, res) => {

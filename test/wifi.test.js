@@ -138,3 +138,50 @@ test('unsupported devices report wifi.supported false and reject connects', asyn
     await ctx.close();
   }
 });
+
+test('Pi first-run hotspot skips wired or configured kiosks, retries failed handover and forgets secrets', async t => {
+  const { piSetup } = require('../server/pi-setup');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-setup-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const configPath = path.join(dir, 'config.json');
+  let claimed = false, wired = true, next, success = false, created = 0;
+  const wifi = fakeWifi({
+    nmcli: async args => {
+      if (args.includes('status')) return { ok: true, out: wired ? 'ethernet:connected:Wired\nwifi:disconnected:' : 'wifi:disconnected:' };
+      if (args.includes('hotspot')) created++;
+      return { ok: true };
+    },
+    connectNetwork: async (ssid, password) => {
+      assert.equal(ssid, 'Venue');
+      assert.equal(password, 'synthetic-password');
+      return { ok: success };
+    },
+  });
+  const options = { wifi, configPath, claimed: () => claimed, delay: task => { next = task; } };
+  const pi = piSetup({ ...options, enabled: true });
+  await pi.start();
+  assert.equal(pi.screen(), null);
+  wired = false;
+  await piSetup(options).start();
+  assert.equal(created, 0);
+  await pi.start();
+  const original = pi.screen().qr;
+  assert.match(original, /^WIFI:T:WPA;S:ServiceTimer-/);
+  assert.equal(fs.readFileSync(configPath + '.wifi-pending', 'utf8'), 'pending\n');
+  claimed = true;
+  assert.ok(pi.handover('Venue', 'synthetic-password'));
+  assert.deepEqual(pi.screen(), { switching: true });
+  assert.equal(pi.handover('Venue', 'duplicate'), false);
+  await next();
+  assert.notEqual(pi.screen().qr, original);
+  const resumed = piSetup({ ...options, enabled: true });
+  await resumed.start();
+  assert.ok(resumed.active());
+  success = true;
+  assert.ok(resumed.handover('Venue', 'synthetic-password'));
+  await next();
+  assert.equal(resumed.active(), false);
+  assert.equal(fs.existsSync(configPath + '.wifi-pending'), false);
+  await resumed.start();
+  assert.equal(resumed.screen(), null);
+});
