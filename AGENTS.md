@@ -200,3 +200,9 @@ and `test/auth-api.test.js`. Add tests with new routes/features.
 | **NixOS** | `nix/` module `services.planningcenter-timer-kiosk` — pin a release tag, `nixos-rebuild switch`. |
 | **Windows** | `installer/windows/build-windows.ps1` — bundles into `app/`, electron-builder portable exe, Inno Setup wrapper. |
 | **macOS** | `kiosk/install-macos.sh` — Homebrew Node/Caddy + launchd + panel app. |
+
+## Unattended work and owner decisions
+
+Work independently within authorized scope. Reuse prior decisions, investigate missing facts, choose sensible reversible defaults and resolve routine failures without prompting. Ask only when essential information, a material choice or required permission genuinely needs the owner. Continue independent work while waiting. Pass this rule to subagents and handoffs.
+
+Route all necessary owner questions and approval requests through **Adminifender Inbox**. Use the authenticated project route in `/Volumes/Ugreen/Adminifender/docs/PRODUCER-HANDOFF.md` on the owner’s Mac. Include the decision, recommended option and impact. Combine related questions and exclude secrets and private data. Use the actual project and track the original request through its receipt. If routing is unavailable, retain the pending decision and retry safely. Never duplicate a request or infer consent from silence. Honor required platform permission checks separately.
