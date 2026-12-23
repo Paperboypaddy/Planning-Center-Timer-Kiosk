@@ -8,6 +8,25 @@ const { createApp } = require('../../server/app');
 const { loadConfig } = require('../../server/config');
 const { startMockPco } = require('../../test/helpers/mock-pco');
 
+function tvAdapter(dir, cert) {
+  const { tvFixture } = require('../../test/helpers/tv-fixture');
+  const runtime = tvFixture(dir, new (require('node:crypto').X509Certificate)(cert).raw).boot();
+  const app = require('express')();
+  app.use(require('express').json());
+  app.use(async (req, res) => {
+    try {
+      const raw = JSON.stringify({ method: req.method, path: req.path, query: req.query,
+        headers: req.headers, body: req.body, peer: 'fixture-phone' });
+      const result = JSON.parse(await runtime.serviceTimerDispatch(raw));
+      res.status(result.status).set(result.headers).json(result.body);
+    } catch { res.sendStatus(500); }
+  });
+  const screen = require('express')();
+  screen.get('/api/pairing/qr', (_, res) =>
+    res.json(JSON.parse(runtime.serviceTimerDisplay(JSON.stringify(['https://tv.local:8443'])))));
+  return { app, screen };
+}
+
 async function run() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timer-cross-client-'));
   const configPath = path.join(dir, 'config.json');
@@ -35,11 +54,12 @@ async function run() {
     } },
   });
   await pi.start();
+  const tv = process.argv.includes('--tv') ? tvAdapter(dir, fs.readFileSync(fixture('cert'))) : null;
   const phone = https.createServer({ cert: fs.readFileSync(fixture('cert')), key: fs.readFileSync(fixture('key')) },
-    (req, res) => { req.headers['x-forwarded-for'] = '192.0.2.33'; app(req, res); });
+    tv?.app || ((req, res) => { req.headers['x-forwarded-for'] = '192.0.2.33'; app(req, res); }));
   phone.listen(0, '127.0.0.1');
   await once(phone, 'listening');
-  const display = app.listen(0, '127.0.0.1');
+  const display = (tv?.screen || app).listen(0, '127.0.0.1');
   await once(display, 'listening');
   // Pass only loopback ports to the test. The locator stays on the display connection.
   console.log(JSON.stringify({ display: display.address().port, phone: phone.address().port }));
