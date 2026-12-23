@@ -23,6 +23,7 @@ function createScheduler({
   pco,
   cec,
   apiKey,
+  maintainCredentials = () => {},
   logger = console,
   rebootFn = null,
   intervalMs = 60000,
@@ -64,7 +65,7 @@ function createScheduler({
   // cached for cacheMs to limit PCO API calls.
   async function nextServiceTime() {
     if (Date.now() - nextTimeCache.at < cacheMs) return nextTimeCache.value;
-    const key = apiKey();
+    const key = await apiKey();
     let next = null;
     if (key) {
       const nowMs = Date.now();
@@ -104,7 +105,7 @@ function createScheduler({
 
   async function checkAutoOn() {
     if (!config.tv || !config.tv.autoOn) return;
-    if (!apiKey()) return; // can't know service times without the API
+    if (!await apiKey()) return;
     const nowMs = Date.now();
     const next = await nextServiceTime();
     if (!next) return;
@@ -129,6 +130,7 @@ function createScheduler({
       logger.warn(`[scheduler] reboot check failed: ${err.message}`);
     }
     try {
+      await maintainCredentials();
       await checkAutoOn();
     } catch (err) {
       logger.warn(`[scheduler] auto-on check failed: ${err.message}`);

@@ -13,7 +13,7 @@ function symbols(cert, nonce) {
   return Array.from(hash.subarray(0, 5), byte => pool.splice(byte % pool.length, 1)[0]).join(' ');
 }
 
-function mountPairing(app, { now = Date.now, file } = {}) {
+function mountPairing(app, { now = Date.now, file, setup } = {}) {
   let current = null;
   let nextAllowed = 0;
   let qrUntil = 0;
@@ -56,9 +56,9 @@ function mountPairing(app, { now = Date.now, file } = {}) {
     res.json(display());
   });
 
-  // The QR code is a locator and public certificate identifier, never a session.
-  // The phone still checks the certificate and the fresh TV symbols as usual.
-  function qr() {
+  // Only the loopback screen can request a first-claim token. Enrolled displays
+  // always receive a public locator, even before initial setup.
+  function qr(firstRun = false) {
     try {
       const cert = new crypto.X509Certificate(fs.readFileSync(file || process.env.KIOSK_CERT || '/etc/caddy/kiosk-cert.pem'));
       const fingerprint = crypto.createHash('sha256').update(cert.raw).digest('base64');
@@ -69,6 +69,10 @@ function mountPairing(app, { now = Date.now, file } = {}) {
       if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(hostname)) hosts.unshift(hostname.endsWith('.local') || hostname.includes('.') ? hostname : hostname + '.local');
       const addresses = [...new Set(hosts)].slice(0, 5).map(host => `https://${host}:${port}`);
       if (!addresses.length) return { visible: false };
+      if (firstRun && setup) {
+        const claim = setup.setupQr(addresses, fingerprint);
+        if (claim) return { locator: claim.locator, setupRequired: true, visible: true, ttl: claim.expiresAt - now() };
+      }
       const locator = new URL('servicetimer://pair');
       for (const address of addresses) locator.searchParams.append('address', address);
       locator.searchParams.set('id', fingerprint);
@@ -79,7 +83,7 @@ function mountPairing(app, { now = Date.now, file } = {}) {
   }
   app.get('/api/pairing/qr', (req, res) => {
     if (!local(req)) return res.sendStatus(403);
-    res.json(qr());
+    res.json(qr(true));
   });
 
   app.post('/api/pairing/finish', (req, res) => {

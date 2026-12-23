@@ -69,7 +69,8 @@ async function fixture(t) {
 test('server enforces account roles, revokes changed roles and attributes timer operations', async t => {
   const f = await fixture(t);
   const { admin, operator, viewer, local } = await f.boot();
-  assert.equal((await admin('auth/setup','POST',{ username:'admin', password:'synthetic-admin' })).status,200);
+  const setupToken = new URL((await local('pairing/qr')).data.locator).searchParams.get('setupToken');
+  assert.equal((await admin('auth/setup','POST',{ setupToken, username:'admin', password:'synthetic-admin' })).status,200);
   for (const role of ['operator','viewer']) assert.equal((await admin('operators','POST',{ username:role, password:'synthetic-'+role, role })).status,200);
   const accounts = await admin('operators');
   assert.equal(accounts.data.accounts.length,3);

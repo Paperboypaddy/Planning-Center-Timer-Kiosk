@@ -70,7 +70,11 @@
       authState = { authenticated: false, setupRequired: false };
     }
     if (authState.authenticated) showPanel();
-    else if (authState.setupRequired) showAuth('setup');
+    else if (authState.setupTokenRequired) {
+      showAuth('login');
+      authHint.textContent = 'First, scan the kiosk screen with the Service Timer app and create your administrator account. Then sign in here.';
+      authState.setupRequired = false;
+    } else if (authState.setupRequired) showAuth('setup');
     else showAuth('login');
   }
 
@@ -647,7 +651,9 @@
     pcoUnconfigured.classList.toggle('hidden', configured);
     pcoImport.classList.toggle('hidden', !configured);
     if (configured) {
-      pcoStatusLine.textContent = state.pco.viaEnv
+      pcoStatusLine.textContent = state.pco.oauth
+        ? 'Signed in through Service Timer. Manage the connection on your phone.'
+        : state.pco.viaEnv
         ? 'Connected (key from KIOSK_PCO_API_KEY).'
         : 'Connected (key stored on this device).';
       pcoStatusLine.className = 'msg ok';

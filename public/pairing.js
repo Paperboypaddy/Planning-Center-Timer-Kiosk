@@ -35,6 +35,8 @@
       const data = await response.json();
       const idle = location.pathname === '/nowplaying';
       if (data.locator && (idle || data.visible) && typeof qrcode === 'function') {
+        qrLabel.textContent = data.setupRequired ? 'Open Service Timer on your phone and scan to set up' : 'Scan in Service Timer';
+        qrImage.style.width = qrImage.style.height = data.setupRequired ? '34vmin' : '18vmin';
         if (locator !== data.locator) {
           const code = qrcode(0, 'M');
           code.addData(data.locator); code.make();

@@ -40,7 +40,8 @@ test('native display enrollment, scope, timer synchronization, pairing, restart 
     kiosk.navigate = async () => { throw Error('No browser display'); };
     const { app } = createApp({ config, configPath, kiosk, nativeOnly });
     const server = https.createServer({ cert, key:fs.readFileSync(keyFile) }, (req,res) => {
-      req.headers['x-forwarded-for'] = '192.0.2.12'; app(req,res);
+      if (req.url !== '/api/pairing/qr') req.headers['x-forwarded-for'] = '192.0.2.12';
+      app(req,res);
     }).listen(0,'127.0.0.1');
     servers.push(server); await once(server,'listening');
     return (route, { method='GET', body, cookie, token } = {}) => new Promise((resolve,reject) => {
@@ -54,7 +55,8 @@ test('native display enrollment, scope, timer synchronization, pairing, restart 
     });
   }
   let request = await boot(initial);
-  const owner = await request('auth/setup',{ method:'POST', body:{ username:'owner',password:'synthetic-password' } });
+  const setupToken = new URL((await request('pairing/qr')).data.locator).searchParams.get('setupToken');
+  const owner = await request('auth/setup',{ method:'POST', body:{ setupToken, username:'owner',password:'synthetic-password' } });
   let cookie = owner.cookie;
   const admin = (route,body) => request(route,{ ...(body ? { method:'POST', body } : {}), cookie });
   const enroll = await admin('displays/enroll',{ name:'Auditorium' });

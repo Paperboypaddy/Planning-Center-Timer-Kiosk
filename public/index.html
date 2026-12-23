@@ -67,7 +67,7 @@
     <div class="section-head">
       <h2>Planning Center import</h2>
     </div>
-    <p class="hint">Optionally connect your Planning Center account to pull upcoming services straight into the list. The API key is stored in the config file on this device (or use the <code>KIOSK_PCO_API_KEY</code> env var).</p>
+    <p class="hint">Sign in from the Service Timer phone app to import upcoming services. You can also use an API key. The API key is stored in the config file on this device (or use the <code>KIOSK_PCO_API_KEY</code> env var).</p>
     <div id="pco-unconfigured">
       <label for="pco-key">API key <em>(personal access token, or <code>app_id:secret</code>)</em></label>
       <input id="pco-key" type="password" placeholder="paste your Planning Center API key" autocomplete="off">
@@ -108,7 +108,7 @@
       <label class="check">
         <input type="checkbox" id="tv-auto-on"> Auto-on before services
       </label>
-      <p class="hint">Turns the TV on before the next service or rehearsal time of any saved service (needs the Planning Center API key).</p>
+      <p class="hint">Turns the TV on before the next service or rehearsal time of any saved service (requires a Planning Center connection).</p>
       <label for="tv-lead">Turn on this many minutes before</label>
       <input id="tv-lead" type="number" min="0" max="600" inputmode="numeric">
       <div class="settings-actions">

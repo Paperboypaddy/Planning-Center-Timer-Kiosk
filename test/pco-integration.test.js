@@ -49,7 +49,7 @@ test('PCO import flow: status, key save, plans, import with dedupe, clear', asyn
   try {
     // Not configured yet
     let r = await ctx.send('/api/pco/status', 'GET');
-    assert.deepEqual(r.body, { configured: false, viaEnv: false });
+    assert.deepEqual(r.body, { configured: false, connected: false, oauthSupported: true, signInRequired: true, viaEnv: false });
 
     // Save the key; verify it persists and is NOT leaked through /api/state
     r = await ctx.send('/api/pco/config', 'PUT', { apiKey: 'pat-abc123' });

@@ -44,6 +44,13 @@ async function main() {
     cec: { isAvailable: () => false }, wifi: { isAvailable: () => false } });
   const display = app.listen(0, '127.0.0.1');
   await once(display, 'listening');
+  // Preconfigure only this isolated fixture for the existing second-phone
+  // emoji pairing scenario. Fresh QR setup has its own contract tests.
+  const created = await fetch(`http://127.0.0.1:${display.address().port}/api/auth/setup`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'simulator-admin', password: 'synthetic-password' }),
+  });
+  if (!created.ok) throw Error('Synthetic account setup failed');
   // The display reads the pairing sequence as it would on a local kiosk.
   const ticker = setInterval(() => fetch(`http://127.0.0.1:${display.address().port}/api/pairing/display`).catch(() => {}), 100);
   const server = https.createServer({ cert: fs.readFileSync(process.env.KIOSK_CERT), key: fs.readFileSync(fixture('kiosk1-key.pem')) }, (req, res) => {

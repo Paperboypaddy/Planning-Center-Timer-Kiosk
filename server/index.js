@@ -37,6 +37,7 @@ const { app } = createApp({
   config,
   kiosk,
   configPath: CONFIG_PATH,
+  setupOptions: process.versions.electron ? { safeStorage: require('electron').safeStorage } : {},
   idleUrl: `http://127.0.0.1:${PORT}/nowplaying`,
   runScheduler: true,
   nativeOnly: NATIVE_ONLY,

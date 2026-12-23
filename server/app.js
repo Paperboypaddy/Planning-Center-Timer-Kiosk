@@ -1,5 +1,7 @@
 'use strict';
 
+const { computerSetup, route } = require('./computer-setup');
+const { SetupError, validPassword } = require('./kiosk-setup');
 const crypto = require('crypto');
 const path = require('path');
 
@@ -7,7 +9,7 @@ const express = require('express');
 const { spawn } = require('child_process');
 
 const { saveConfig } = require('./config');
-const { listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId, PcoError } = require('./pco');
+const { organizationName, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId, PcoError } = require('./pco');
 const { DISPLAY_TYPES, THEMES, COUNTDOWN_MODES } = require('./kiosk');
 const { CronExpressionParser } = require('cron-parser');
 const {
@@ -46,7 +48,7 @@ const wifiModule = require('./wifi');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
-function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false, rebootFn = null, version = require('../package.json').version }) {
+function createApp({ setupOptions = {}, config, kiosk, configPath, idleUrl, logger = console, cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false, rebootFn = null, version = require('../package.json').version }) {
   kiosk.idleUrl = idleUrl || `http://127.0.0.1:3001/nowplaying`;
   const authScope = crypto.randomUUID();
   config.operators ||= [];
@@ -78,13 +80,15 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     syncKiosk();
   });
 
+  let organization = null;
   function state() {
     return {
       urlTemplate: config.urlTemplate,
       activeServiceId: timer.active() ? config.activeServiceId : null,
       services: config.services,
       kiosk: { connected: kiosk.connected || displays.connected(), idleUrl: kiosk.idleUrl },
-      pco: { configured: !!pcoApiKey(), viaEnv: !!process.env.KIOSK_PCO_API_KEY },
+      pco: { configured: !!legacyKey() || setup.connected(), viaEnv: !!process.env.KIOSK_PCO_API_KEY,
+        ...(!legacyKey() && setup.connected() && { oauth: true, organization }) },
       displayTypes: DISPLAY_TYPES,
       themes: THEMES,
       countdownModes: COUNTDOWN_MODES,
@@ -97,7 +101,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       wifi: { supported: wifi.isAvailable() },
       adminConfigured: adminConfigured(),
       version,
-      capabilities: { productionSuite: 1, exactDuration: true, roles: true, hold: true, cues: true, history: true, planPreview: true },
+      capabilities: { pcoOAuth: legacyKey() ? 0 : 1, productionSuite: 1, exactDuration: true, roles: true, hold: true, cues: true, history: true, planPreview: true },
       updatePrereleases: config.update.includePrereleases,
       canApplyUpdate: canApplyUpdate(),
     };
@@ -108,7 +112,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   }
 
   // Effective PCO credentials: env var wins, then the GUI-saved config value.
-  function pcoApiKey() {
+  function legacyKey() {
     return process.env.KIOSK_PCO_API_KEY || (config.pco && config.pco.apiKey) || '';
   }
 
@@ -130,13 +134,27 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   app.use(express.json());
   app.use(express.static(PUBLIC_DIR));
 
-  const pairing = require('./pairing').mountPairing(app);
+  async function saveAdmin(username, password) {
+    const passwordHash = await hashPassword(password);
+    if (adminConfigured()) throw new SetupError(409, 'An admin account already exists.');
+    const previous = config.admin;
+    config.admin = { username, passwordHash };
+    if (!persist()) {
+      config.admin = previous;
+      throw new SetupError(500, 'Failed to save config.');
+    }
+  }
+  const setup = computerSetup({ ...setupOptions, configPath,
+    admin: { configured: adminConfigured, create: saveAdmin } });
+  const pcoApiKey = async () => legacyKey() || await setup.credential();
+  const pairing = require('./pairing').mountPairing(app, { setup, now: setupOptions.now });
   const displays = require('./native-display').nativeDisplays(app, { config, persist, pairing, snapshot: () => timer.displaySnapshot() });
 
   // --- Authentication (cookie sessions; first-run admin setup) ---
   app.get('/api/auth/status', (req, res) => {
     const session = sessionFor(req);
     res.json({ authenticated: !!session, setupRequired: !adminConfigured(),
+      ...(!adminConfigured() && !isLoopback(clientAddress(req)) && { setupTokenRequired: true }),
       ...(session && { account: publicAccount(session) }) });
   });
 
@@ -154,14 +172,13 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     const username = typeof body.username === 'string' ? body.username.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!username || username.length > 80) return res.status(400).json({ error: 'username must be between 1 and 80 characters' });
-    if (password.length < 8) return res.status(400).json({ error: 'password must be at least 8 characters' });
-    const passwordHash = await hashPassword(password);
-    if (adminConfigured()) return res.status(400).json({ error: 'an admin account already exists' });
-    const previous = config.admin;
-    config.admin = { username, passwordHash };
-    if (!persist()) {
-      config.admin = previous;
-      return res.status(500).json({ error: 'failed to save config' });
+    if (!validPassword(password)) return res.status(400).json({ error: 'Use at least 8 characters and at most 72 UTF-8 bytes.' });
+    try {
+      if (isLoopback(ip)) await saveAdmin(username, password);
+      else await setup.createAdmin({ username, password, setupToken: body.setupToken });
+    } catch (err) {
+      if (err instanceof SetupError) return res.status(err.status).json({ error: err.message });
+      return res.status(500).json({ error: 'Could not create administrator.' });
     }
     clearLoginFailures(ip);
     setSessionCookie(res, createSession(username, { role: 'admin', scope: authScope }), requestIsSecure(req));
@@ -457,9 +474,9 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
     config.services.push(service);
     if (!persist()) return res.status(500).json({ error: 'failed to save config' });
     // Backfill the service type id (needed for the auto-on scheduler) in the
-    // background; only works when a PCO API key is configured.
-    if (pcoApiKey()) {
-      resolveServiceTypeId(service.serviceId, { apiKey: pcoApiKey() })
+    // background when a Planning Center credential is configured.
+    pcoApiKey()
+        .then(apiKey => apiKey && resolveServiceTypeId(service.serviceId, { apiKey }))
         .then((st) => {
           if (st && !service.serviceTypeId) {
             service.serviceTypeId = st;
@@ -467,7 +484,6 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
           }
         })
         .catch(() => {});
-    }
     res.status(201).json({ service });
   });
 
@@ -525,21 +541,50 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
   // --- Optional Planning Center API integration (read-only) ---
 
   // Never returns the key itself; only whether one is configured.
-  app.get('/api/pco/status', (req, res) => {
-    res.json({ configured: !!pcoApiKey(), viaEnv: !!process.env.KIOSK_PCO_API_KEY });
+  async function pcoStatus() {
+    if (legacyKey()) return { configured: true, viaEnv: !!process.env.KIOSK_PCO_API_KEY };
+    return { ...await setup.status(), viaEnv: false };
+  }
+  function requireOAuth() {
+    if (!adminConfigured()) throw new SetupError(409, 'Create the administrator first.');
+    if (legacyKey()) throw new SetupError(409, 'Remove the configured API key before signing in.');
+  }
+  app.get('/api/pco/status', route(pcoStatus));
+  app.post('/api/pco/oauth/start', route(req => {
+    requireOAuth();
+    return setup.start(req.actor);
+  }));
+  app.post('/api/pco/oauth/finish', route(async req => {
+    requireOAuth();
+    await setup.finish(req.actor, req.body);
+    organization = null;
+    try {
+      organization = await organizationName({ apiKey: await setup.credential(), signal: AbortSignal.timeout(5000) });
+    } catch { /* Organization name is optional for Services accounts. */ }
+    return pcoStatus();
+  }));
+  const disconnect = route(async req => {
+    await setup.disconnect(req.actor);
+    organization = null;
+    return pcoStatus();
   });
+  app.delete('/api/pco/oauth', disconnect);
+  app.post('/api/pco/oauth/disconnect', disconnect);
 
   // Save/clear the API key in the config file (empty string clears it).
   app.put('/api/pco/config', (req, res) => {
     const apiKey = typeof (req.body || {}).apiKey === 'string' ? req.body.apiKey.trim() : '';
+    if (apiKey && setup.connected()) return res.status(409).json({ error: 'Disconnect Planning Center on the phone first.' });
     config.pco.apiKey = apiKey || null;
     if (!persist()) return res.status(500).json({ error: 'failed to save config' });
-    res.json({ configured: !!pcoApiKey(), viaEnv: !!process.env.KIOSK_PCO_API_KEY });
+    res.json({ configured: !!legacyKey() || setup.connected(), viaEnv: !!process.env.KIOSK_PCO_API_KEY });
   });
 
   app.get('/api/pco/plans', async (req, res) => {
-    const apiKey = pcoApiKey();
-    if (!apiKey) return res.status(400).json({ error: 'no Planning Center API key configured' });
+    let apiKey;
+    try { apiKey = await pcoApiKey(); }
+    catch { return res.status(502).json({ error: 'Planning Center refresh failed. Try again.' }); }
+    if (!apiKey) return res.status(400).json({ error: 'Sign in to Planning Center or configure an API key.' });
     try {
       const existing = new Set(config.services.map((s) => s.serviceId));
       const groups = await listPlanGroups({ apiKey, signal: req.signal });
@@ -556,8 +601,10 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
 
   // Add selected plans to the service list (dedupes by PCO plan id).
   app.post('/api/pco/import', async (req, res) => {
-    const apiKey = pcoApiKey();
-    if (!apiKey) return res.status(400).json({ error: 'no Planning Center API key configured' });
+    let apiKey;
+    try { apiKey = await pcoApiKey(); }
+    catch { return res.status(502).json({ error: 'Planning Center refresh failed. Try again.' }); }
+    if (!apiKey) return res.status(400).json({ error: 'Sign in to Planning Center or configure an API key.' });
     const planIds = Array.isArray((req.body || {}).planIds) ? (req.body.planIds || []).map(String) : [];
     if (!planIds.length) return res.status(400).json({ error: 'planIds is required' });
     try {
@@ -642,6 +689,7 @@ function createApp({ config, kiosk, configPath, idleUrl, logger = console, cec =
       pco: { listPlanTimes, resolveServiceTypeId },
       cec,
       apiKey: pcoApiKey,
+      maintainCredentials: () => setup.connected() && !legacyKey() && setup.credential(),
       logger,
       rebootFn,
     });
@@ -675,6 +723,8 @@ function renderNowPlaying() {
   .label { font-size: 3vmin; letter-spacing: 0.35em; text-transform: uppercase; color: #7d8590; margin-bottom: 3vmin; }
   #name { font-size: 11vmin; line-height: 1.15; font-weight: 700; color: #f0f6fc; }
   #sub { margin-top: 3vmin; font-size: 4vmin; color: #7d8590; }
+  body[data-setup="true"] main { margin-left: 44vmin; max-width: 50vw; }
+  body[data-setup="true"] #name { font-size: 7vmin; }
   body[data-active="true"] #name { color: #f0883e; }
 </style>
 </head>
@@ -693,13 +743,20 @@ function renderNowPlaying() {
         const active = s.services.find(function (x) { return x.id === s.activeServiceId; });
         var name = document.getElementById('name');
         var sub = document.getElementById('sub');
-        if (active) {
+        document.body.dataset.setup = String(!s.adminConfigured);
+        if (!s.adminConfigured) {
+          name.textContent = 'Set up Service Timer';
+          sub.textContent = 'Get the app on the App Store or Google Play. Join the same network and scan the QR code in the app.';
+          document.body.dataset.active = 'false';
+        } else if (active) {
           name.textContent = active.name;
           sub.textContent = 'Selected from the control panel \u2014 switch anytime.';
           document.body.dataset.active = 'true';
         } else {
           name.textContent = 'Waiting for a service selection\u2026';
-          sub.textContent = '';
+          sub.textContent = s.pco.configured
+            ? [s.pco.organization, 'Connected. Choose a service on your phone.'].filter(Boolean).join(' · ')
+            : 'Sign in to Planning Center on your phone.';
           document.body.dataset.active = 'false';
         }
       } catch (e) { /* control server restarting */ }

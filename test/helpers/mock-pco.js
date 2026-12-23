@@ -78,6 +78,8 @@ function startMockPco({ requiredAuth, rateLimited = false } = {}) {
       res.end(JSON.stringify(body));
     };
 
+    if (url.pathname === '/services/v2') return api({ data: { attributes: { name: 'Example Church' } } });
+
     if (url.pathname === '/services/v2/folders') {
       // Mirror real PCO: service_types linkage only appears when include=service_types.
       const include = String(url.searchParams.get('include') || '')
@@ -114,6 +116,10 @@ function startMockPco({ requiredAuth, rateLimited = false } = {}) {
       const whereId = url.searchParams.get('where[id]');
       if (whereId) plans = plans.filter((p) => p.id === whereId);
       return api({ data: plans, meta: { total_count: plans.length } });
+    }
+
+    if (url.pathname === '/services/v2/service_types/10/plans/90197325/items') {
+      return api({ data: [{ id: '1', attributes: { title: 'Welcome', sequence: 1, length: 60 } }] });
     }
 
     const pm = /^\/services\/v2\/service_types\/([^/]+)\/plans\/([^/]+)\/plan_times$/.exec(url.pathname);
