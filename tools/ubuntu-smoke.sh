@@ -29,16 +29,23 @@ printf '    content: %s\n' "$(base64 <source.tgz | tr -d '\n')" >>seed/user-data
 cat >>seed/user-data <<'CLOUD'
 runcmd:
   - |
+    systemctl stop serial-getty@ttyAMA0.service
     if bash -e >/dev/ttyAMA0 2>&1 <<'SMOKE'
+      exec > >(tee /var/tmp/smoke.log) 2>&1
       mkdir /var/tmp/kiosk-smoke
       cd /var/tmp/kiosk-smoke
       tar xzf /var/tmp/source.tgz
       echo "KIOSK_SMOKE_START $(uname -m)"
-      bash .github/scripts/install-test.sh
+      export DEBIAN_FRONTEND=noninteractive
+      echo 'Acquire::Retries "3";' >/etc/apt/apt.conf.d/80kiosksmoke
+      echo 'Acquire::Languages "none";' >>/etc/apt/apt.conf.d/80kiosksmoke
+      trap 'echo "Failed with status $? at line $LINENO while running $BASH_COMMAND"' ERR
+      source .github/scripts/install-test.sh
     SMOKE
     then
       echo KIOSK_SMOKE_PASS >/dev/ttyAMA0
     else
+      tail -20 /var/tmp/smoke.log >/dev/ttyAMA0
       echo KIOSK_SMOKE_FAIL >/dev/ttyAMA0
       journalctl --no-pager -n 40 -u kiosk-control -u kiosk-browser -u caddy -u lightdm >/dev/ttyAMA0
     fi
