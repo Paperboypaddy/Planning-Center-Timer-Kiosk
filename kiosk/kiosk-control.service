@@ -14,11 +14,6 @@ Environment=KIOSK_PORT=3001
 Environment=KIOSK_PI_SETUP=@PI_SETUP@
 Environment=KIOSK_PANEL_PORT=@PANEL_PORT@
 Environment=KIOSK_CONFIG=@CONFIG_DIR@/config.json
-Environment=KIOSK_CDP_HOST=127.0.0.1
-Environment=KIOSK_CDP_PORT=9222
-# Optional: Planning Center API key (personal access token or app_id:secret)
-# for the "Planning Center import" feature. Prefer a root-only file:
-#   EnvironmentFile=/etc/kiosk/pco.env        (contains KIOSK_PCO_API_KEY=…)
 # Adjust the path if `which node` reports something else on your distro.
 ExecStart=@NODE_BIN@ @DEST@/server/index.js
 Restart=always

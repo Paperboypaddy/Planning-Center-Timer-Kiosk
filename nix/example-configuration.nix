@@ -20,11 +20,9 @@
     enable = true;
     # For a TV connected directly to the Pi via HDMI:
     # localDisplay = true;
-    # Optional: EnvironmentFile with KIOSK_PCO_API_KEY=…
-    # pcoApiKeyFile = "/run/secrets/pco-api-key";
   };
 
-  # First boot: open https://kiosk.local (or the machine IP) and create the
-  # admin account. Updates: bump the flake input tag + nixos-rebuild — not
+  # First boot: scan the code on the screen with the phone app, or open
+  # https://kiosk.local, then sign in to Planning Center. Updates: bump the flake input tag + nixos-rebuild — not
   # the panel.
 }

@@ -17,7 +17,6 @@ let
 
   stateDir = cfg.stateDir;
   controlPort = 3001;
-  cdpPort = 9222;
 
   caddy = config.services.caddy;
   hostName = config.networking.hostName;
@@ -89,8 +88,8 @@ in
       type = types.nullOr types.path;
       default = null;
       description = ''
-        Optional EnvironmentFile (e.g. agenix secret) containing
-        `KIOSK_PCO_API_KEY=…` for the Planning Center importer.
+        Deprecated. EnvironmentFile with `KIOSK_PCO_API_KEY=…` from an older
+        setup. It is used only until someone signs in to Planning Center.
       '';
     };
   };
@@ -102,6 +101,10 @@ in
         message = "services.planningcenter-timer-kiosk.user must not be root";
       }
     ];
+    warnings = lib.optional (cfg.pcoApiKeyFile != null) ''
+      services.planningcenter-timer-kiosk.pcoApiKeyFile is deprecated. Sign in to
+      Planning Center from the kiosk screen or the phone app, then remove it.
+    '';
 
     users.users.${cfg.user} = {
       isNormalUser = true;
@@ -139,12 +142,7 @@ in
           "KIOSK_PANEL_PORT=${toString cfg.panelPort}"
           "KIOSK_CONFIG=${stateDir}/config.json"
           "KIOSK_UPDATE_SCRIPT="
-        ]
-        ++ lib.optionals cfg.localDisplay [
-          "KIOSK_CDP_HOST=127.0.0.1"
-          "KIOSK_CDP_PORT=${toString cdpPort}"
-        ]
-        ++ lib.optional (!cfg.localDisplay) "KIOSK_NATIVE_DISPLAYS_ONLY=1";
+        ];
         EnvironmentFile = lib.mkIf (cfg.pcoApiKeyFile != null) [ cfg.pcoApiKeyFile ];
       };
     };
@@ -192,8 +190,7 @@ in
         WLR_LIBINPUT_NO_DEVICES = "1";
         KIOSK_CHROMIUM = lib.getExe pkgs.chromium;
         KIOSK_PROFILE_DIR = "${stateDir}/chromium-profile";
-        KIOSK_URL = "http://127.0.0.1:${toString controlPort}/nowplaying";
-        KIOSK_DEBUG_PORT = toString cdpPort;
+        KIOSK_URL = "http://127.0.0.1:${toString controlPort}/kiosk";
         # Cage sets up a Wayland session; make the launcher skip X11 wait/xset.
         XDG_SESSION_TYPE = "wayland";
       };

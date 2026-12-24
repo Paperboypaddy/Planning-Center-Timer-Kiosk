@@ -16,8 +16,16 @@ let
       in
       !(builtins.elem base [
         "test"
-        "app"
+        "apple"
+        "design"
+        "docs"
         "installer"
+        "macos"
+        "mobile"
+        "tools"
+        "tv-host"
+        "tvos"
+        "windows"
         "node_modules"
         "nix"
         "flake.nix"
@@ -63,7 +71,7 @@ buildNpmPackage {
   '';
 
   meta = {
-    description = "Kiosk controller for Planning Center Services live/countdown pages";
+    description = "Service countdown kiosk for Planning Center Services";
     homepage = "https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk";
     license = lib.licenses.agpl3Only;
     maintainers = [ ];
