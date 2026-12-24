@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Media.Imaging;
 namespace ServiceTimer.Kiosk;
 
 /// <summary>A QR code drawn on whole pixels, so that it stays sharp at any size.</summary>
-internal sealed partial class QrImage : UserControl
+public sealed partial class QrImage : UserControl
 {
     private const int QuietZone = 4;
     private readonly Image image = new() { Stretch = Stretch.Fill };

@@ -25,7 +25,7 @@ public sealed partial class KioskScreen : UserControl
         SizeChanged += (_, args) =>
         {
             unit = Math.Min(args.NewSize.Height / 100, args.NewSize.Width * .5625 / 100);
-            Scale();
+            ApplySize();
             if (shown != null) Draw(shown);
         };
     }
@@ -33,7 +33,7 @@ public sealed partial class KioskScreen : UserControl
     private static SolidColorBrush Paint(uint color) =>
         new(Color.FromArgb((byte)(color >> 24), (byte)(color >> 16), (byte)(color >> 8), (byte)color));
 
-    private void Scale()
+    private void ApplySize()
     {
         Root.Padding = new Thickness(5 * unit, 4.5 * unit, 5 * unit, 4.5 * unit);
         Root.RowSpacing = Top.Spacing = Bottom.Spacing = 1.7 * unit;
