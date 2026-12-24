@@ -1,13 +1,14 @@
 {
   lib,
   buildNpmPackage,
+  importNpmLock,
   makeWrapper,
   nodejs,
 }:
 
 buildNpmPackage rec {
   pname = "planningcenter-timer-kiosk";
-  version = "2026.8.5-beta.2";
+  version = "2026.12.2500";
 
   src = lib.cleanSourceWith {
     src = lib.cleanSource ../.;
@@ -29,7 +30,10 @@ buildNpmPackage rec {
       ]);
   };
 
-  npmDepsHash = "sha256-ZyxCo2NpQEWsDuQjCHdOedvHpOm1fbC7GPLnOdr3HYQ=";
+  # Dependencies come straight from package-lock.json, so a version bump does
+  # not leave a pinned hash behind to update.
+  npmDeps = importNpmLock { npmRoot = ../.; };
+  npmConfigHook = importNpmLock.npmConfigHook;
 
   nativeBuildInputs = [ makeWrapper ];
 

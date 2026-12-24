@@ -35,6 +35,7 @@ function bump(root, suffix) {
     ['package-lock.json', /("version": ")[^"]+/],
     ['package-lock.json', /("packages": \{\s*"": \{[^}]*?"version": ")[^"]+/],
     ['installer/windows/kiosk.iss', /(#define MyAppVersion ")[^"]+/],
+    ['nix/package.nix', /(\n  version = ")[^"]+/],
   ];
   for (const [file, pattern] of edits) {
     const text = read(file);
