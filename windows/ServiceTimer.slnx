@@ -11,4 +11,5 @@
   <Project Path="ServiceTimer.Core/ServiceTimer.Core.csproj" />
   <Project Path="ServiceTimer.Kiosk/ServiceTimer.Kiosk.csproj" />
   <Project Path="ServiceTimer.Remote/ServiceTimer.Remote.csproj" />
+  <Project Path="ServiceTimer.ScreenTests/ServiceTimer.ScreenTests.csproj" />
 </Solution>

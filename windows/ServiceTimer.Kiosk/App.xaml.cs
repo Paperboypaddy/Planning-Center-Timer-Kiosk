@@ -34,7 +34,7 @@ public sealed partial class App : Application
             Exit();
             return;
         }
-        AppLog.Open(AppData.Kiosk);
+        AppLog.Open(AppData.Kiosk, "service-timer.log");
         kiosk = new KioskWindow(windowed: Environment.GetCommandLineArgs().Contains("--windowed"), OpenSettings);
         kiosk.Show();
         instance.OnShow(() => ui.TryEnqueue(kiosk.Show));

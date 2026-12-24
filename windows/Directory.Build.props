@@ -9,6 +9,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- NU190x reports advisories; they must not break an old release branch. -->
     <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <!-- Only matters for trimmed or ahead-of-time compiled apps, which these are not. -->
+    <NoWarn>$(NoWarn);CsWinRT1032</NoWarn>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Configurations>Debug;Release;Qa</Configurations>
   </PropertyGroup>

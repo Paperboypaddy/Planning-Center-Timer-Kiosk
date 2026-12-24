@@ -1,0 +1,141 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Capturing;
+using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
+using FlaUI.UIA3;
+
+namespace ServiceTimer.ScreenTests;
+
+/// <summary>One running app, driven through the same automation tree a screen reader uses.</summary>
+internal sealed class Driver(UIA3Automation automation, Process process, string output) : IDisposable
+{
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
+    public static Driver Start(UIA3Automation automation, string exe, string data, string output, params string[] args)
+    {
+        var start = new ProcessStartInfo(exe, args) { UseShellExecute = false };
+        start.Environment["SERVICE_TIMER_QA_DATA"] = data;
+        start.Environment["SERVICE_TIMER_QA_SYNTHETIC_PCO"] = "1";
+        return new Driver(automation, Process.Start(start)!, output);
+    }
+
+    public Process Process { get; } = process;
+
+    public AutomationElement[] Windows() => automation.GetDesktop().FindAllChildren(by => by.ByProcessId(Process.Id));
+
+    private AutomationElement? Search(Func<AutomationElement, bool> match) => Windows()
+        .SelectMany(window => window.FindAllDescendants().Prepend(window)).FirstOrDefault(item =>
+        {
+            try { return match(item); }
+            catch (Exception) { return false; } // It left the screen meanwhile.
+        });
+
+    public static T Wait<T>(string what, Func<T?> find, TimeSpan? patience = null) where T : class
+    {
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            try { if (find() is { } found) return found; }
+            catch (Exception error) when (error is COMException or TimeoutException or FlaUI.Core.Exceptions.FlaUIException) { }
+            if (watch.Elapsed > (patience ?? Patience)) throw new TimeoutException("Not on screen: " + what);
+            Thread.Sleep(150);
+        }
+    }
+
+    public AutomationElement Named(string name, ControlType? type = null) => Wait(name, () => Search(item =>
+        item.Name == name && !item.IsOffscreen && (type == null || item.ControlType == type)));
+
+    public AutomationElement ById(string id) => Wait("#" + id, () => Search(item => item.AutomationId == id && !item.IsOffscreen));
+
+    public bool Has(string name) => Search(item => item.Name == name && !item.IsOffscreen) != null;
+
+    public void Until(string what, Func<bool> done, TimeSpan? patience = null) => Wait(what, () => done() ? what : null, patience);
+
+    /// <summary>Clicks a button once it is enabled.</summary>
+    public void Click(string name, ControlType type = ControlType.Button)
+    {
+        var item = Wait(name, () => Search(found => found.Name == name && !found.IsOffscreen && found.IsEnabled && found.ControlType == type));
+        Thread.Sleep(150);
+        var area = item.BoundingRectangle;
+        Mouse.Click(new System.Drawing.Point(area.X + area.Width / 2, area.Y + area.Height / 2));
+        Thread.Sleep(250);
+    }
+
+    public void Type(string field, string text)
+    {
+        Click(field, ControlType.Edit);
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+        Keyboard.Type(text);
+        Thread.Sleep(150);
+    }
+
+    public static void Press(VirtualKeyShort key)
+    {
+        Keyboard.Type(key);
+        Thread.Sleep(400);
+    }
+
+    public AutomationElement Window(string title) => Wait("window " + title, () => Windows().FirstOrDefault(item => item.Name == title && !item.IsOffscreen));
+
+    /// <summary>The whole desktop, or one window of it.</summary>
+    public void Picture(string name, string? window = null)
+    {
+        Thread.Sleep(600);
+        using var image = window == null ? Capture.Screen() : Capture.Rectangle(Window(window).BoundingRectangle);
+        image.ToFile(Path.Combine(output, name + ".png"));
+        Console.WriteLine("  picture " + name);
+    }
+
+    public void Dispose()
+    {
+        if (!Process.HasExited) Process.Kill(entireProcessTree: true);
+        Process.WaitForExit(10000);
+        Process.Dispose();
+    }
+}
+
+internal static partial class Screen
+{
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private unsafe struct Mode
+    {
+        public fixed char Device[32];
+        public ushort Version, DriverVersion, Size, DriverExtra;
+        public uint Fields;
+        public int X, Y;
+        public uint Orientation, FixedOutput;
+        public short Color, Duplex, YResolution, TrueType, Collate;
+        public fixed char Form[32];
+        public ushort LogPixels;
+        public uint BitsPerPixel, Width, Height, Flags, Frequency, Icm1, Icm2, Icm3, Icm4, Icm5, Icm6, Icm7, Icm8;
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "ChangeDisplaySettingsW")]
+    private static partial int ChangeDisplaySettings(ref Mode mode, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorInfo { public int Size, Flags; public nint Cursor; public int X, Y; }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetCursorInfo(ref CursorInfo info);
+
+    public static unsafe int Resize(uint width, uint height)
+    {
+        const uint HasWidth = 0x80000, HasHeight = 0x100000;
+        var mode = new Mode { Size = (ushort)sizeof(Mode), Fields = HasWidth | HasHeight, Width = width, Height = height };
+        return ChangeDisplaySettings(ref mode, 0);
+    }
+
+    public static bool CursorVisible
+    {
+        get
+        {
+            var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
+            return GetCursorInfo(ref info) && (info.Flags & 1) != 0;
+        }
+    }
+}

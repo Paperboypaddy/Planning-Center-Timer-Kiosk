@@ -3,6 +3,7 @@ name: Windows
 on:
   push:
     paths:
+      - design/**
       - windows/**
       - installer/windows/**
       - tv-host/**
@@ -39,7 +40,8 @@ jobs:
       - name: Unit tests
         run: dotnet test windows/ServiceTimer.Core.Tests -c Release --logger "console;verbosity=normal"
 
-  apps:
+  # Uses both apps like a person would, with sample plans, in light and dark.
+  screens:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -49,8 +51,50 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Build test apps
+      # The Qa build can use sample plans. Release builds do not contain that code.
+      - name: Build the test apps
         run: |
-          dotnet publish windows/ServiceTimer.Kiosk -c Qa -r win-x64 -o qa/kiosk
-          if ($LASTEXITCODE) { exit 1 }
-          dotnet publish windows/ServiceTimer.Remote -c Qa -r win-x64 -o qa/remote
+          foreach ($app in 'Kiosk', 'Remote') {
+            dotnet publish "windows/ServiceTimer.$app" -c Qa -r win-x64 -o "windows/artifacts/qa/$app"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          dotnet build windows/ServiceTimer.ScreenTests -c Release -o windows/artifacts/screen-tests
+      - name: Use the apps and take pictures
+        run: |
+          $failed = $false
+          foreach ($theme in 'light', 'dark') {
+            & windows/artifacts/screen-tests/ServiceTimer.ScreenTests.exe "windows/artifacts/qa/Kiosk/Service Timer.exe" "windows/artifacts/qa/Remote/Service Timer Remote.exe" windows/artifacts/screens $theme
+            if ($LASTEXITCODE) { $failed = $true }
+          }
+          if ($failed) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-screenshots
+          path: windows/artifacts/screens
+
+  installers:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build the apps and installers
+        run: |
+          ./installer/windows/build-windows.ps1
+          ./installer/windows/build-windows.ps1 -Arch arm64
+      - name: Upgrade, start and uninstall
+        run: ./installer/windows/test-installers.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installers
+          path: installer/windows/output/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-apps-x64
+          path: windows/artifacts/x64

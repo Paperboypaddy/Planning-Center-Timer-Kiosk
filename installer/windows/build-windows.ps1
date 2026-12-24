@@ -1,60 +1,45 @@
-# Builds the Windows single-file app with electron-builder (portable) and then
-# compiles a small Inno Setup installer that wraps it (Program Files install,
-# Startup/desktop shortcuts, and the firewall rule for the panel on :443).
+# Publishes both Windows apps and builds their installers:
+#   installer\windows\output\KioskSetup.exe
+#   installer\windows\output\ServiceTimerRemoteSetup.exe
 #
-# Prerequisites on the build machine:
-#   - Node.js (>= 18)
-#   - Inno Setup 6 (https://jrsoftware.org/isdl.php) — iscc.exe on PATH or the
-#     ISCC env var set to its full path.
+# Needs Node.js 20 or later, the .NET 10 SDK and Inno Setup 6. Set ISCC to the
+# full path of iscc.exe when it is not on PATH.
 #
-# Usage:
-#   powershell -ExecutionPolicy Bypass -File installer\windows\build-windows.ps1
+#   powershell -ExecutionPolicy Bypass -File installer\windows\build-windows.ps1 [-Arch arm64]
+
+param([ValidateSet('x64', 'arm64')][string]$Arch = 'x64')
 
 $ErrorActionPreference = 'Stop'
-
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$App = Join-Path $Root 'app'
+$Artifacts = Join-Path $Root "windows\artifacts\$Arch"
 
-Write-Host "==> Bundling shared code into $App"
-& node (Join-Path $PSScriptRoot 'stage.js')
-if ($LASTEXITCODE -ne 0) { throw "Staging the server and app icon failed" }
-
-Write-Host "==> Installing Electron + server dependencies"
-Push-Location $App
-try {
-  npm ci --no-audit --no-fund
-  if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
-} finally {
-  Pop-Location
+function Invoke-Checked([string]$What, [scriptblock]$Command) {
+  Write-Host "==> $What"
+  & $Command
+  if ($LASTEXITCODE -ne 0) { throw "$What failed" }
 }
 
-Write-Host "==> Building the portable single exe"
-# electron-builder extracts WinCodeSign, which contains symlinks. That needs
-# either an elevated shell or Windows Developer Mode, else it fails with
-# "Cannot create symbolic link". Warn up front so the fix is obvious.
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$devMode = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Name AllowDevelopmentWithoutDevLicense -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense -eq 1
-if (-not $isAdmin -and -not $devMode) {
-  Write-Warning "Developer Mode is off and this shell isn't elevated. electron-builder needs to create symlinks, so either enable Developer Mode (Settings > Privacy & Security > For developers) or run this from an Administrator PowerShell, or the build will fail with 'Cannot create symbolic link'."
-}
-Push-Location $App
-try {
-  & (Join-Path $App 'node_modules\.bin\electron-builder.cmd') --win portable --x64 --publish never
-  if ($LASTEXITCODE -ne 0) { throw "Portable build failed" }
-} finally {
-  Pop-Location
-}
-
-& node (Join-Path $PSScriptRoot 'verify.js')
-if ($LASTEXITCODE -ne 0) { throw "Windows payload verification failed" }
-
-Write-Host "==> Compiling KioskSetup.exe with Inno Setup"
 $iscc = $env:ISCC
 if (-not $iscc) { $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source }
-if (-not $iscc) { throw "Inno Setup (iscc.exe) not found. Install it or set the ISCC env var." }
-& $iscc (Join-Path $PSScriptRoot 'kiosk.iss')
+if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 was not found. Install it or set ISCC.' }
 
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-Write-Host "==> Done."
-Write-Host "    Portable app:  $(Join-Path $App 'dist\Planning-Center-Kiosk.exe')"
-Write-Host "    Installer:     $(Join-Path $PSScriptRoot 'output\KioskSetup.exe')"
+if (-not (Test-Path (Join-Path $Root 'node_modules'))) {
+  Invoke-Checked 'Installing the JavaScript dependencies' { npm ci --prefix $Root --no-audit --no-fund }
+}
+if (Test-Path $Artifacts) { Remove-Item $Artifacts -Recurse -Force }
+Invoke-Checked 'Publishing the kiosk' { dotnet publish "$Root\windows\ServiceTimer.Kiosk" -c Release -r "win-$Arch" -o "$Artifacts\kiosk" }
+Invoke-Checked 'Publishing the remote' { dotnet publish "$Root\windows\ServiceTimer.Remote" -c Release -r "win-$Arch" -o "$Artifacts\remote" }
+
+# The switches for sample Planning Center data must not exist in a release.
+foreach ($file in Get-ChildItem $Artifacts -Recurse -Filter 'ServiceTimer.*.dll') {
+  if ([Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($file.FullName)).Contains('SERVICE_TIMER_QA') -or
+      [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($file.FullName), 1, $file.Length - 1).Contains('SERVICE_TIMER_QA')) {
+    throw "$($file.Name) contains test code"
+  }
+}
+
+foreach ($name in 'kiosk', 'remote') {
+  Invoke-Checked "Building the $name installer" { & $iscc /Qp "/DArch=$Arch" (Join-Path $PSScriptRoot "$name.iss") }
+}
+Get-ChildItem (Join-Path $PSScriptRoot 'output') | Format-Table Name, Length

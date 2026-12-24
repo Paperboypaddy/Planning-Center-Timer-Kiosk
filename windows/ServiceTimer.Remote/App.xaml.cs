@@ -23,7 +23,7 @@ public sealed partial class App : Application
             Exit();
             return;
         }
-        AppLog.Open(AppData.Remote);
+        AppLog.Open(AppData.Remote, "service-timer.log");
         var ui = DispatcherQueue.GetForCurrentThread();
         window = new MainWindow();
         window.Activate();
