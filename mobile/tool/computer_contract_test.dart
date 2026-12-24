@@ -41,7 +41,7 @@ void main() {
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
       final response = await (await http.getUrl(
-        Uri.http('127.0.0.1:${ports['display']}', '/api/pairing/qr'),
+        Uri.http('127.0.0.1:${ports['display']}', '/api/display'),
       )).close();
       final data =
           jsonDecode(await response.transform(utf8.decoder).join()) as Map;
@@ -76,6 +76,8 @@ void main() {
       expect(c.page, Page.timer, reason: c.message);
       expect(c.setupHotspot, hotspot);
       if (hotspot) {
+        // There is no internet to sign in with until the kiosk changes networks.
+        expect(c.takePcoSignIn(), isFalse);
         final kiosk = c.selected!;
         expect(
           await c.joinVenueWifi(
@@ -92,6 +94,9 @@ void main() {
         expect(c.setupHotspot, isFalse);
       }
       expect(c.supportsPcoSignIn, isTrue);
+      // The scan makes sign-in due, once, on every kind of kiosk.
+      expect(c.takePcoSignIn(), isTrue);
+      expect(c.takePcoSignIn(), isFalse);
       expect(await c.connectPlanningCenter(), isTrue, reason: c.message);
       final plans = await c.importablePlans();
       expect(plans, isNotEmpty, reason: c.message);

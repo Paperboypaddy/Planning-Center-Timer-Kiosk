@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
-const { once, EventEmitter } = require('node:events');
+const { once } = require('node:events');
 const { createApp } = require('../../server/app');
 const { loadConfig } = require('../../server/config');
 
@@ -37,10 +37,7 @@ async function main() {
   await once(pco, 'listening');
   process.env.KIOSK_PCO_API_BASE = `http://127.0.0.1:${pco.address().port}`;
   const configPath = path.join(dir, 'config.json');
-  const kiosk = new EventEmitter();
-  kiosk.connected = true;
-  kiosk.navigate = async () => {};
-  const { app } = createApp({ config: loadConfig(configPath), configPath, kiosk,
+  const { app } = createApp({ config: loadConfig(configPath), configPath,
     cec: { isAvailable: () => false }, wifi: { isAvailable: () => false } });
   const display = app.listen(0, '127.0.0.1');
   await once(display, 'listening');
@@ -51,8 +48,8 @@ async function main() {
     body: JSON.stringify({ username: 'simulator-admin', password: 'synthetic-password' }),
   });
   if (!created.ok) throw Error('Synthetic account setup failed');
-  // The display reads the pairing sequence as it would on a local kiosk.
-  const ticker = setInterval(() => fetch(`http://127.0.0.1:${display.address().port}/api/pairing/display`).catch(() => {}), 100);
+  // The kiosk screen polls its display state, which marks pairing symbols as shown.
+  const ticker = setInterval(() => fetch(`http://127.0.0.1:${display.address().port}/api/display`).catch(() => {}), 100);
   const server = https.createServer({ cert: fs.readFileSync(process.env.KIOSK_CERT), key: fs.readFileSync(fixture('kiosk1-key.pem')) }, (req, res) => {
     // Simulate the trusted local TLS proxy's LAN address so auth is enforced
     // even when the simulator reaches the host over loopback or adb reverse.

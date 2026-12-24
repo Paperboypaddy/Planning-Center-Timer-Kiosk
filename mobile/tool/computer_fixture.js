@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const https = require('node:https');
-const { once, EventEmitter } = require('node:events');
+const { once } = require('node:events');
 const { createApp } = require('../../server/app');
 const { loadConfig } = require('../../server/config');
 const { startMockPco } = require('../../test/helpers/mock-pco');
@@ -22,7 +22,7 @@ function tvAdapter(dir, cert) {
     } catch { res.sendStatus(500); }
   });
   const screen = require('express')();
-  screen.get('/api/pairing/qr', (_, res) =>
+  screen.get('/api/display', (_, res) =>
     res.json(JSON.parse(runtime.serviceTimerDisplay(JSON.stringify(['https://tv.local:8443'])))));
   return { app, screen };
 }
@@ -37,7 +37,6 @@ async function run() {
   process.env.KIOSK_CERT = fixture('cert');
   const hotspot = process.argv.includes("--hotspot");
   const { app, pi } = createApp({ configPath, config: loadConfig(configPath),
-    kiosk: Object.assign(new EventEmitter(), { connected: true, navigate: async () => {} }),
     piOptions: { enabled: hotspot, delay: fn => setImmediate(fn) },
     wifi: {
       isAvailable: () => hotspot,
