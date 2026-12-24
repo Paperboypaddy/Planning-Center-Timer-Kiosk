@@ -1,0 +1,59 @@
+/* The screen every computer kiosk shows. It mirrors the Android TV and Apple
+   TV layouts; sizes follow the viewport so 720p, 1080p and 4K look alike. */
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+:root { color-scheme: dark; --u: min(1vh, .5625vw); --font: system-ui, "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+html, body { height: 100%; overflow: hidden; background: var(--kiosk-background); color: var(--kiosk-text); font: 500 calc(3.3 * var(--u))/1.3 var(--font); }
+body.idle { cursor: none; }
+
+#screen { height: 100%; padding: calc(4.5 * var(--u)) calc(5 * var(--u)); display: flex; flex-direction: column; align-items: center; gap: calc(1.7 * var(--u)); text-align: center; }
+#eyebrow { color: var(--kiosk-muted); font-weight: 600; font-size: calc(3 * var(--u)); }
+#eyebrow, #next { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#title { font-weight: 650; font-size: calc(6 * var(--u)); line-height: 1.15; max-width: 92%; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#stage { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; }
+#clock { font: 800 calc(26 * var(--u))/1 ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; letter-spacing: -.04em; color: var(--kiosk-accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#clock.long { font-size: calc(21 * var(--u)); }
+[data-tone="warning"] #clock { color: var(--kiosk-warning); }
+[data-tone="danger"] #clock, [data-tone="danger"] #message { color: var(--kiosk-danger); }
+[data-screen="ready"] #clock { color: var(--kiosk-stroke); }
+#message { color: var(--kiosk-muted); font-weight: 600; max-width: 32em; text-wrap: balance; }
+#cue { color: var(--kiosk-accent); font-weight: 700; font-size: calc(4.2 * var(--u)); max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3.9em; overflow: hidden; }
+#next { font-size: calc(3.2 * var(--u)); }
+#next:empty, #message:empty, #detail:empty { display: none; }
+
+#codes { display: flex; gap: calc(8 * var(--u)); }
+figure img, #small-code { background: #fff; border-radius: calc(1.4 * var(--u)); image-rendering: pixelated; display: block; }
+figure img { width: calc(36 * var(--u)); height: calc(36 * var(--u)); }
+figcaption { margin-top: calc(1.2 * var(--u)); font-size: calc(2.6 * var(--u)); color: var(--kiosk-muted); }
+#codes:has(#wifi-code:not([hidden])) img { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+
+footer { min-height: calc(5 * var(--u)); display: flex; align-items: center; justify-content: center; gap: calc(2.4 * var(--u)); }
+#small-code { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+#detail { color: var(--kiosk-muted); font-size: calc(2.3 * var(--u)); }
+#symbols { font-size: calc(3 * var(--u)); display: flex; align-items: center; gap: .6em; }
+#symbols b { font: calc(5 * var(--u))/1.2 "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji", sans-serif; }
+
+button { font: 600 calc(2.5 * var(--u))/1.2 var(--font); padding: .75em 1.5em; border: 0; border-radius: 99em; background: var(--kiosk-surface-raised); color: var(--kiosk-text); cursor: pointer; }
+button.primary, #settings { background: var(--kiosk-text); color: var(--kiosk-background); }
+button:disabled { opacity: .5; cursor: default; }
+button:hover:not(:disabled) { filter: brightness(1.12); }
+:focus-visible { outline: calc(.4 * var(--u)) solid var(--kiosk-accent); outline-offset: calc(.4 * var(--u)); }
+#settings { position: fixed; right: calc(5 * var(--u)); bottom: calc(4.5 * var(--u)); }
+
+dialog { margin: auto; width: min(92vw, calc(76 * var(--u))); max-height: 88vh; padding: calc(4 * var(--u)); border: 1px solid var(--kiosk-stroke); border-radius: calc(2.6 * var(--u)); background: var(--kiosk-surface); color: var(--kiosk-text); font-size: calc(2.5 * var(--u)); overflow: auto; }
+dialog::backdrop { background: rgb(4 8 14 / .72); }
+dialog h2 { font-size: calc(4 * var(--u)); line-height: 1.2; }
+dialog p { color: var(--kiosk-muted); margin: calc(1.2 * var(--u)) 0 calc(2.4 * var(--u)); }
+dialog h2 + .list { margin-top: calc(2 * var(--u)); }
+dialog .error { color: var(--kiosk-danger); margin: calc(1.6 * var(--u)) 0 0; }
+dialog .error:empty { display: none; }
+dialog label { display: block; margin-top: calc(1.8 * var(--u)); font-weight: 600; }
+dialog input { width: 100%; margin-top: .35em; padding: .65em .8em; font: inherit; color: inherit; background: var(--kiosk-background); border: 1px solid var(--kiosk-stroke); border-radius: calc(1.2 * var(--u)); }
+dialog .actions { display: flex; flex-wrap: wrap; gap: calc(1.4 * var(--u)); margin-top: calc(3 * var(--u)); }
+dialog .list { display: grid; gap: calc(1 * var(--u)); max-height: 46vh; overflow: auto; padding: 4px; margin: -4px; }
+dialog .list button { display: grid; text-align: left; border-radius: calc(1.4 * var(--u)); padding: .8em 1.1em; }
+dialog .list small { color: var(--kiosk-muted); font-weight: 500; font-size: .85em; }
+@media (prefers-reduced-motion: no-preference) {
+  #settings, dialog[open] { animation: appear .18s ease-out; }
+  @keyframes appear { from { opacity: 0; transform: translateY(calc(1 * var(--u))); } }
+}

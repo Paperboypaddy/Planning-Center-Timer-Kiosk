@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const { requestIsSecure } = require('./auth');
+const { isLocalRequest, requestIsSecure } = require('./auth');
 
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const fingerprint = () => digest(new crypto.X509Certificate(fs.readFileSync(process.env.KIOSK_CERT || '/etc/caddy/kiosk-cert.pem')).raw);
@@ -35,6 +35,8 @@ function nativeDisplays(app, { config, persist, pairing, screen, now = Date.now 
     if (!requestIsSecure(req)) return res.status(403).json({ error: 'HTTPS is required.' });
     next();
   };
+  // The settings window on this computer never crosses the network.
+  const secureOrLocal = (req, res, next) => isLocalRequest(req) ? next() : secure(req, res, next);
   app.post('/api/tv-display/enroll', secure, (req, res) => {
     prune();
     if (req.headers.origin || !req.is('application/json')) return res.sendStatus(403);
@@ -63,11 +65,11 @@ function nativeDisplays(app, { config, persist, pairing, screen, now = Date.now 
   return {
     connected() { prune(); return seen.size > 0; },
     mountAdmin() {
-      app.get('/api/displays', secure, (req, res) => {
+      app.get('/api/displays', secureOrLocal, (req, res) => {
         prune();
         res.json({ displays: config.nativeDisplays.map(({ id, name }) => ({ id, name, connected: seen.has(id) })) });
       });
-      app.post('/api/displays/enroll', secure, (req, res) => {
+      app.post('/api/displays/enroll', secureOrLocal, (req, res) => {
         prune();
         const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
         if (!name || name.length > 80) return res.status(400).json({ error: 'Enter a display name.' });
@@ -76,9 +78,9 @@ function nativeDisplays(app, { config, persist, pairing, screen, now = Date.now 
         try { pin = fingerprint(); } catch { return res.status(503).json({ error: 'Server certificate unavailable.' }); }
         const code = crypto.randomBytes(10).toString('hex');
         pending.set(digest(code), { name, until: now() + 300000 });
-        res.json({ code, fingerprint: pin, ttl: 300000 });
+        res.json({ code, fingerprint: pin, ttl: 300000, address: pairing.location()?.addresses[0] || null });
       });
-      app.post('/api/displays/revoke', secure, (req, res) => {
+      app.post('/api/displays/revoke', secureOrLocal, (req, res) => {
         const id = req.body?.id;
         const previous = config.nativeDisplays;
         config.nativeDisplays = previous.filter(d => d.id !== id);

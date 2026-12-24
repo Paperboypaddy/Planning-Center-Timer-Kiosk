@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Service Timer</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/kiosk.css">
+<script defer src="/vendor/qrcode-generator.js"></script>
+<script defer src="/client.js"></script>
+<script defer src="/kiosk.js"></script>
+</head>
+<body>
+<main id="screen" data-screen="loading">
+  <p id="eyebrow">Service Timer</p>
+  <h1 id="title"></h1>
+  <div id="stage">
+    <output id="clock" aria-label="Countdown">--:--</output>
+    <div id="codes" hidden>
+      <figure id="wifi-code" hidden><img alt="Join the kiosk's temporary Wi-Fi"><figcaption>1. Join Wi-Fi</figcaption></figure>
+      <figure id="large-code"><img alt="Scan in Service Timer"><figcaption hidden>2. Scan in Service Timer</figcaption></figure>
+    </div>
+  </div>
+  <p id="message"></p>
+  <button id="local" hidden></button>
+  <p id="cue" role="status" hidden></p>
+  <p id="next"></p>
+  <footer>
+    <div id="symbols" hidden><span>Match on your phone</span> <b></b></div>
+    <img id="small-code" alt="Scan in Service Timer" hidden>
+    <p id="detail"></p>
+  </footer>
+</main>
+<button id="settings" hidden>Settings</button>
+<dialog id="sheet"></dialog>
+</body>
+</html>
