@@ -24,3 +24,11 @@ test('Android device builds default to release bundles for every module', () => 
   }
   assert.doesNotMatch(tasks, /debug|install|publish/i);
 });
+
+test('legacy Windows debug signing requires an explicit switch', () => {
+  const ps = read('android/build.ps1');
+  assert.match(ps, /param\(\[switch\]\$LegacyDebug\)/);
+  const normal = ps.split('Set-Location $PSScriptRoot')[0];
+  assert.match(normal, /if \(-not \$LegacyDebug\)[\s\S]*build appbundle --release[\s\S]*return/);
+  assert.doesNotMatch(normal, /debug\.jks/);
+});

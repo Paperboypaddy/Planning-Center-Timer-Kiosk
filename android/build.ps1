@@ -1,5 +1,5 @@
+param([switch]$LegacyDebug)
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
 $sdk = "$env:LOCALAPPDATA\Android\Sdk"
 $tools = "$sdk\build-tools\34.0.0"
 $jar = "$sdk\platforms\android-34\android.jar"
@@ -7,6 +7,17 @@ function Invoke-BuildTool($tool) {
   & $tool @args
   if ($LASTEXITCODE) { throw "$tool failed" }
 }
+if (-not $LegacyDebug) {
+  Push-Location (Join-Path $PSScriptRoot '..')
+  try {
+    Invoke-BuildTool npm.cmd ci --include=dev
+    Set-Location mobile
+    Invoke-BuildTool flutter.bat pub get --enforce-lockfile
+    Invoke-BuildTool flutter.bat build appbundle --release
+  } finally { Pop-Location }
+  return
+}
+Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force build/classes | Out-Null
 Invoke-BuildTool javac -source 8 -target 8 -classpath $jar -encoding UTF-8 -d build/classes MainActivity.java KioskClient.java Discovery.java
 $classPaths = (Get-ChildItem build/classes/com -Recurse -Filter *.class).FullName

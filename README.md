@@ -87,16 +87,10 @@ prompt. The display endpoint is available only to the local kiosk.
 The Flutter app is in [`mobile/`](mobile/). Build and test with the pinned
 Flutter toolchain described in [mobile/README.md](mobile/README.md).
 
-The original Android Java controller remains in `android/` as a migration
-reference. Its legacy Windows build uses JDK 17, Android platform 34 and
-build tools 34.0.0:
-
-```powershell
-./android/build.ps1
-```
-
-Legacy output is `android/build/ServiceTimer.apk`. Keep its debug signing key for
-upgrades. The APK contains no kiosk-specific certificates or credentials.
+On Windows, `./android/build.ps1` builds the Flutter phone release bundle.
+The Java migration reference requires `./android/build.ps1 -LegacyDebug`,
+JDK 17, Android platform 34 and build tools 34.0.0. Its debug APK is for
+isolated migration tests only.
 
 **Platforms:** Linux (Debian/Ubuntu, Raspberry Pi, Orange Pi, x86 Mini PCs),
 [NixOS](docs/PLATFORMS.md#nixos-declarative-cagewayland), Windows, and macOS.
