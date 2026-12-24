@@ -1,5 +1,9 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
+    buildTypes {
+        getByName("debug") { isDefault = false }
+        getByName("release") { isDefault = true }
+    }
     namespace = "com.paperboypaddy.servicetimer.tv"
     compileSdk = 37
     buildFeatures { buildConfig = true }

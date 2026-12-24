@@ -22,3 +22,6 @@ subprojects {
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
+
+// Keep debug and simulator work explicit. Never publish from a default task.
+defaultTasks(":app:bundleRelease", ":tv:bundleRelease", ":wear:bundleRelease")

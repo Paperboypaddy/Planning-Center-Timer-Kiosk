@@ -1,6 +1,10 @@
 plugins { id("com.android.application") }
 
 android {
+    buildTypes {
+        getByName("debug") { isDefault = false }
+        getByName("release") { isDefault = true }
+    }
     namespace = "com.paperboypaddy.servicetimer.wear"
     compileSdk = 36
     defaultConfig {

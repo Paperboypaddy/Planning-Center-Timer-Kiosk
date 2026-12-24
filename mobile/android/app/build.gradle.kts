@@ -5,6 +5,10 @@ plugins {
 }
 
 android {
+    buildTypes {
+        getByName("debug") { isDefault = false }
+        getByName("release") { isDefault = true }
+    }
     namespace = "com.paperboypaddy.servicetimer"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
