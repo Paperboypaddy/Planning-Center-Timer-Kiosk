@@ -1,0 +1,31 @@
+<UserControl
+    x:Class="ServiceTimer.Controls.CompactTimer"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="16,8,16,16" RowSpacing="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="TitleText" HorizontalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+        <Viewbox Grid.Row="1">
+            <TextBlock x:Name="ClockText" AutomationProperties.Name="Countdown" FontSize="96" Style="{StaticResource ClockStyle}" Text="--:--" />
+        </Viewbox>
+        <Grid Grid.Row="2" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="BackButton" HorizontalAlignment="Stretch" AutomationProperties.Name="Back" ToolTipService.ToolTip="Back">
+                <FontIcon FontSize="16" Glyph="&#xE892;" />
+            </Button>
+            <Button x:Name="PlayButton" Grid.Column="1" HorizontalAlignment="Stretch" Style="{ThemeResource AccentButtonStyle}" Content="Start" />
+            <Button x:Name="NextButton" Grid.Column="2" HorizontalAlignment="Stretch" AutomationProperties.Name="Next" ToolTipService.ToolTip="Next">
+                <FontIcon FontSize="16" Glyph="&#xE893;" />
+            </Button>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -38,3 +38,19 @@ jobs:
       - run: npm ci
       - name: Unit tests
         run: dotnet test windows/ServiceTimer.Core.Tests -c Release --logger "console;verbosity=normal"
+
+  apps:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build test apps
+        run: |
+          dotnet publish windows/ServiceTimer.Kiosk -c Qa -r win-x64 -o qa/kiosk
+          if ($LASTEXITCODE) { exit 1 }
+          dotnet publish windows/ServiceTimer.Remote -c Qa -r win-x64 -o qa/remote

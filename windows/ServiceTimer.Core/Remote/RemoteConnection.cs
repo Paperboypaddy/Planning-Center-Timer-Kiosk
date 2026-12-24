@@ -70,6 +70,13 @@ public sealed partial class RemoteConnection : IKioskConnection, IDisposable
         }
     }
 
+    /// <summary>Drops the session on this computer, also when the kiosk cannot be told.</summary>
+    public void Forget()
+    {
+        Cookie = null;
+        Changed?.Invoke();
+    }
+
     private static TimeSpan Timeout(string path, JsonObject? body) => TimeSpan.FromSeconds(
         path == "auth/status" ? 4 : path.StartsWith("pco/", StringComparison.Ordinal) || (body != null && !path.StartsWith("pairing/", StringComparison.Ordinal)) ? 30 : 6);
 

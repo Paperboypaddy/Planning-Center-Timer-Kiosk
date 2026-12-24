@@ -37,14 +37,14 @@ public sealed class SavedKiosks
     }
 
     public bool ReadFailed { get; }
+    /// <summary>The one used last comes first.</summary>
     public IReadOnlyList<SavedKiosk> Items => items;
     public SavedKiosk? Find(string id) => items.Find(item => item.Id == id);
 
     public void Save(SavedKiosk kiosk)
     {
-        var at = items.FindIndex(item => item.Id == kiosk.Id);
-        if (at < 0) items.Add(kiosk);
-        else items[at] = kiosk;
+        items.RemoveAll(item => item.Id == kiosk.Id);
+        items.Insert(0, kiosk);
         Write();
     }
 
