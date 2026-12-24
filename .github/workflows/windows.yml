@@ -66,7 +66,10 @@ jobs:
             & windows/artifacts/screen-tests/ServiceTimer.ScreenTests.exe "windows/artifacts/qa/Kiosk/Service Timer.exe" "windows/artifacts/qa/Remote/Service Timer Remote.exe" windows/artifacts/screens $theme
             if ($LASTEXITCODE) { $failed = $true }
           }
-          if ($failed) { exit 1 }
+          if ($failed) {
+            Get-WinEvent -LogName Application -MaxEvents 200 | Where-Object ProviderName -in '.NET Runtime', 'Application Error' | Select-Object -First 4 -ExpandProperty Message
+            exit 1
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

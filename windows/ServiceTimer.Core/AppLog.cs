@@ -34,4 +34,11 @@ public static class AppLog
     }
 
     public static void Write(string message, Exception error) => Write($"{message}: {error.GetType().Name} 0x{error.HResult:X8}");
+
+    /// <summary>Adds where it happened. Messages stay out, because they can quote data.</summary>
+    public static void WriteCrash(Exception error)
+    {
+        for (var reason = error; reason != null; reason = reason.InnerException) Write("Unexpected error", reason);
+        Write(error.StackTrace ?? "");
+    }
 }

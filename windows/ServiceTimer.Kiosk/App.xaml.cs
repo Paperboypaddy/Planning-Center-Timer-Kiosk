@@ -21,9 +21,11 @@ public sealed partial class App : Application
 
     public App()
     {
+        AppLog.Open(AppData.Kiosk, "service-timer.log");
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => AppLog.WriteCrash((Exception)args.ExceptionObject);
+        UnhandledException += (_, args) => AppLog.WriteCrash(args.Exception);
         InitializeComponent();
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
-        UnhandledException += (_, args) => AppLog.Write("Unexpected error", args.Exception);
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
@@ -34,7 +36,6 @@ public sealed partial class App : Application
             Exit();
             return;
         }
-        AppLog.Open(AppData.Kiosk, "service-timer.log");
         kiosk = new KioskWindow(windowed: Environment.GetCommandLineArgs().Contains("--windowed"), OpenSettings);
         kiosk.Show();
         instance.OnShow(() => ui.TryEnqueue(kiosk.Show));
