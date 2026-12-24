@@ -1,0 +1,96 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/android.yml
+      - mobile/**
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check out Flutter 3.50.1
+        uses: actions/checkout@v4
+        with:
+          repository: flutter/flutter
+          ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          path: .flutter-sdk
+          persist-credentials: false
+      - name: Set up Flutter and Android SDK
+        run: |
+          echo "$GITHUB_WORKSPACE/.flutter-sdk/bin" >> "$GITHUB_PATH"
+          sdkmanager 'platforms;android-36' 'platforms;android-37' 'build-tools;36.0.0'
+      - name: Install locked Flutter dependencies
+        working-directory: mobile
+        run: flutter pub get --enforce-lockfile
+      - name: Build debug APK
+        if: github.event_name != 'release'
+        working-directory: mobile
+        run: |
+          flutter build apk --debug --no-pub
+          cp build/app/outputs/flutter-apk/app-debug.apk ServiceTimer-Android-debug.apk
+      - name: Build release APK
+        if: github.event_name == 'release'
+        working-directory: mobile
+        run: flutter build apk --release --no-pub
+      - name: Sign release APK
+        if: github.event_name == 'release'
+        working-directory: mobile
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for setting in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!setting}" ]]; then
+              echo "::error::Missing repository secret: $setting"
+              exit 1
+            fi
+          done
+
+          keystore="$(mktemp)"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -P 16 -f 4 build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/ServiceTimer-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out ServiceTimer-Android.apk "$RUNNER_TEMP/ServiceTimer-aligned.apk"
+          "$tools/apksigner" verify ServiceTimer-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ServiceTimer-Android
+          path: mobile/ServiceTimer-Android*.apk
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ServiceTimer-Android
+      - name: Attach signed APK to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: ServiceTimer-Android.apk
+          fail_on_unmatched_files: true

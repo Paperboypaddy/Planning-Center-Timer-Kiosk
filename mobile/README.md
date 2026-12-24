@@ -20,6 +20,21 @@ flutter build ios --release --no-codesign  # macOS only
 
 Use the signed Play testing release on devices. Because its application ID matches the Java preview, updating an existing installation requires the existing signing identity; keep the previous build available during testing. The Flutter version migrates the Java preview pairings and sessions into encrypted storage when installed with the existing signing identity. It removes the plaintext legacy session store only after the encrypted write succeeds. A fresh installation needs pairing and sign-in. iOS clears previous app Keychain kiosk data on a fresh installation (including a one-time reset for Flutter preview installs created before the install marker). If an encrypted store cannot be read, the app preserves it, allows session-only use, and offers a confirmed recovery action that keeps readable pairings and retains a protected backup when available. iOS physical-device builds require a configured signing team. Production distribution requires owner-managed release signing.
 
+## GitHub Android APKs
+
+Run **Android APK** from the repository’s **Actions** tab to download an installable debug APK from the run’s **Artifacts** section. Pull requests that change the workflow or mobile app also build the debug APK. Publishing a GitHub release or prerelease builds the phone APK from its tag and attaches `ServiceTimer-Android.apk` to that release.
+
+Before publishing, configure these GitHub Actions repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded contents of the Android signing keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Alias of the signing key in the keystore |
+| `ANDROID_KEY_PASSWORD` | Signing key password |
+
+Keep the same signing key across GitHub releases and increment the Android version code (the number after `+` in `pubspec.yaml`) for each update. Android requires the installed app and its update to share a signing identity. If Google Play signs the installed copy with a different key, the GitHub APK cannot update that copy in place.
+
 ## Test on the local network
 
 1. Start the matching kiosk branch with HTTPS and an accessible public certificate. Enable Avahi `_servicetimer._tcp` on port 443 for automatic discovery. On iOS grant Local Network permission when prompted.
