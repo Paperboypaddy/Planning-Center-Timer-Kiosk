@@ -20,3 +20,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run the full install + kiosk smoke test
         run: sudo bash .github/scripts/install-test.sh
+      - name: Collect installer service logs on failure
+        if: failure()
+        run: |
+          sudo journalctl --boot --no-pager --lines=250 \
+            -u lightdm -u kiosk-first-boot -u kiosk-browser -u kiosk-control -u caddy

@@ -18,6 +18,8 @@
 
   services.planningcenter-timer-kiosk = {
     enable = true;
+    # For a TV connected directly to the Pi via HDMI:
+    # localDisplay = true;
     # Optional: EnvironmentFile with KIOSK_PCO_API_KEY=…
     # pcoApiKeyFile = "/run/secrets/pco-api-key";
   };

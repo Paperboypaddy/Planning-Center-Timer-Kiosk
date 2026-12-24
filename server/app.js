@@ -48,6 +48,16 @@ const wifiModule = require('./wifi');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
+// The request body may finish before the client receives a response.
+function responseSignal(res) {
+  const controller = new AbortController();
+  if (res.destroyed) controller.abort();
+  else res.once('close', () => {
+    if (!res.writableFinished) controller.abort();
+  });
+  return controller.signal;
+}
+
 function createApp({
   config, kiosk, configPath, idleUrl, logger = console,
   cec = cecModule, wifi = wifiModule, runScheduler = false, nativeOnly = false,
@@ -376,7 +386,7 @@ function createApp({
       const info = await getUpdateInfo({
         version,
         includePrereleases: config.update.includePrereleases,
-        signal: req.signal,
+        signal: responseSignal(res),
       });
       info.canApplyUpdate = canApplyUpdate(process.env, updatePlatform);
       if (info.updateAvailable && !info.canApplyUpdate) {
@@ -414,7 +424,7 @@ function createApp({
       // on failure the updater resolves the latest release itself.
       let target = null;
       try {
-        const info = await getUpdateInfo({ version, includePrereleases: config.update.includePrereleases, signal: req.signal });
+        const info = await getUpdateInfo({ version, includePrereleases: config.update.includePrereleases, signal: responseSignal(res) });
         if (info.updateAvailable && info.latestVersion) target = info.latestVersion;
       } catch {
         /* updater falls back to its own resolution */
@@ -593,7 +603,7 @@ function createApp({
     if (!apiKey) return res.status(400).json({ error: 'Sign in to Planning Center or configure an API key.' });
     try {
       const existing = new Set(config.services.map((s) => s.serviceId));
-      const groups = await listPlanGroups({ apiKey, signal: req.signal });
+      const groups = await listPlanGroups({ apiKey, signal: responseSignal(res) });
       for (const group of groups) {
         for (const st of group.serviceTypes) {
           for (const plan of st.plans) plan.existing = existing.has(plan.id);
@@ -614,7 +624,7 @@ function createApp({
     const planIds = Array.isArray((req.body || {}).planIds) ? (req.body.planIds || []).map(String) : [];
     if (!planIds.length) return res.status(400).json({ error: 'planIds is required' });
     try {
-      const plans = await listPlans({ apiKey, signal: req.signal });
+      const plans = await listPlans({ apiKey, signal: responseSignal(res) });
       const existingIds = new Set(config.services.map((s) => s.serviceId));
       const created = [];
       const skipped = [];
@@ -654,7 +664,7 @@ function createApp({
 
   app.get('/api/wifi/status', async (req, res) => {
     try {
-      res.json(await wifi.status({ signal: req.signal }));
+      res.json(await wifi.status({ signal: responseSignal(res) }));
     } catch (err) {
       res.status(502).json({ error: err.message });
     }
@@ -663,7 +673,7 @@ function createApp({
   // Rescans (a few seconds on an SBC) and returns nearby networks.
   app.get('/api/wifi/networks', async (req, res) => {
     try {
-      const r = await wifi.listNetworks({ signal: req.signal });
+      const r = await wifi.listNetworks({ signal: responseSignal(res) });
       if (!r.ok) return res.status(502).json({ error: r.error || 'wifi scan failed' });
       res.json({ supported: true, networks: r.networks });
     } catch (err) {

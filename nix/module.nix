@@ -19,6 +19,7 @@ let
   controlPort = 3001;
   cdpPort = 9222;
 
+  caddy = config.services.caddy;
   hostName = config.networking.hostName;
   certHost = "${hostName}.local";
 
@@ -29,12 +30,16 @@ let
     set -euo pipefail
     # Cage starts the client with cwd=/; Chromium hangs unless we cd first.
     cd "$HOME"
+    ${lib.getExe pkgs.curl} --fail --silent --show-error --output /dev/null \
+      --retry 20 --retry-connrefused --retry-max-time 30 --max-time 2 "$KIOSK_URL"
     exec ${lib.getExe' cfg.package "planningcenter-timer-kiosk-browser"} --kiosk
   '';
 in
 {
   options.services.planningcenter-timer-kiosk = {
-    enable = mkEnableOption "Planning Center Timer Kiosk (Cage/Wayland + control server + Caddy TLS)";
+    enable = mkEnableOption "Service Timer control server and HTTPS panel";
+
+    localDisplay = mkEnableOption "the local HDMI timer display using Cage and Chromium";
 
     package = mkPackageOption pkgs "planningcenter-timer-kiosk" { };
 
@@ -112,7 +117,11 @@ in
     # Check-for-updates still works; apply via nixos-rebuild / flake bump.
     systemd.services.planningcenter-timer-kiosk = {
       description = "Planning Center Timer Kiosk control server";
-      after = [ "network.target" ];
+      after = [
+        "network.target"
+        "planningcenter-timer-kiosk-cert.service"
+      ];
+      requires = [ "planningcenter-timer-kiosk-cert.service" ];
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
         Type = "simple";
@@ -124,18 +133,18 @@ in
         RestartSec = "5";
         PrivateTmp = true;
         # Scheduled reboot uses `sudo -n systemctl reboot` (narrow sudoers rule).
-        StateDirectory = lib.mkIf (lib.hasPrefix "/var/lib/" stateDir) (
-          lib.removePrefix "/var/lib/" stateDir
-        );
         Environment = [
           "KIOSK_PORT=${toString controlPort}"
           "KIOSK_CERT=${certFile}"
           "KIOSK_PANEL_PORT=${toString cfg.panelPort}"
           "KIOSK_CONFIG=${stateDir}/config.json"
+          "KIOSK_UPDATE_SCRIPT="
+        ]
+        ++ lib.optionals cfg.localDisplay [
           "KIOSK_CDP_HOST=127.0.0.1"
           "KIOSK_CDP_PORT=${toString cdpPort}"
-          "KIOSK_UPDATE_SCRIPT="
-        ];
+        ]
+        ++ lib.optional (!cfg.localDisplay) "KIOSK_NATIVE_DISPLAYS_ONLY=1";
         EnvironmentFile = lib.mkIf (cfg.pcoApiKeyFile != null) [ cfg.pcoApiKeyFile ];
       };
     };
@@ -143,9 +152,7 @@ in
     # TLS certs for Caddy (self-signed, generated once into stateDir/tls).
     systemd.services.planningcenter-timer-kiosk-cert = {
       description = "Generate Planning Center Kiosk TLS certificate";
-      wantedBy = [ "multi-user.target" ];
-      before = [ "caddy.service" ];
-      after = [ "local-fs.target" ];
+      after = [ "systemd-tmpfiles-setup.service" ];
       path = [
         cfg.package
         pkgs.coreutils
@@ -161,7 +168,8 @@ in
           ${lib.getExe' cfg.package "planningcenter-timer-kiosk-gen-cert"} \
             ${lib.escapeShellArg "${stateDir}/tls"} \
             ${lib.escapeShellArg certHost}
-          chown caddy:caddy ${lib.escapeShellArg certFile} ${lib.escapeShellArg keyFile}
+          chown ${lib.escapeShellArg "${caddy.user}:${caddy.group}"} \
+            ${lib.escapeShellArg certFile} ${lib.escapeShellArg keyFile}
           chmod 644 ${lib.escapeShellArg certFile}
           chmod 600 ${lib.escapeShellArg keyFile}
         '';
@@ -170,11 +178,13 @@ in
 
     systemd.tmpfiles.rules = [
       "d ${stateDir} 0750 ${cfg.user} ${cfg.group} -"
-      "d ${stateDir}/chromium-profile 0750 ${cfg.user} ${cfg.group} -"
-      "d ${stateDir}/tls 0751 root caddy -"
-    ];
+      # Caddy needs search access to reach its TLS directory.
+      "a+ ${stateDir} - - - - u:${caddy.user}:--x"
+      "d ${stateDir}/tls 0751 root ${caddy.group} -"
+    ]
+    ++ lib.optional cfg.localDisplay "d ${stateDir}/chromium-profile 0750 ${cfg.user} ${cfg.group} -";
 
-    services.cage = {
+    services.cage = mkIf cfg.localDisplay {
       enable = true;
       user = cfg.user;
       program = browserWrapper;
@@ -190,7 +200,7 @@ in
     };
 
     # Prefer starting Chromium after the control server is up.
-    systemd.services."cage-tty1" = {
+    systemd.services."cage-tty1" = mkIf cfg.localDisplay {
       after = [
         "planningcenter-timer-kiosk.service"
         "network.target"
@@ -215,7 +225,7 @@ in
         "planningcenter-timer-kiosk-cert.service"
         "planningcenter-timer-kiosk.service"
       ];
-      wants = [ "planningcenter-timer-kiosk-cert.service" ];
+      requires = [ "planningcenter-timer-kiosk-cert.service" ];
     };
 
     networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ cfg.panelPort ];

@@ -93,7 +93,7 @@ JDK 17, Android platform 34 and build tools 34.0.0. Its debug APK is for
 isolated migration tests only.
 
 **Platforms:** Linux (Debian/Ubuntu, Raspberry Pi, Orange Pi, x86 Mini PCs),
-[NixOS](docs/PLATFORMS.md#nixos-declarative-cagewayland), Windows, and macOS.
+[NixOS](docs/PLATFORMS.md#nixos-local-timer-server), Windows, and macOS.
 See [docs/PLATFORMS.md](docs/PLATFORMS.md) for setup and feature differences.
 
 ---
@@ -103,7 +103,7 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for setup and feature differences.
 | Platform | Command / build |
 | --- | --- |
 | **Linux** | `sudo ./kiosk/install.sh` |
-| **NixOS** | Flake module — see [PLATFORMS.md](docs/PLATFORMS.md#nixos-declarative-cagewayland) |
+| **NixOS** | Flake module — see [PLATFORMS.md](docs/PLATFORMS.md#nixos-local-timer-server) |
 | **Windows** | `installer\windows\build-windows.ps1` → portable exe + installer |
 | **macOS** | `./kiosk/install-macos.sh` |
 

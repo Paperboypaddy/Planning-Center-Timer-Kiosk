@@ -1,6 +1,7 @@
 # Platforms
 
-Computer kiosks use Node and Chromium. Android TV and Apple TV can run a
+The computer timer server runs on Node. A directly attached display uses Chromium.
+Android TV and Apple TV can run a
 [standalone host](TV-HOST-MODE.md) or connect as a [display](NATIVE-TV.md).
 The matrix below describes computer installations.
 
@@ -13,7 +14,7 @@ Related: [SETUP.md](SETUP.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [README](../R
 | Feature | Linux (Debian) | NixOS | Windows | macOS |
 | --- | :---: | :---: | :---: | :---: |
 | Control server + panel | ✅ | ✅ | ✅ | ✅ |
-| Kiosk browser (CDP-driven) | ✅ X11 | ✅ Cage/Wayland | ✅ | ✅ |
+| Kiosk browser (CDP-driven) | ✅ X11 | Optional HDMI display | ✅ | ✅ |
 | Display type / theme | ✅ | ✅ | ✅ | ✅ |
 | QR and phone sign-in | Local tests | Module wired | Adapter wired | Adapter wired |
 | PCO API importer | ✅ | ✅ | ✅ | ✅ |
@@ -31,7 +32,7 @@ flowchart TB
   Core["Shared core<br/>server/ + public/"]
 
   Core --> Linux["Linux<br/>install.sh · systemd · Caddy · X11"]
-  Core --> NixOS["NixOS<br/>flake module · Cage/Wayland"]
+  Core --> NixOS["NixOS<br/>flake module · optional HDMI"]
   Core --> Windows["Windows<br/>Electron · in-process HTTPS"]
   Core --> macOS["macOS<br/>launchd · Homebrew Caddy"]
 ```
@@ -51,10 +52,11 @@ Installs packages, the X/lightdm kiosk session, the control server, Caddy
 
 ---
 
-## NixOS (declarative, Cage/Wayland)
+## NixOS (local timer server)
 
-Enable the module and the machine boots into the kiosk: Cage on tty1 →
-Chromium, control server, Caddy TLS panel.
+Enable the module to start the local timer server and HTTPS control panel.
+Pair an Apple TV or Android TV using [the native display guide](NATIVE-TV.md).
+This setup runs without Chromium on the NixOS host.
 
 **Releases:** pin a published GitHub release tag (same tags as Windows/Linux).
 There is no separate Nix binary — the tag *is* the flake ref. CI runs
@@ -83,6 +85,23 @@ There is no separate Nix binary — the tag *is* the flake ref. CI runs
 ```
 
 See [`nix/example-configuration.nix`](../nix/example-configuration.nix).
+
+For a Raspberry Pi, set the host system to `aarch64-linux` and include the
+hardware configuration for your Pi model. The host configuration supplies the
+bootloader, storage, networking, and graphics support.
+
+After switching, open the HTTPS panel from another LAN device and create the
+administrator account. Pair a TV from the **Native TV displays** section.
+For a TV plugged directly into the Pi via HDMI, set
+`services.planningcenter-timer-kiosk.localDisplay = true` to show the same
+local timer in a fullscreen Chromium window under Cage.
+
+Inspect the current boot's service logs with `journalctl`.
+
+```sh
+journalctl -b -u planningcenter-timer-kiosk \
+  -u planningcenter-timer-kiosk-cert -u caddy
+```
 
 | | |
 | --- | --- |

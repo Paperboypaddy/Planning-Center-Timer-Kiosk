@@ -9,8 +9,8 @@ Get a kiosk running on real hardware in this order:
 5. Add services
 
 Assumes Raspberry Pi OS, Debian, or Ubuntu on **arm64 or amd64** with a display
-attached. For NixOS (Cage/Wayland), use
-[PLATFORMS.md](PLATFORMS.md#nixos-declarative-cagewayland) instead.
+attached. For NixOS, use
+[PLATFORMS.md](PLATFORMS.md#nixos-local-timer-server) instead.
 
 ---
 
