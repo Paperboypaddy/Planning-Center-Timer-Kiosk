@@ -127,10 +127,10 @@ Everything the server persists lives in one JSON file (`KIOSK_CONFIG`, default
 }
 ```
 
-Versions are **date-based** (`YYYY.M.D`, e.g. `2026.8.4`) in `package.json`
-and `app/package.json`; the update checker (`server/update.js`) compares them
+Versions are **date-based** (`YYYY.M.DNN`, e.g. `2026.12.2500`; `NN` counts that day's
+releases from `00`), set with `npm run bump`; the update checker (`server/update.js`) compares them
 numerically. Releases are created manually from the GitHub Releases page
-(stable `YYYY.M.D`, or `YYYY.M.D-beta` marked as pre-release). `server/update.js`
+(stable `YYYY.M.DNN`, or `YYYY.M.DNN-beta` marked as pre-release). `server/update.js`
 uses `/releases/latest` (stable only) unless `config.update.includePrereleases`
 is on (then it reads the newest entry of `/releases`). `.github/workflows/
 release.yml` auto-attaches the Windows artifacts + source tarball when a

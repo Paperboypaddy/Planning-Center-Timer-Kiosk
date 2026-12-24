@@ -333,16 +333,17 @@ GitHub for a newer release. Releases are **manual** — they never happen on a
 push or commit; you create one from the GitHub Releases page when you want to
 cut it:
 
-- **Stable release:** tag `YYYY.M.D` (e.g. `2026.8.4`), published normally.
-- **Beta/pre-release:** tag `YYYY.M.D-beta` (e.g. `2026.8.5-beta`) with the
+- **Stable release:** tag `YYYY.M.DNN` (e.g. `2026.12.2500`; `NN` counts that
+  day's releases from `00`), published normally.
+- **Beta/pre-release:** tag `YYYY.M.DNN-beta` (e.g. `2026.12.2500-beta`) with the
   "pre-release" checkbox — these only show up if the panel's **Include
   prereleases (beta/unstable)** toggle is on, so stable panels auto-update and
   betas stay opt-in.
 
-> **Before tagging, bump `package.json` (and `app/package.json`) to the release
-> version.** The updater verifies that the tarball's version matches the tag,
-> so a beta tagged `2026.8.5-beta` must ship a `package.json` that also says
-> `2026.8.5-beta`, or the update is refused as a downgrade guard.
+> **Before tagging, run `npm run bump` (or `npm run bump -- beta`) and commit
+> the result.** The updater verifies that the tarball's version matches the tag,
+> so a beta tagged `2026.12.2500-beta` must ship a `package.json` that also says
+> `2026.12.2500-beta`, or the update is refused as a downgrade guard.
 
 Publishing a release triggers the `release` workflow, which builds the Windows
 app and **attaches** the portable exe, the installer, a source tarball, and a
