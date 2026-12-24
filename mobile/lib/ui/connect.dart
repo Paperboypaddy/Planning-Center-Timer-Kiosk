@@ -362,6 +362,7 @@ Future<void> _pair(
   app.TimerController c,
   Kiosk kiosk, {
   bool identify = false,
+  bool scanned = false,
 }) async {
   final prompt = await c.beginPair(kiosk);
   if (prompt == null) return;
@@ -380,6 +381,7 @@ Future<void> _pair(
     prompt,
     matched && prompt.seconds > 0,
     identifyOnly: identify,
+    scanned: scanned,
   );
 }
 

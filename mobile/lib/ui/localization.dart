@@ -16,12 +16,15 @@ extension _Strings on BuildContext {
 }
 
 const _korean = <String, String>{
-  'Scan the QR on the kiosk screen to create the administrator.': '관리자 계정을 만들려면 키오스크 화면의 QR 코드를 스캔하세요.',
+  'Scan the QR on the kiosk screen to create the administrator.':
+      '관리자 계정을 만들려면 키오스크 화면의 QR 코드를 스캔하세요.',
   'Connect kiosk to Wi-Fi': '키오스크를 Wi-Fi에 연결',
   'Wi-Fi name': 'Wi-Fi 이름',
   'Wi-Fi password (optional)': 'Wi-Fi 비밀번호(선택 사항)',
-  'Join the same Wi-Fi on your phone, then reopen the kiosk.': '휴대폰을 같은 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
-  'The setup network will disconnect. Join the new Wi-Fi on your phone, then reopen the kiosk.': '설정용 네트워크의 연결이 끊어집니다. 휴대폰을 새 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
+  'Join the same Wi-Fi on your phone, then reopen the kiosk.':
+      '휴대폰을 같은 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
+  'The setup network will disconnect. Join the new Wi-Fi on your phone, then reopen the kiosk.':
+      '설정용 네트워크의 연결이 끊어집니다. 휴대폰을 새 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
   'Countdown mode': '카운트다운 모드',
   'Full item length': '항목 전체 시간',
   'End item on time': '항목 종료 시간 준수',
@@ -206,6 +209,14 @@ const _korean = <String, String>{
   'You can keep controlling the loaded timer. Sign in again to import or load another plan.':
       '불러온 타이머를 계속 조작할 수 있습니다. 다른 순서를 가져오거나 불러오려면 다시 로그인하세요.',
   'Sign in to Planning Center': 'Planning Center에 로그인',
+  'Planning Center sign-in was canceled. Sign in when you are ready.':
+      'Planning Center 로그인이 취소되었습니다. 준비되면 다시 로그인하세요.',
+  'Planning Center sign-in was not completed. Try again.':
+      'Planning Center 로그인이 완료되지 않았습니다. 다시 시도하세요.',
+  'Planning Center sign-in was interrupted. Try again.':
+      'Planning Center 로그인이 중단되었습니다. 다시 시도하세요.',
+  'Scan the code on the kiosk screen. If this kiosk still needs Planning Center, sign-in opens next.':
+      '키오스크 화면의 코드를 스캔하세요. Planning Center 연결이 필요하면 이어서 로그인이 열립니다.',
   'Upcoming plans': '예정된 순서',
   'No new upcoming plans.': '새로 가져올 순서가 없습니다.',
   'The first item will appear paused on the TV, replacing the current countdown.':

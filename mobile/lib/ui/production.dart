@@ -103,7 +103,7 @@ Future<void> _productionHub(BuildContext context, app.TimerController c) async {
           }
         }
       } else {
-        await c.connectPlanningCenter();
+        await _planningCenterSignIn(context, c);
       }
     case 'dashboard':
       await _dashboard(context, c);
@@ -515,6 +515,15 @@ class _KioskLabelEditorState extends State<_KioskLabelEditor> {
   );
 }
 
+Future<void> _planningCenterSignIn(
+  BuildContext context,
+  app.TimerController c,
+) async {
+  if (await c.connectPlanningCenter() && context.mounted) {
+    await _services(context, c);
+  }
+}
+
 Future<void> _scanPairingQr(BuildContext context, app.TimerController c) async {
   final value = await _sheet<String>(
     context,
@@ -531,9 +540,9 @@ Future<void> _scanPairingQr(BuildContext context, app.TimerController c) async {
     final result = await c.verifyPairingLocator(locator);
     if (context.mounted && result != null) {
       if (c.saved.containsKey(result.id)) {
-        await c.select(result);
+        await c.select(result, scanned: true);
       } else {
-        await _pair(context, c, result);
+        await _pair(context, c, result, scanned: true);
       }
     }
   } on FormatException catch (_) {
@@ -565,7 +574,7 @@ class _QrReaderState extends State<_QrReader> {
     children: [
       Text(
         context.tr(
-          'Scan the code displayed on the TV, then compare the fresh pairing symbols.',
+          'Scan the code on the kiosk screen. If this kiosk still needs Planning Center, sign-in opens next.',
         ),
         style: _type(15, color: context.muted),
       ),

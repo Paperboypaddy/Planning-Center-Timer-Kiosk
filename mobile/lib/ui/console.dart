@@ -35,11 +35,7 @@ class _Console extends StatelessWidget {
             FilledButton.icon(
               onPressed: c.busy
                   ? null
-                  : () async {
-                      if (await c.connectPlanningCenter() && context.mounted) {
-                        await _services(context, c);
-                      }
-                    },
+                  : () => _planningCenterSignIn(context, c),
               icon: const Icon(Icons.login_rounded),
               label: Text(context.tr('Sign in to Planning Center')),
             )
@@ -65,6 +61,15 @@ class _Console extends StatelessWidget {
             trailing: Icons.expand_more_rounded,
             tip: context.tr('Services'),
             onTap: c.busy ? null : () => _services(context, c),
+          ),
+        if (!context.restricted &&
+            !c.reconnecting &&
+            c.supportsPcoSignIn &&
+            !c.pcoConnected)
+          _Option(
+            title: context.tr('Sign in to Planning Center'),
+            icon: Icons.login_rounded,
+            onTap: c.busy ? null : () => _planningCenterSignIn(context, c),
           ),
         const SizedBox(height: 16),
         DecoratedBox(

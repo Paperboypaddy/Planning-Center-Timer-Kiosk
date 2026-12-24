@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
 import 'api.dart';
@@ -127,10 +128,12 @@ class PcoSignIn {
       return result!;
     } on ApiException {
       rethrow;
-    } catch (_) {
-      throw const ApiException(
+    } catch (error) {
+      throw ApiException(
         400,
-        'Planning Center sign-in was interrupted. Try again.',
+        error is PlatformException && error.code == 'CANCELED'
+            ? 'Planning Center sign-in was canceled. Sign in when you are ready.'
+            : 'Planning Center sign-in was interrupted. Try again.',
       );
     } finally {
       await subscription.cancel();

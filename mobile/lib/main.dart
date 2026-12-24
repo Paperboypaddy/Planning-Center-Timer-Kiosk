@@ -53,6 +53,24 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     _navigator.currentState?.popUntil((route) => route.isFirst);
   }
 
+  /// A scanned kiosk that still needs Planning Center goes straight to the
+  /// real sign-in, then to choosing a service. This runs once for each scan.
+  void _signInAfterScan() {
+    final c = controller;
+    if (!c.takePcoSignIn()) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || c != controller || !await c.connectPlanningCenter()) {
+        return;
+      }
+      // Unlocking the app rebuilds the navigator, so look it up afterwards.
+      await WidgetsBinding.instance.endOfFrame;
+      final context = _navigator.currentContext;
+      if (context != null && context.mounted && c == controller) {
+        await _services(context, c);
+      }
+    });
+  }
+
   void _setFocus(bool value) => setState(() => _focused = value);
 
   void _toggleDemo() => _swapPractice();
@@ -81,6 +99,8 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     WidgetsBinding.instance.addObserver(this);
     _page = controller.page;
     controller.addListener(_dismissStaleRoutes);
+    // Practice kiosks never sign in, so only the real controller matters.
+    widget.controller.addListener(_signInAfterScan);
     settings.productionPlatform.setCommandHandler(
       (data) => controller.companionCommand(data),
     );
@@ -104,6 +124,7 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     WidgetsBinding.instance.removeObserver(this);
     settings.productionPlatform.setCommandHandler(null);
     controller.removeListener(_dismissStaleRoutes);
+    widget.controller.removeListener(_signInAfterScan);
     _demo?.dispose();
     widget.controller.dispose();
     super.dispose();

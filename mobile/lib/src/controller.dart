@@ -303,6 +303,10 @@ class TimerController extends ChangeNotifier {
   Page page = Page.kiosks;
   Kiosk? selected;
   String? _setupToken;
+  // The kiosk being opened from a scanned code. Its first signed-in screen
+  // decides once whether Planning Center sign-in should start by itself.
+  String? _scannedId;
+  bool _pcoSignInDue = false;
   TimerSnapshot? timer;
   bool busy = false, setupRequired = false, scanning = false;
   String? message, storageWarning;
@@ -463,6 +467,10 @@ class TimerController extends ChangeNotifier {
     page = Page.kiosks;
     selected = null;
     _setupToken = null;
+    // Leaving on purpose ends the scan. A failed connection or a Wi-Fi
+    // handover returns here too, and the same kiosk can still continue.
+    if (!keepMessage) _scannedId = null;
+    _pcoSignInDue = false;
     timer = null;
     role = 'admin';
     supportsProduction = false;
@@ -642,6 +650,7 @@ class TimerController extends ChangeNotifier {
     PairPrompt prompt,
     bool confirmed, {
     bool identifyOnly = false,
+    bool scanned = false,
   }) async {
     final stamp = _generation;
     try {
@@ -661,7 +670,7 @@ class TimerController extends ChangeNotifier {
           cookie: saved[kiosk.id]?.cookie,
         );
         await _save();
-        if (stamp == _generation) await select(kiosk);
+        if (stamp == _generation) await select(kiosk, scanned: scanned);
       } else {
         _notice(confirmed ? 'TV verified.' : null);
       }
@@ -699,8 +708,10 @@ class TimerController extends ChangeNotifier {
     }
   }
 
-  Future<void> select(Kiosk kiosk) async {
+  Future<void> select(Kiosk kiosk, {bool scanned = false}) async {
     if (busy || !_available || !saved.containsKey(kiosk.id)) return;
+    if (scanned) _scannedId = kiosk.id;
+    if (_scannedId != kiosk.id) _scannedId = null;
     final entry = saved[kiosk.id]!;
     final candidates = <Uri, Kiosk>{
       kiosk.address: kiosk,
@@ -859,7 +870,21 @@ class TimerController extends ChangeNotifier {
     final data = await _request('timer');
     page = Page.timer;
     _acceptTimer(data, latency: elapsed.elapsed);
+    // A setup hotspot has no internet, so that scan waits for the venue Wi-Fi.
+    if (_scannedId == selected?.id && !setupHotspot) {
+      _scannedId = null;
+      _pcoSignInDue =
+          supportsPcoSignIn && canAdminister && !pcoConnected && !demoKiosk;
+    }
     unawaited(device.keepAwake(_active).catchError((_) {}));
+  }
+
+  /// True once after a scanned kiosk opens and still needs Planning Center.
+  /// Canceling never makes it true again; only another scan can.
+  bool takePcoSignIn() {
+    if (busy || !_pcoSignInDue) return false;
+    _pcoSignInDue = false;
+    return page == Page.timer;
   }
 
   Future<Json> _request(String path, {Json? body}) async {
@@ -932,7 +957,9 @@ class TimerController extends ChangeNotifier {
         busy = false;
         _publishSurfaces();
         notifyListeners();
-        _schedulePoll();
+        // The sign-in browser puts the app in the background. Confirm the
+        // timer right away so the controls return without a pause.
+        _schedulePoll(_needsRevalidation ? Duration.zero : null);
       }
     }
   }
@@ -1118,6 +1145,7 @@ class TimerController extends ChangeNotifier {
       _queue.clear();
       selected = kiosk;
       _setupToken = locator.setupToken;
+      _scannedId = kiosk.id;
       role = 'admin';
       setupRequired = true;
       page = Page.login;
@@ -1285,6 +1313,7 @@ class TimerController extends ChangeNotifier {
         );
       }
       final callback = await pcoSignIn.authorize(url);
+      await _unlocked();
       if (stamp != _generation || _disposed || operatorSettings.locked) return;
       final result = await _request('pco/oauth/finish', body: callback);
       if (result['connected'] != true) {
@@ -1297,6 +1326,21 @@ class TimerController extends ChangeNotifier {
       completed = true;
     });
     return completed;
+  }
+
+  /// The app can lock itself while the sign-in browser is in front. The code
+  /// stays in memory and reaches the kiosk only after the person unlocks.
+  Future<void> _unlocked() {
+    final done = Completer<void>();
+    void check() {
+      if (operatorSettings.locked && !_disposed) return;
+      operatorSettings.removeListener(check);
+      if (!done.isCompleted) done.complete();
+    }
+
+    operatorSettings.addListener(check);
+    check();
+    return done.future;
   }
 
   Future<bool> disconnectPlanningCenter() async {
