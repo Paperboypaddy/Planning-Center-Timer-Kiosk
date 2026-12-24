@@ -58,6 +58,11 @@ Enable the module to start the local timer server and HTTPS control panel.
 Pair an Apple TV or Android TV using [the native display guide](NATIVE-TV.md).
 This setup runs without Chromium on the NixOS host.
 
+**Upgrading an existing HDMI kiosk?** If your NixOS configuration only sets
+`services.planningcenter-timer-kiosk.enable = true`, add
+`services.planningcenter-timer-kiosk.localDisplay = true` before upgrading to
+keep the timer visible on the attached TV.
+
 **Releases:** pin a published GitHub release tag (same tags as Windows/Linux).
 There is no separate Nix binary — the tag *is* the flake ref. CI runs
 `nix flake check` on `x86_64-linux` and `aarch64-linux` for every PR, push to
