@@ -17,9 +17,9 @@ Android TV and Apple TV can host a Service Timer kiosk directly. Existing displa
 
 ## Local builds
 
-Install root npm dependencies (`npm ci`, including dev dependencies), Flutter mobile dependencies (`cd mobile && flutter pub get`), Android SDK 37 (the TV module targets API 36) and the normal Android toolchain. The Gradle `:tv:assembleDebug` and `:tv:bundleRelease` tasks build the shared host automatically. The Android phone's `:app:assembleDebug` includes the new QR and OAuth flow.
+Install root npm dependencies (`npm ci`, including dev dependencies), Flutter mobile dependencies (`cd mobile && flutter pub get`), Android SDK 37 (the TV module targets API 36) and the normal Android toolchain. The Gradle `:tv:assembleRelease` and `:tv:bundleRelease` tasks build the shared host automatically. The Android phone's `:app:assembleRelease` includes the new QR and OAuth flow.
 
-Open `tvos/ServiceTimerTV.xcodeproj` and build the `ServiceTimerTV` scheme. The bundle build phase requires Node, npm dependencies and access to the repository sources. Local command-line builds use `ENABLE_USER_SCRIPT_SANDBOXING=NO`. A simulator build using normal Xcode local signing provides its simulated application-identifier entitlement for Keychain. Unsigned device archives can be created with `CODE_SIGNING_ALLOWED=NO`. Build the Flutter phone on an iOS simulator with `flutter build ios --simulator --debug --no-codesign -d <device-id>` (the companion target requires a selected device).
+Open `tvos/ServiceTimerTV.xcodeproj` and build the `ServiceTimerTV` scheme. The bundle build phase requires Node, npm dependencies and access to the repository sources. Local command-line builds use `ENABLE_USER_SCRIPT_SANDBOXING=NO`. A simulator build using normal Xcode local signing provides its simulated application-identifier entitlement for Keychain. Unsigned device archives can be created with `CODE_SIGNING_ALLOWED=NO`. For simulator-only debugging, build the Flutter phone on an iOS simulator with `flutter build ios --simulator --debug --no-codesign -d <device-id>` (the companion target requires a selected device).
 
 ## Verification
 

@@ -11,7 +11,7 @@ were copied verbatim in `e737c73`. They describe the project before this
 integration. The SaaS proposal remains a later, optional initiative.
 
 No generated store binaries, API credentials or live service data are
-required for the synthetic suite. New changes have not been distributed.
+required for the synthetic suite. The store records below describe the original acceptance run. Check the PR for subsequent testing releases.
 
 ## Local results on 23 December 2026
 

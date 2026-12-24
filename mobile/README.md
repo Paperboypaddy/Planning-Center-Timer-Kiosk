@@ -4,7 +4,9 @@ Flutter controller for Android and iOS. The local kiosk server owns the service 
 
 ## Build and test
 
-- Use Flutter 3.50.1 (Dart 3.14), JDK 17, Android SDK 36, and Xcode for iOS. Dependencies are pinned in `pubspec.lock`.
+Use `tool/build-release.sh` for device builds. It installs locked dependencies and builds production bundles. Xcode Run and Archive use Release, while Test uses Debug. For Flutter simulator work, explicitly select Debug. Use `flutter run --release` only with a configured signing identity on a development device. Do not replace a Play or TestFlight installation with a local build.
+
+- Use Flutter 3.50.1 (Dart 3.14), JDK 17, Android SDK 37, and Xcode for iOS. Dependencies are pinned in `pubspec.lock`.
 - Android supports API 26 and later; the target SDK is 36. iOS supports iOS 15 and later.
 - From this directory run:
 
@@ -12,13 +14,11 @@ Flutter controller for Android and iOS. The local kiosk server owns the service 
 flutter pub get --enforce-lockfile
 flutter analyze
 flutter test
-flutter build apk --debug
-flutter build ios --simulator
-flutter devices
-flutter run -d <device-id>
+flutter build appbundle --release
+flutter build ios --release --no-codesign  # macOS only
 ```
 
-Install the debug APK from `build/app/outputs/flutter-apk/app-debug.apk`. Because its application ID matches the Java preview, updating an existing installation requires the existing signing identity; keep the previous build available during testing. The Flutter version migrates the Java preview pairings and sessions into encrypted storage when installed with the existing signing identity. It removes the plaintext legacy session store only after the encrypted write succeeds. A fresh installation needs pairing and sign-in. iOS clears previous app Keychain kiosk data on a fresh installation (including a one-time reset for Flutter preview installs created before the install marker). If an encrypted store cannot be read, the app preserves it, allows session-only use, and offers a confirmed recovery action that keeps readable pairings and retains a protected backup when available. iOS physical-device builds require a configured signing team. Production distribution requires owner-managed release signing.
+Use the signed Play testing release on devices. Because its application ID matches the Java preview, updating an existing installation requires the existing signing identity; keep the previous build available during testing. The Flutter version migrates the Java preview pairings and sessions into encrypted storage when installed with the existing signing identity. It removes the plaintext legacy session store only after the encrypted write succeeds. A fresh installation needs pairing and sign-in. iOS clears previous app Keychain kiosk data on a fresh installation (including a one-time reset for Flutter preview installs created before the install marker). If an encrypted store cannot be read, the app preserves it, allows session-only use, and offers a confirmed recovery action that keeps readable pairings and retains a protected backup when available. iOS physical-device builds require a configured signing team. Production distribution requires owner-managed release signing.
 
 ## Test on the local network
 
@@ -75,14 +75,14 @@ Use **Production tools** for the grouped multi-kiosk dashboard, pre-service read
 
 Phone notifications and companion apps require explicit enablement. The watch receives the last verified countdown from its paired phone through WatchConnectivity or Wear OS Data Layer. Its Start/Pause and Back/Next commands require a reachable, active and unlocked phone with a fresh matching timer snapshot and operator privileges. Lock-screen countdowns display the most recent synchronization time and estimate the remaining time locally in the background. The app refreshes when foregrounded. Android reminders are inexact wakeup alarms and are restored after reboot. iOS uses local notifications. Delivery follows operating-system notification settings.
 
-Build the phone and Wear OS APKs from the mobile directory:
+Build the phone and Wear OS bundles from the mobile directory:
 
 ```sh
 flutter pub get
-flutter build apk --debug
-(cd android && ./gradlew :wear:assembleDebug)
+flutter build appbundle --release
+(cd android && ./gradlew :wear:bundleRelease)
 ```
 
-Both debug APKs must be signed with the same key, and their package identifier must match for Wear OS Data Layer communication. For Apple simulators, create an iPhone/watch simulator pair and run `flutter build ios --simulator -d <iphone-udid>`. The iPhone Runner app embeds the watch app and the Live Activity widget extension. Physical Apple installations require owner-team signing and provisioning, including the existing App Group.
+Both delivered apps must be signed with the same key, and their package identifier must match for Wear OS Data Layer communication. For Apple simulators, create an iPhone/watch simulator pair and run `flutter build ios --simulator -d <iphone-udid>`. The iPhone Runner app embeds the watch app and the Live Activity widget extension. Physical Apple installations require owner-team signing and provisioning, including the existing App Group.
 
 See [production-suite acceptance criteria](../docs/PRODUCTION-SUITE.md) for the full feature list and verification evidence.

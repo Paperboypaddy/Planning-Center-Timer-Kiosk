@@ -4,6 +4,16 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 
+## Production builds
+
+Run `mobile/tool/build-release.sh` from the repository root to build the Android
+phone, TV and Wear OS bundles plus iPhone, watch, widget and Apple TV artifacts
+on macOS. Other hosts build Android only. Pass `android` or `apple` to select a
+platform. See [mobile prerequisites](mobile/README.md) and [TV setup](docs/TV-HOST-MODE.md).
+This command compiles Release artifacts without publishing or installing them.
+Sign store artifacts with the distribution credentials for the existing app IDs.
+Use the existing Play testing and TestFlight tracks for device installation.
+
 ## Local timer and mobile controller (preview)
 
 The kiosk can run its own clock and TV display. Planning Center supplies the
