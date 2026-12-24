@@ -24,6 +24,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # Gradle assembles the bundled TV host alongside the phone app.
+      - name: Install TV host build dependencies
+        run: npm ci --include=dev
       - name: Check out Flutter 3.50.1
         uses: actions/checkout@v4
         with:
