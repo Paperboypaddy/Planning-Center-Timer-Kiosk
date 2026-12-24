@@ -62,6 +62,8 @@ To exercise migration on a disposable Android emulator, install a debug Service 
 
 For release compilation without publishing, run `flutter build appbundle --release` and `flutter build ios --release --no-codesign`. Use the normal Flutter build commands so the Android generated plugin registry is regenerated for each build mode. Physical-device installation requires the owner's signing setup.
 
+The [Mobile workflow](../.github/workflows/mobile.yml) runs the analyzer and tests, builds the phone, Wear OS, Android TV and unsigned iOS apps, and opens the debug TV app on an Android TV emulator. `tool/tv_screens.js` walks that app through setup, sign-in, ready, timer and external-kiosk screens. Download the `tv-screens` and `android-apps` artifacts from the workflow run.
+
 ## Operator tools (v0.6.0)
 
 - **Stage and timeline:** Enter focus mode for a distraction-free countdown with essential transport controls. The service timeline shows item progress, planned durations, and an estimated finish. A wide phone layout and tablet layout keep the current item and service order visible.

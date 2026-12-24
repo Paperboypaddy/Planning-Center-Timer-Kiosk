@@ -1,0 +1,154 @@
+name: Mobile
+
+# Phone, Wear OS and Android TV builds and tests. Nothing here is signed or
+# published. Planning Center data in these jobs is synthetic.
+on:
+  push:
+    paths: &paths
+      - 'mobile/**'
+      - 'tv-host/**'
+      - 'server/**'
+      - 'design/**'
+      - 'package*.json'
+      - '.github/workflows/mobile.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.50.1
+  NODE_VERSION: 24
+
+jobs:
+  test:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: npm ci
+      - run: node design/build.js --check
+      - run: flutter pub get --enforce-lockfile
+        working-directory: mobile
+      - run: flutter analyze
+        working-directory: mobile
+      - run: flutter test
+        working-directory: mobile
+      - name: Phone sign-in against the real kiosk server
+        run: flutter test tool/computer_contract_test.dart
+        working-directory: mobile
+
+  android:
+    name: Phone, Wear and TV builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      # The TV module bundles the shared kiosk server with esbuild.
+      - run: npm ci
+      - run: flutter pub get --enforce-lockfile
+        working-directory: mobile
+      # Flutter creates the Gradle wrapper that the other modules use.
+      - name: Phone app
+        run: |
+          flutter build apk --debug
+          flutter build appbundle --release
+        working-directory: mobile
+      - name: Wear and TV apps
+        run: ./gradlew :wear:assembleDebug :wear:assembleRelease :tv:assembleDebug :tv:assembleRelease
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-apps
+          if-no-files-found: error
+          path: |
+            mobile/build/app/outputs/flutter-apk/*.apk
+            mobile/build/app/outputs/bundle/release/*.aab
+            mobile/build/wear/outputs/apk/**/*.apk
+            mobile/build/tv/outputs/apk/**/*.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tv-debug
+          if-no-files-found: error
+          path: mobile/build/tv/outputs/apk/debug/tv-debug.apk
+
+  ios:
+    name: Unsigned iOS build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+        working-directory: mobile
+      - run: flutter build ios --release --no-codesign
+        working-directory: mobile
+
+  tv-screens:
+    name: Android TV screens
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: tv-debug
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: sudo apt-get update && sudo apt-get install -y zbar-tools
+      - name: Walk through every kiosk screen
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: android-tv
+          arch: x86_64
+          profile: tv_1080p
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: node mobile/tool/tv_screens.js tv-debug.apk tv-screens
+      # The first screen holds a setup code for a kiosk that no longer exists.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tv-screens
+          path: tv-screens
