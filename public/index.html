@@ -68,6 +68,12 @@
     </select>
     <p class="hint">Applied to every service you load, using the toggle on the PCO live page.</p>
 
+    <label for="default-countdown-mode">Default countdown mode</label>
+    <select id="default-countdown-mode">
+      <option value="">(PCO default)</option>
+    </select>
+    <p class="hint">How the countdown ends on the PCO live page. Per-service countdown modes override it.</p>
+
     <div id="panel-password-form">
       <label for="panel-current">Current password</label>
       <input id="panel-current" type="password" autocomplete="current-password">
@@ -232,6 +238,10 @@
     <input id="f-serviceid" type="text" inputmode="numeric" placeholder="e.g. 90197325" autocomplete="off" required>
     <label for="f-displaytype">Display type <em>(optional — set on the PCO live page)</em></label>
     <select id="f-displaytype">
+      <option value="">(PCO default)</option>
+    </select>
+    <label for="f-countdownmode">Countdown mode <em>(optional — how the countdown ends)</em></label>
+    <select id="f-countdownmode">
       <option value="">(PCO default)</option>
     </select>
     <div class="dialog-actions">

@@ -78,3 +78,24 @@ test('keeps retrying while there are no page targets, then connects', async () =
   driver.stop();
   await mock.close();
 });
+
+test('ensureDesktopComposition reloads when the page is in mobile composition', async () => {
+  const mock = await startMockCdp({ url: IDLE });
+  const driver = new KioskDriver({ host: '127.0.0.1', port: mock.port, idleUrl: IDLE, reconnectMs: 100 });
+  await driver.connect();
+
+  // Mobile composition (PCO renders timeline/chat only, no controller toolbar)
+  // -> the tab is reloaded so it re-renders at the emulated desktop viewport.
+  mock.setEvaluateResult(true);
+  await driver._ensureDesktopComposition();
+  assert.ok(mock.commandLog.some((c) => c.method === 'Page.reload'), 'mobile page triggers a reload');
+
+  // Desktop composition -> no reload.
+  mock.commandLog.length = 0;
+  mock.setEvaluateResult(false);
+  await driver._ensureDesktopComposition();
+  assert.ok(!mock.commandLog.some((c) => c.method === 'Page.reload'), 'desktop page does not reload');
+
+  driver.stop();
+  await mock.close();
+});

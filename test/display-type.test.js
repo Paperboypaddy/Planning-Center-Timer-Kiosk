@@ -148,12 +148,103 @@ test('POST /api/kiosk/settings/apply applies saved defaults to the current page'
     // Nothing configured: no-op.
     let r = await ctx.send('/api/kiosk/settings/apply', 'POST');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.applied, { displayType: null, theme: null });
+    assert.deepEqual(r.body.applied, { displayType: null, theme: null, countdownMode: null });
 
     await ctx.send('/api/settings', 'PUT', { defaultDisplayType: 'Countdown Full', defaultTheme: 'dark' });
     r = await ctx.send('/api/kiosk/settings/apply', 'POST');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.applied, { displayType: 'Countdown Full', theme: 'dark' });
+    assert.deepEqual(r.body.applied, { displayType: 'Countdown Full', theme: 'dark', countdownMode: null });
+  } finally {
+    await ctx.close();
+    await mock.close();
+  }
+});
+
+test('POST /api/kiosk/countdown sets the countdown mode via a desktop viewport then restores it', async () => {
+  const mock = await startMockCdp({ url: IDLE });
+  mock.setEvaluateResult({ state: 'done' });
+  const ctx = await startApp(mock.port);
+  try {
+    const res = await ctx.send('/api/kiosk/countdown', 'POST', { value: 'Countdown: End Item on Time' });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.ok, true);
+    const methods = mock.commandLog.map((c) => c.method);
+    assert.ok(methods.includes('Emulation.setDeviceMetricsOverride'), 'desktop viewport emulated');
+    assert.ok(methods.includes('Emulation.clearDeviceMetricsOverride'), 'native viewport restored');
+    assert.ok(methods.includes('Runtime.evaluate'), 'DOM script ran');
+
+    // Unknown countdown mode is rejected before touching the browser.
+    mock.commandLog.length = 0;
+    const bad = await ctx.send('/api/kiosk/countdown', 'POST', { value: 'Nope' });
+    assert.equal(bad.status, 502);
+    assert.equal(mock.commandLog.length, 0);
+  } finally {
+    await ctx.close();
+    await mock.close();
+  }
+});
+
+test('select applies the service countdown mode and reports it', async () => {
+  const mock = await startMockCdp({ url: IDLE });
+  mock.setEvaluateResult({ state: 'done' });
+  const ctx = await startApp(mock.port);
+  try {
+    const res = await ctx.send('/api/services', 'POST', {
+      name: 'Sunday',
+      serviceId: '123',
+      countdownMode: 'Countdown: End Service on Time',
+    });
+    assert.equal(res.body.service.countdownMode, 'Countdown: End Service on Time');
+
+    const sel = await ctx.send('/api/select', 'POST', { id: res.body.service.id });
+    assert.equal(sel.status, 200);
+    assert.equal(sel.body.countdownMode.value, 'Countdown: End Service on Time');
+    assert.equal(sel.body.countdownMode.applied, true);
+    assert.equal(sel.body.countdownMode.source, 'service');
+
+    // A service without a countdown mode leaves the PCO setting untouched.
+    const res2 = await ctx.send('/api/services', 'POST', { name: 'Wed', serviceId: '456' });
+    const sel2 = await ctx.send('/api/select', 'POST', { id: res2.body.service.id });
+    assert.equal(sel2.body.countdownMode, null);
+  } finally {
+    await ctx.close();
+    await mock.close();
+  }
+});
+
+test('select applies the global default countdown mode', async () => {
+  const mock = await startMockCdp({ url: IDLE });
+  mock.setEvaluateResult({ state: 'done' });
+  const ctx = await startApp(mock.port);
+  try {
+    const setRes = await ctx.send('/api/settings', 'PUT', { defaultCountdownMode: 'Countdown: Full Item Length' });
+    assert.equal(setRes.status, 200);
+    assert.equal(setRes.body.defaultCountdownMode, 'Countdown: Full Item Length');
+
+    const res = await ctx.send('/api/services', 'POST', { name: 'Sun', serviceId: '777' });
+    const sel = await ctx.send('/api/select', 'POST', { id: res.body.service.id });
+    assert.equal(sel.body.countdownMode.value, 'Countdown: Full Item Length');
+    assert.equal(sel.body.countdownMode.applied, true);
+    assert.equal(sel.body.countdownMode.source, 'default');
+
+    // Invalid settings are rejected.
+    const bad = await ctx.send('/api/settings', 'PUT', { defaultCountdownMode: 'Nope' });
+    assert.equal(bad.status, 400);
+  } finally {
+    await ctx.close();
+    await mock.close();
+  }
+});
+
+test('settings/apply applies the default countdown mode to the current page', async () => {
+  const mock = await startMockCdp({ url: IDLE });
+  mock.setEvaluateResult({ state: 'done' });
+  const ctx = await startApp(mock.port);
+  try {
+    await ctx.send('/api/settings', 'PUT', { defaultCountdownMode: 'Countdown: End Service on Time' });
+    const r = await ctx.send('/api/kiosk/settings/apply', 'POST');
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.applied, { displayType: null, theme: null, countdownMode: 'Countdown: End Service on Time' });
   } finally {
     await ctx.close();
     await mock.close();

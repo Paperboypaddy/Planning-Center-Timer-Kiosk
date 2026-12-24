@@ -20,6 +20,7 @@ test('defaults has the verified PCO live URL template', () => {
     services: [],
     defaultDisplayType: null,
     defaultTheme: null,
+    defaultCountdownMode: null,
     tv: { autoOn: false, leadMinutes: 30 },
     reboot: { cron: null },
     admin: { username: null, passwordHash: null },
@@ -48,6 +49,17 @@ test('normalize keeps display defaults, TV and reboot settings', () => {
 test('normalize migrates the old HH:MM reboot.at into a daily cron', () => {
   assert.equal(normalize({ reboot: { at: '04:30' } }).reboot.cron, '30 4 * * *');
   assert.equal(normalize({ reboot: { at: null } }).reboot.cron, null);
+});
+
+test('normalize keeps defaultCountdownMode and per-service countdownMode', () => {
+  const cfg = normalize({
+    defaultCountdownMode: 'End item on time',
+    services: [{ id: 'a', serviceId: '1', countdownMode: 'End service on time' }],
+  });
+  assert.equal(cfg.defaultCountdownMode, 'End item on time');
+  assert.equal(cfg.services[0].countdownMode, 'End service on time');
+  assert.equal(normalize({ defaultCountdownMode: 42 }).defaultCountdownMode, null);
+  assert.equal(normalize({ services: [{ id: 'a', serviceId: '1' }] }).services[0].countdownMode, '');
 });
 
 test('normalize keeps serviceTypeId on services', () => {

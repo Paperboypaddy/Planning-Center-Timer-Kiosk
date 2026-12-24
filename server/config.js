@@ -16,10 +16,12 @@ function defaults() {
     activeServiceId: null,
     services: [],
     // Global defaults applied to every service when selected:
-    //   defaultDisplayType - PCO live-controller layout ("" = leave as-is)
-    //   defaultTheme        - "light" | "dark" | null (leave as-is)
+    //   defaultDisplayType    - PCO live-controller layout ("" = leave as-is)
+    //   defaultTheme          - "light" | "dark" | null (leave as-is)
+    //   defaultCountdownMode  - how the countdown ends ("" = leave as-is)
     defaultDisplayType: null,
     defaultTheme: null,
+    defaultCountdownMode: null,
     // TV (HDMI-CEC) behavior: auto-on before the next service/rehearsal time,
     // leadMinutes before. reboot.cron is a 5-field cron expression for the
     // daily reboot (null = off).
@@ -54,6 +56,7 @@ function normalize(data) {
         name: (typeof s.name === 'string' && s.name.trim()) || s.serviceId.trim(),
         serviceId: s.serviceId.trim(),
         displayType: typeof s.displayType === 'string' ? s.displayType.trim() : '',
+        countdownMode: typeof s.countdownMode === 'string' ? s.countdownMode.trim() : '',
         serviceTypeId: typeof s.serviceTypeId === 'string' && s.serviceTypeId ? s.serviceTypeId : null,
       }));
   }
@@ -63,6 +66,7 @@ function normalize(data) {
 
   cfg.defaultDisplayType = (typeof data.defaultDisplayType === 'string' && data.defaultDisplayType) || null;
   cfg.defaultTheme = data.defaultTheme === 'light' || data.defaultTheme === 'dark' ? data.defaultTheme : null;
+  cfg.defaultCountdownMode = (typeof data.defaultCountdownMode === 'string' && data.defaultCountdownMode) || null;
 
   cfg.tv = {
     autoOn: !!(data.tv && data.tv.autoOn),
