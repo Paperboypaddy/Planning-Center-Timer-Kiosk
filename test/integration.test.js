@@ -60,7 +60,7 @@ test('services CRUD and deselect', async () => {
     assert.equal(state.activeServiceId, null);
 
     // Delete the service
-    res = await appCtx.send(`/api/services/${service.id}`, 'DELETE');
+    res = await appCtx.send('/api/services/remove', 'POST', { id: service.id });
     assert.equal(res.status, 200);
     state = await appCtx.get('/api/state');
     assert.equal(state.services.length, 0);

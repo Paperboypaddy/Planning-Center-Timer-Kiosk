@@ -23,19 +23,10 @@
   --danger-back: light-dark(#fde7e9, #442726);
   --success-back: light-dark(#dff6dd, #393d1b);
   --flyout: light-dark(#fff, #2c2c2c);
-  --titlebar: 0px;
 }
 html, body { height: 100%; }
-body { background: var(--base); color: var(--text); font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; display: grid; grid-template: var(--titlebar) 1fr / 280px 1fr; overflow: hidden; }
+body { background: var(--base); color: var(--text); font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; display: grid; grid-template: 1fr / 280px 1fr; overflow: hidden; }
 body.signed-out { grid-template-columns: 0 1fr; }
-/* In the desktop app the window itself draws Mica (Windows) or vibrancy (macOS). */
-.shell { --titlebar: 48px; }
-.shell body { background: transparent; }
-.shell.windows { --layer: light-dark(rgb(255 255 255 / .5), rgb(58 58 58 / .3)); }
-.mac { --radius: 10px; }
-#titlebar { grid-column: 1 / -1; overflow: hidden; line-height: 48px; padding-left: 16px; font-size: 12px; -webkit-app-region: drag; }
-.mac #titlebar { padding-left: 84px; font-weight: 600; font-size: 13px; }
-
 #nav { padding: 8px 4px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 #nav a { position: relative; display: flex; align-items: center; gap: 14px; min-height: 36px; margin: 0 4px; padding: 0 12px; border-radius: 4px; color: var(--text); text-decoration: none; }
 #nav a:hover { background: var(--subtle); }
@@ -107,7 +98,7 @@ dialog .error { color: var(--danger); min-height: 20px; margin-bottom: 8px; }
 dialog footer { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin: 8px -24px 0; padding: 24px; background: var(--base); border-top: 1px solid var(--card-stroke); }
 
 @media (max-width: 760px) {
-  body { grid-template: var(--titlebar) auto 1fr / 1fr; }
+  body { grid-template: auto 1fr / 1fr; }
   body.signed-out { grid-template-columns: 1fr; }
   #nav { flex-direction: row; overflow-x: auto; }
   #nav a { flex: none; }

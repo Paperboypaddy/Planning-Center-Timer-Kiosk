@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { createSetup, SetupError, OAUTH_BASE } = require('./kiosk-setup');
 
-function credentialFile(configPath, safeStorage) {
+function credentialFile(configPath) {
   const file = configPath + '.pco-credentials';
   let cached;
   function load() {
@@ -12,18 +12,16 @@ function credentialFile(configPath, safeStorage) {
     let bytes;
     try { bytes = fs.readFileSync(file); }
     catch (error) { if (error.code === 'ENOENT') { cached = null; return null; } throw error; }
-    cached = JSON.parse(safeStorage ? safeStorage.decryptString(bytes) : bytes.toString('utf8'));
+    cached = JSON.parse(bytes.toString('utf8'));
     return cached;
   }
   return {
     load,
     save(record) {
-      const data = JSON.stringify(record);
-      const bytes = safeStorage ? safeStorage.encryptString(data) : Buffer.from(data);
       const tmp = file + '.' + crypto.randomUUID();
       const fd = fs.openSync(tmp, 'wx', 0o600);
       try {
-        try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); }
+        try { fs.writeFileSync(fd, JSON.stringify(record)); fs.fsyncSync(fd); }
         finally { fs.closeSync(fd); }
         fs.renameSync(tmp, file);
         cached = record;
@@ -48,11 +46,11 @@ async function form(path, values) {
   return result;
 }
 
-function computerSetup({ configPath, admin, safeStorage, now = Date.now, tokens = {
+function computerSetup({ configPath, admin, now = Date.now, tokens = {
   exchange: values => form('token', values), refresh: values => form('token', values),
   revoke: values => form('revoke', values),
 } }) {
-  const storage = credentialFile(configPath, safeStorage);
+  const storage = credentialFile(configPath);
   const setup = createSetup({ storage, admin, tokens, now,
     randomToken: () => crypto.randomBytes(32).toString('base64url'),
     challenge: value => crypto.createHash('sha256').update(value).digest('base64url'),

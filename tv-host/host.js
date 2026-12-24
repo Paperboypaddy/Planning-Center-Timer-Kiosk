@@ -1,7 +1,8 @@
 'use strict';
 
 const { createSetup, SetupError } = require('../server/kiosk-setup');
-const { mountAuth, mountOperators, mountPlanningCenter } = require('../server/host-routes');
+const { mountAuth, mountOperators, mountPlanningCenter, mountServices } = require('../server/host-routes');
+const { nativeDisplays } = require('../server/native-display');
 const { createPairing } = require('../server/pairing-session');
 const { displaySnapshot } = require('../server/display-view');
 const mountTimer = require('../server/timer');
@@ -9,9 +10,10 @@ const pco = require('../server/pco');
 const auth = require('../server/auth');
 
 // HTTP transport belongs to the native platform. The host is driven by one
-// serialized runtime; only dispatch is exposed to LAN requests. The native
-// TV calls display() directly so no uncredentialed display route is needed.
-function createHost({ store, credentials, tokens, randomToken, challenge, equal, fingerprint, symbols, now = Date.now, configPath, demo = false }) {
+// serialized runtime; only dispatch is exposed to LAN requests. The native app
+// calls display() directly so no uncredentialed display route is needed.
+// `desktop` kiosks also have a settings window, which calls dispatchLocal().
+function createHost({ store, credentials, tokens, randomToken, challenge, equal, fingerprint, symbols, now = Date.now, fingerprintHex, configPath, demo = false, desktop = false }) {
   let config = store.load() || { admin: null, operators: [], services: [] };
   if (demo) config = { ...config, services: [{ id: 'sample-sunday', serviceId: '12', serviceTypeId: '1', name: 'Demo service · Sample Sunday' }] };
   const routes = new Map();
@@ -40,9 +42,12 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
       revoke: username => auth.revokeSessions(username, scope),
     },
     peer: req => req.peer,
-    trusted: () => false, // A TV has no local browser; every request is a phone.
+    trusted: req => req.local === true, // Only dispatchLocal sets this.
     setup,
-    credential: demo ? async () => 'synthetic-demo' : setup.credential,
+    // A key saved by an older Windows kiosk works until someone signs in.
+    legacyKey: () => config.pco?.apiKey || '',
+    credential: demo ? async () => 'synthetic-demo' : async () => await setup.credential() || config.pco?.apiKey || null,
+    onConnected() { if (config.pco?.apiKey) save({ ...config, pco: { apiKey: null } }); },
     services: { list: () => config.services, save: services => save({ ...config, services }) },
     organization: { get: () => config.organization, set: organization => save({ ...config, organization }) },
     signal: () => AbortSignal.timeout(20000),
@@ -56,6 +61,14 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     pcoApiKey: host.credential, connected: () => true, activate() {} });
   mountAuth(api, host);
   mountOperators(api, host);
+  mountServices(api, { ...host, unload: (service, actor) => timer.activeId() !== service.id || timer.close(actor, 'deleted') });
+  let addresses = [];
+  if (!demo) {
+    nativeDisplays(api, { store: { list: () => config.nativeDisplays || [], save: displays => save({ ...config, nativeDisplays: displays }) },
+      // The native listener speaks only HTTPS.
+      secure: () => true, trusted: host.trusted, fingerprint: fingerprintHex, address: () => addresses[0] || null,
+      qrTtl: pairing.qrTtl, screen: () => snapshot({ local: false }), now }).mountAdmin();
+  }
   const planningCenter = mountPlanningCenter(api, host);
   async function pcoStatus() {
     const status = await planningCenter.status();
@@ -80,7 +93,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   api.post('/api/pairing/finish', pairing.finish);
   api.post('/api/pairing/showqr', (req, res) => { pairing.showQr(); res.json({ ok: true, ttl: 60000 }); });
   api.get('/api/state', (req, res) => res.json({ services: config.services, adminConfigured: !!config.admin,
-    kiosk: { connected: true }, capabilities }));
+    activeServiceId: timer.active() ? timer.activeId() : null, kiosk: { connected: true }, capabilities }));
   api.get('/api/health', (req, res) => res.json({ ok: true, kiosk: { connected: true } }));
   api.get('/api/tv/status', (req, res) => res.json({ supported: true, connected: true, power: 'on' }));
   api.post('/api/deselect', (req, res) => {
@@ -89,15 +102,22 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     res.json({ ok: true });
   });
 
-  const publicRoutes = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/pairing/start', 'POST /api/pairing/finish']);
-  async function dispatch({ method, path, headers = {}, body, peer, query = {} }) {
+  const publicRoutes = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/pairing/start', 'POST /api/pairing/finish',
+    'POST /api/tv-display/enroll', 'GET /api/tv-display/snapshot']);
+  const dispatch = request => handle(request, false);
+  // The kiosk app's own window. It needs no session, like the local screen on
+  // a Linux kiosk, and never travels over the network.
+  const dispatchLocal = ({ method, path, body, query }) => desktop
+    ? handle({ method, path, body, query, peer: 'local', headers: { 'content-type': 'application/json' } }, true)
+    : Promise.resolve(response(403, { error: 'This kiosk has no settings window.' }));
+  async function handle({ method, path, headers = {}, body, peer, query = {} }, local) {
     const key = `${method} ${path}`;
     if (headers.origin) return response(403, { error: 'Use the Service Timer app.' });
     if (method !== 'GET' && method !== 'DELETE' && !/^application\/json(?:\s*;|$)/i.test(headers['content-type'] || '')) return response(415, { error: 'Expected JSON.' });
     const route = routes.get(key);
     if (!route) return response(404, { error: 'Unknown kiosk route.' });
-    const req = { method, path: path.slice(4), headers, body, peer, query };
-    req.actor = auth.getSession(auth.sessionToken(req), scope);
+    const req = { method, path: path.slice(4), headers, body, peer, query, local };
+    req.actor = local ? { username: 'This kiosk', role: 'admin', local: true } : auth.getSession(auth.sessionToken(req), scope);
     const result = response(200, {});
     const res = { status(code) { result.status = code; return this; }, set(name, value) { result.headers[name] = value; return this; },
       setHeader(name, value) { return this.set(name, value); }, json(value) { result.body = value; return this; } };
@@ -120,9 +140,13 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     }
   }
 
-  function display(addresses) {
+  function snapshot({ local }) {
     return displaySnapshot({ timer, setup, pairing, location: { addresses, fingerprint }, setupRequired: !config.admin,
-      pcoConnected, organization: demo ? 'Demo auditorium' : config.organization });
+      pcoConnected, organization: demo ? 'Demo auditorium' : config.organization, localSignIn: local && desktop, prompts: local });
+  }
+  function display(current) {
+    addresses = current;
+    return snapshot({ local: true });
   }
   async function demoAction(action) {
     if (!demo) return { status: 403 };
@@ -151,7 +175,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     }
     return invoke('POST', body);
   }
-  return { dispatch, display, demoAction, refresh: async () => { if (!demo) await setup.credential(); await pcoStatus(); }, pcoStatus };
+  return { dispatch, dispatchLocal, display, demoAction, refresh: async () => { if (!demo) await setup.credential(); await pcoStatus(); }, pcoStatus };
 }
 
 module.exports = { createHost };

@@ -15,8 +15,9 @@ function formRequest(path, values) {
 
 function start() {
   const demo = globalThis.TVNativeDemo === true;
+  const desktop = globalThis.TVNativeDesktop === true;
   let demoConfig;
-  const host = createHost({ demo, configPath: demo ? null : 'host',
+  const host = createHost({ demo, desktop, configPath: demo ? null : 'host',
     store: demo ? { load: () => demoConfig, save: config => { demoConfig = config; } } :
       { load: () => read('host.config'), save: config => save('host.config', config) },
     credentials: demo ? { load: async () => null, save: async () => { throw new Error('Demo has no credentials'); }, clear: async () => {} } :
@@ -26,10 +27,12 @@ function start() {
     challenge: text => bridge.call('challenge', { text }),
     equal: (a, b) => bridge.call('equal', { a, b }),
     fingerprint: bridge.call('fingerprint', {}),
+    fingerprintHex: () => bridge.call('fingerprintHex', {}),
     symbols: nonce => bridge.call('symbols', { nonce }),
   });
-  // Both mobile platform adapters call these from their dedicated host queue.
+  // Every native platform adapter calls these from their dedicated host queue.
   globalThis.serviceTimerDispatch = async raw => JSON.stringify(await host.dispatch(JSON.parse(raw)));
+  if (desktop) globalThis.serviceTimerDispatchLocal = async raw => JSON.stringify(await host.dispatchLocal(JSON.parse(raw)));
   globalThis.serviceTimerDisplay = raw => JSON.stringify(host.display(JSON.parse(raw)));
   globalThis.serviceTimerRefresh = async () => { await host.refresh(); return true; };
   if (demo) globalThis.serviceTimerDemoAction = async action => JSON.stringify(await host.demoAction(action));

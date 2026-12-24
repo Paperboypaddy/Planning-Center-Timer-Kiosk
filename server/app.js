@@ -1,9 +1,10 @@
 'use strict';
 
-// The computer host (Linux, Windows and macOS): Express, files on disk and the
+// The Linux host: Express, files on disk and the
 // local screen. Accounts, pairing, Planning Center and the timer come from the
 // modules shared with the Android TV and Apple TV hosts.
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 
 const express = require('express');
@@ -14,7 +15,7 @@ const { computerSetup } = require('./computer-setup');
 const { saveConfig } = require('./config');
 const { mountDevice, mountUpdateProgress } = require('./device-routes');
 const { displaySnapshot } = require('./display-view');
-const { guard, mountAuth, mountOperators, mountPlanningCenter } = require('./host-routes');
+const { guard, mountAuth, mountOperators, mountPlanningCenter, mountServices } = require('./host-routes');
 const { SetupError } = require('./kiosk-setup');
 const { listPlanTimes, resolveServiceTypeId } = require('./pco');
 const { canApplyUpdate } = require('./update');
@@ -42,6 +43,7 @@ function createApp({
   const now = setupOptions.now || Date.now;
   const authScope = crypto.randomUUID();
   config.operators ||= [];
+  config.nativeDisplays ||= [];
   const adminConfigured = () => !!config.admin?.passwordHash;
   const findService = id => config.services.find(service => service.id === id);
 
@@ -100,7 +102,14 @@ function createApp({
       setupRequired: !adminConfigured(), pcoConnected: setup.connected(), organization: config.organization,
       localSignIn: local, prompts });
   }
-  const displays = require('./native-display').nativeDisplays(app, { config, persist, pairing, screen: () => screen(false), now });
+  const displays = require('./native-display').nativeDisplays(app, {
+    store: { list: () => config.nativeDisplays, save: nativeDisplays => save({ nativeDisplays }) },
+    secure: auth.requestIsSecure, trusted: auth.isLocalRequest,
+    fingerprint: () => crypto.createHash('sha256')
+      .update(new crypto.X509Certificate(fs.readFileSync(process.env.KIOSK_CERT || '/etc/caddy/kiosk-cert.pem')).raw).digest('hex'),
+    address: () => pairing.location()?.addresses[0] || null,
+    qrTtl: pairing.qrTtl, screen: () => screen(false), now,
+  });
 
   const host = {
     accounts: {
@@ -237,18 +246,12 @@ function createApp({
     res.json({ service });
   });
 
-  app.delete('/api/services/:id', (req, res) => {
-    const idx = config.services.findIndex((s) => s.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'service not found' });
-    if (config.activeServiceId === config.services[idx].id && timer.holding()) return res.status(409).json({ error: 'Release the emergency hold first.', code: 'held' });
-    const [removed] = config.services.splice(idx, 1);
-    if (config.activeServiceId === removed.id) {
-      timer.close(req.actor, 'deleted');
-      config.activeServiceId = null;
-    }
-    if (!persist()) return res.status(500).json({ error: 'failed to save config' });
-    res.json({ ok: true });
-  });
+  mountServices(app, { ...host, unload(service, actor) {
+    if (config.activeServiceId !== service.id) return true;
+    if (!timer.close(actor, 'deleted')) return false;
+    config.activeServiceId = null;
+    return true;
+  } });
 
   app.post('/api/deselect', (req, res) => {
     if (req.body?.revision && req.body.revision !== timer.revision()) return res.status(409).json({ error: 'The timer changed. Review the current item and try again.' });

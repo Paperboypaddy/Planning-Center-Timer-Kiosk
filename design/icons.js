@@ -1,0 +1,134 @@
+'use strict';
+
+// Draws the Service Timer mark (the same one the phone and TV apps use) at
+// every size the desktop apps need, with no dependencies:
+//   icon.ico              Windows executable and tray
+//   icon.png              macOS app icon, 1024 px
+//   trayTemplate[@2x].png macOS menu bar, black with transparency
+//
+// Usage: node app/gen-icon.js [outputFolder]
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+
+const BACK = [11, 14, 22];
+const RING = [170, 178, 255];
+const PLAY = [247, 248, 255];
+const DOT = [113, 226, 198];
+
+// Signed distances in the mark's own 1024-unit space; negative is inside.
+function ring(x, y, extra) {
+  const dx = x - 512, dy = y - 512;
+  const turn = (Math.atan2(dx, -dy) + Math.PI * 2) % (Math.PI * 2);
+  const end = 280.8 * Math.PI / 180;
+  if (turn <= end) return Math.abs(Math.hypot(dx, dy) - 281.5) - 36 - extra;
+  const cap = angle => Math.hypot(dx - 281.5 * Math.sin(angle), dy + 281.5 * Math.cos(angle)) - 36 - extra;
+  return Math.min(cap(0), cap(end));
+}
+function play(x, y, extra) {
+  const points = [[468, 414], [468, 610], [630, 512]];
+  let inside = true, distance = Infinity;
+  points.forEach(([ax, ay], i) => {
+    const [bx, by] = points[(i + 1) % 3];
+    const ex = bx - ax, ey = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)));
+    distance = Math.min(distance, Math.hypot(x - ax - ex * t, y - ay - ey * t));
+    if (ex * (y - ay) - ey * (x - ax) > 0) inside = false;
+  });
+  return (inside ? -distance : distance) - 22 - extra;
+}
+const dot = (x, y, extra) => Math.hypot(x - 328, y - 302) - 39.5 - extra;
+function plate(x, y, margin, radius) {
+  const half = 512 - margin - radius;
+  const qx = Math.abs(x - 512) - half, qy = Math.abs(y - 512) - half;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
+}
+
+function render(size, { margin = 0, radius = 200, template = false } = {}) {
+  const rgba = Buffer.alloc(size * size * 4);
+  const unit = 1024 / size;
+  const cover = distance => Math.max(0, Math.min(1, 0.5 - distance / unit));
+  const zoom = template ? 0.66 : 1024 / (1024 - margin * 2);
+  // Thin lines vanish at tray sizes, so small marks are drawn heavier.
+  const extra = size <= 36 ? 16 : size <= 64 ? 8 : 0;
+  for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
+    const x = (px + 0.5) * unit, y = (py + 0.5) * unit;
+    const mx = 512 + (x - 512) * zoom, my = 512 + (y - 512) * zoom;
+    const at = (py * size + px) * 4;
+    const mark = [[ring(mx, my, extra), RING], [play(mx, my, extra), PLAY], [dot(mx, my, extra), DOT]]
+      .map(([distance, color]) => [cover(distance / zoom), color]);
+    if (template) { rgba[at + 3] = Math.round(255 * Math.max(...mark.map(([alpha]) => alpha))); continue; }
+    let color = BACK;
+    for (const [alpha, paint] of mark) color = color.map((value, i) => value + (paint[i] - value) * alpha);
+    color.forEach((value, i) => { rgba[at + i] = Math.round(value); });
+    rgba[at + 3] = Math.round(255 * cover(plate(x, y, margin, radius)));
+  }
+  return rgba;
+}
+
+function png(size, rgba) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  const rows = Buffer.alloc(size * (size * 4 + 1));
+  for (let y = 0; y < size; y++) rgba.copy(rows, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+function crc(data) {
+  let value = ~0;
+  for (const byte of data) { value ^= byte; for (let i = 0; i < 8; i++) value = value >>> 1 ^ (value & 1 ? 0xEDB88320 : 0); }
+  return ~value >>> 0;
+}
+
+// One 32-bit bitmap entry, bottom-up BGRA followed by an empty mask.
+function bitmap(size, rgba) {
+  const header = Buffer.alloc(40);
+  header.writeUInt32LE(40, 0);
+  header.writeInt32LE(size, 4);
+  header.writeInt32LE(size * 2, 8);
+  header.writeUInt16LE(1, 12);
+  header.writeUInt16LE(32, 14);
+  const pixels = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const from = ((size - 1 - y) * size + x) * 4;
+    pixels.set([rgba[from + 2], rgba[from + 1], rgba[from], rgba[from + 3]], (y * size + x) * 4);
+  }
+  return Buffer.concat([header, pixels, Buffer.alloc(Math.ceil(size / 32) * 4 * size)]);
+}
+function ico(sizes) {
+  const images = sizes.map(size => bitmap(size, render(size)));
+  const head = Buffer.alloc(6 + 16 * sizes.length);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(sizes.length, 4);
+  let offset = head.length;
+  sizes.forEach((size, i) => {
+    const at = 6 + 16 * i;
+    head.set([size % 256, size % 256, 0, 0, 1, 0, 32, 0], at);
+    head.writeUInt32LE(images[i].length, at + 8);
+    head.writeUInt32LE(offset, at + 12);
+    offset += images[i].length;
+  });
+  return Buffer.concat([head, ...images]);
+}
+
+function main(out = process.argv[2] || path.join(__dirname, 'build')) {
+  fs.mkdirSync(out, { recursive: true });
+  const write = (name, data) => fs.writeFileSync(path.join(out, name), data);
+  write('icon.ico', ico([256, 64, 48, 32, 24, 16]));
+  write('icon.png', png(1024, render(1024, { margin: 100, radius: 185 })));
+  write('trayTemplate.png', png(18, render(18, { template: true })));
+  write('trayTemplate@2x.png', png(36, render(36, { template: true })));
+  console.log('Icons written to ' + out);
+}
+
+module.exports = { main };
+if (require.main === module) main();

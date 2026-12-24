@@ -1,8 +1,7 @@
 'use strict';
 
 // Controller routes shared by every kiosk host: the Express server on Linux,
-// macOS and Windows, and the runtime bundled into the Android TV and Apple TV
-// apps. `api` needs get/post/delete(path, handler). Everything that differs by
+// and the runtime bundled into the macOS, Windows, Android TV and Apple TV apps. `api` needs get/post/delete(path, handler). Everything that differs by
 // platform arrives through `host`:
 //
 //   accounts   admin(), operators(), save({ admin?, operators? }) (throws)
@@ -211,4 +210,16 @@ function mountPlanningCenter(api, host) {
     async finishLocal(query) { await setup.finishLocal(query); return connected(); } };
 }
 
-module.exports = { guard, mountAuth, mountOperators, mountPlanningCenter };
+// unload(service, actor) takes the service off the screens first. It returns
+// false while an emergency hold protects the running timer.
+function mountServices(api, { services, unload }) {
+  api.post('/api/services/remove', guard((req, res) => {
+    const service = services.list().find(item => item.id === req.body?.id);
+    if (!service) return res.status(404).json({ error: 'Service not found.' });
+    if (!unload(service, req.actor)) return res.status(409).json({ error: 'Release the emergency hold first.', code: 'held' });
+    services.save(services.list().filter(item => item !== service));
+    res.json({ ok: true });
+  }));
+}
+
+module.exports = { guard, mountAuth, mountOperators, mountPlanningCenter, mountServices };

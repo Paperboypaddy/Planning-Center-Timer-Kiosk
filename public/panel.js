@@ -4,7 +4,6 @@
   const { api, clock, el, signIn, cancelSignIn, plans } = window.ServiceTimer;
   const $ = id => document.getElementById(id);
   const root = document.documentElement;
-  if (navigator.userAgent.includes('Electron')) root.classList.add('shell', /Mac/.test(navigator.platform) ? 'mac' : 'windows');
 
   let state = null;     // /api/state
   let account = null;   // null on the kiosk computer without a session
@@ -220,7 +219,7 @@
         button('Edit', () => edit(service)),
         button('Remove', async () => {
           if (await ask({ title: 'Remove this service?', text: service.name + ' stays in Planning Center.', confirm: 'Remove',
-            submit: () => api('services/' + encodeURIComponent(service.id), undefined, { method: 'DELETE' }) })) await refreshState();
+            submit: () => api('services/remove', { id: service.id }) })) await refreshState();
         }))) : [card('No services yet', 'Add one from Planning Center below.')]));
     }
     return { node: view('Services', '', heading('Saved'), saved, heading('Add'),
@@ -443,7 +442,7 @@
       const link = el('a', { href: '#' + name }, icon(pages[name][2]), pages[name][0]);
       if (name === key) link.setAttribute('aria-current', 'page');
       return link;
-    }), ...(state.local && !root.classList.contains('shell') ? [el('a', { href: '/kiosk', className: 'end' }, icon('M2 3.5h14v9H2zM6 15.5h6'), 'Back to the kiosk screen')] : []),
+    }), ...(state.local ? [el('a', { href: '/kiosk', className: 'end' }, icon('M2 3.5h14v9H2zM6 15.5h6'), 'Back to the kiosk screen')] : []),
     ...(account ? [el('a', { href: '#', className: state.local ? '' : 'end', onclick: event => { event.preventDefault(); attempt(async () => { await api('auth/logout', {}); await start(); }); } }, icon('M7 3H3.5v12H7M11 5.5 14.5 9 11 12.5M14 9H7'), 'Sign out ' + account.username)] : []));
     $('nav').hidden = false;
     document.body.classList.remove('signed-out');

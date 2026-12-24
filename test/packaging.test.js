@@ -15,15 +15,9 @@ function scratch(t) {
   return dir;
 }
 
-test('versions, packaged JS and desktop dependency set agree', t => {
+test('versions and packaged JS agree', t => {
   const dir = scratch(t);
   const version = require('../package.json').version;
-  const desktop = require('../app/package.json');
-  assert.equal(desktop.version, version);
-  const windowsLock = require('../app/package-lock.json').packages[''];
-  assert.deepEqual(windowsLock.dependencies, desktop.dependencies);
-  assert.deepEqual(windowsLock.devDependencies, desktop.devDependencies);
-  assert.equal(windowsLock.version, version);
   assert.ok(read('installer/windows/kiosk.iss').includes('#define MyAppVersion "' + version + '"'));
   assert.ok(read('nix/package.nix').includes('version = "' + version + '"'));
   for (const file of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(root, file), path.join(dir, file));
@@ -31,7 +25,6 @@ test('versions, packaged JS and desktop dependency set agree', t => {
   const lock = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json')));
   assert.deepEqual(lock.packages[''].dependencies, require('../package.json').dependencies);
   assert.ok(!lock.packages['node_modules/esbuild']);
-  assert.ok(read('app/electron-builder.yml').includes('server/**'));
   assert.ok(!read('server/computer-setup.js').includes('../tv-host'));
 });
 
@@ -84,4 +77,8 @@ test('template produces distinct first-boot identities, with no key in the assem
     return new crypto.X509Certificate(fs.readFileSync(path.join(out, 'kiosk-cert.pem'))).fingerprint256;
   });
   assert.notEqual(identities[0], identities[1]);
+});
+
+test('generated kiosk colors match design/tokens.json', () => {
+  assert.deepEqual(require('../design/build').stale(), []);
 });

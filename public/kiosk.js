@@ -5,7 +5,6 @@
   const $ = id => document.getElementById(id);
   const screen = $('screen');
   const sheet = $('sheet');
-  const desktop = navigator.userAgent.includes('Electron');
   let data = null;
   let received = 0;
 
@@ -178,7 +177,7 @@
       close();
     });
     const settings = () => {
-      if (desktop) window.open('/'); else location.assign('/#from-kiosk');
+      location.assign('/#from-kiosk');
       close();
     };
     const controls = !timer?.items ? [] : timer.hold ? [button('Release hold', command('releaseHold'))] : [

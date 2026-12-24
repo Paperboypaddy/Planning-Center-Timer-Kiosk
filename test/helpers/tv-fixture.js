@@ -33,6 +33,7 @@ function tvFixture(dir, identity = 'synthetic') {
       case 'equal': value = args.a === args.b; break;
       case 'uuid': value = crypto.randomUUID(); break;
       case 'fingerprint': value = crypto.createHash('sha256').update(identity).digest('base64'); break;
+      case 'fingerprintHex': value = crypto.createHash('sha256').update(identity).digest('hex'); break;
       case 'symbols': value = '🍎 🍌 🍇 🍉 🍍'; break;
       case 'http': {
         const url = new URL(args.url);
@@ -59,12 +60,12 @@ function tvFixture(dir, identity = 'synthetic') {
     }
     return JSON.stringify({ ok: true, value: value ?? null });
   }
-  function boot(demo = false) {
+  function boot({ demo = false, desktop = false } = {}) {
     const demoCall = (method, raw) => {
       assert.ok(!['http','read','save','remove','exists','readText','writeText','rename'].includes(method), `Demo attempted platform access: ${method}`);
       return call(method, raw);
     };
-    const context = vm.createContext({ TVNative: { call: demo ? demoCall : call }, TVNativeDemo: demo, setTimeout, clearTimeout });
+    const context = vm.createContext({ TVNative: { call: demo ? demoCall : call }, TVNativeDemo: demo, TVNativeDesktop: desktop, setTimeout, clearTimeout });
     vm.runInContext(bundle, context);
     return context;
   }

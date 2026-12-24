@@ -35,13 +35,11 @@
   async function signIn({ onWaiting = () => {} } = {}) {
     const current = ++attempt;
     // Opened before any await, or the browser treats it as an unwanted popup.
-    const desktop = navigator.userAgent.includes('Electron');
     sessionStorage.setItem('kiosk-sign-in', '1');
-    const popup = desktop ? null : window.open('about:blank', 'planning-center', 'popup,width=520,height=760');
+    const popup = window.open('about:blank', 'planning-center', 'popup,width=520,height=760');
     try {
       const { url, expiresAt } = await api('pco/oauth/start', {});
-      if (desktop) window.open(url);
-      else if (popup) popup.location = url;
+      if (popup) popup.location = url;
       else { location.assign(url); return false; }
       onWaiting();
       while (Date.now() < expiresAt && current === attempt) {

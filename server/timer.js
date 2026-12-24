@@ -350,7 +350,7 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
       remaining: view.remaining, warning: view.warning ?? 60, hold: !!view.hold, cue: view.cue?.text || null,
       mode: view.schedule ? 'Automatic schedule' : view.timingMode === 'schedule' ? 'End item on time' : 'Full item length' };
   }
-  return { displaySnapshot, revision: () => state.revision, active: () => !!state.items, holding: () => !!state.hold, close };
+  return { displaySnapshot, revision: () => state.revision, active: () => !!state.items, activeId: () => state.items ? state.id : null, holding: () => !!state.hold, close };
 };
 module.exports.transition = transition;
 module.exports.scheduled = scheduled;
