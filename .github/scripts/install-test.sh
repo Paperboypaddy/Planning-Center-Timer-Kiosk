@@ -41,7 +41,9 @@ EOF
 
 # --- Run the real installer on the fresh image ------------------------------
 echo "==> Running kiosk/install.sh"
-KIOSK_TAILSCALE=no bash ./kiosk/install.sh
+# Hosted runners may already use 443.
+panel_port=18443
+KIOSK_TAILSCALE=no KIOSK_PANEL_PORT="$panel_port" bash ./kiosk/install.sh
 
 # --- Let the graphical session come up --------------------------------------
 sleep 20
@@ -62,6 +64,13 @@ echo "==> Verifying the control server"
 VERSION="$(curl -s --max-time 5 http://127.0.0.1:3001/api/state \
   | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{}})" || true)"
 [ -n "$VERSION" ] || { echo "FAIL: control server did not respond"; exit 1; }
+
+echo "==> Verifying the panel through Caddy"
+curl -fsS --max-time 5 --cacert /etc/caddy/kiosk-cert.pem \
+  "https://127.0.0.1:$panel_port/api/auth/status" | node -e '
+    const status = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (!status.setupRequired) process.exit(1);
+  '
 
 echo "==> Verifying the first-run QR matches the installed TLS identity"
 curl -fsS --max-time 5 http://127.0.0.1:3001/api/pairing/qr | node -e '
