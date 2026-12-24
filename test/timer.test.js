@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { once, EventEmitter } = require('node:events');
+const { once } = require('node:events');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
 const { transition, scheduled } = require('../server/timer');
@@ -60,16 +60,13 @@ test('import, operate offline, reject stale commands and recover on restart', as
     mock.close();
     fs.rmSync(dir, { recursive:true });
   });
-  let tv, url;
+  let url;
   async function boot() {
-    const kiosk = new EventEmitter();
-    kiosk.navigate = async dest => { tv = dest; };
-    const { app } = createApp({ config, kiosk, configPath });
+    const { app } = createApp({ config, configPath });
     const server = app.listen(0, '127.0.0.1');
     t.after(() => { server.close(); });
     await once(server, 'listening');
     url = 'http://127.0.0.1:' + server.address().port + '/api/timer';
-    kiosk.emit('connect');
   }
   await boot();
   const post = (revision, action) => fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' },
@@ -82,9 +79,7 @@ test('import, operate offline, reject stale commands and recover on restart', as
   const running = await (await post(plan.revision, 'start')).json();
   assert.ok(running.deadline > Date.now());
   assert.equal((await post(plan.revision, 'pause')).status, 409);
-  tv = null;
   await boot();
-  assert.match(tv, /timer\.html\?tv&v=3$/);
   assert.equal((await (await fetch(url)).json()).deadline, running.deadline);
 });
 

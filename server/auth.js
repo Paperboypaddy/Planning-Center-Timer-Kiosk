@@ -60,6 +60,22 @@ function clientAddress(req) {
   return peer;
 }
 
+// The address bar names this computer itself. A web page that points its own
+// domain at 127.0.0.1 is refused.
+function hasLocalHost(req) {
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host || '');
+}
+
+// A request from the kiosk's own screen. It needs no login, so requests that
+// another website starts in a browser on this computer must not count.
+function isLocalRequest(req) {
+  if (!isLoopback(clientAddress(req)) || !hasLocalHost(req)) return false;
+  const { origin } = req.headers;
+  if (origin && !['http://', 'https://'].some(scheme => origin.toLowerCase() === scheme + req.headers.host.toLowerCase())) return false;
+  const site = req.headers['sec-fetch-site'];
+  return !site || site === 'same-origin' || site === 'none';
+}
+
 // Track a failed login attempt; returns true when the client has reached the
 // failure limit and the next attempt will be locked out.
 function recordLoginFailure(ip) {
@@ -146,7 +162,7 @@ function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
-// Protect every non-auth /api route: allow loopback, otherwise require a valid
+// Protect every non-auth /api route: allow the kiosk's own screen, otherwise require a valid
 // session cookie. Uses clientAddress() so LAN clients that arrive via the Caddy
 // reverse proxy (direct peer is loopback) are not mistaken for local traffic.
 function requireAuth(req, res, next) {
@@ -155,7 +171,7 @@ function requireAuth(req, res, next) {
     req.actor = { username: session.username, role: session.role };
     return next();
   }
-  if (isLoopback(clientAddress(req))) {
+  if (isLocalRequest(req)) {
     req.actor = { username: 'Local kiosk', role: 'admin', local: true };
     return next();
   }
@@ -164,7 +180,7 @@ function requireAuth(req, res, next) {
 
 // The default for new routes is administrator-only. Each lower role receives
 // only the existing and explicitly supported live-operation endpoints.
-const viewerReads = new Set(['/state', '/health', '/timer', '/timer/events', '/timer/history', '/timer/history/summary', '/timer/plan', '/timer/plan/check']);
+const viewerReads = new Set(['/state', '/health', '/display', '/timer', '/timer/events', '/timer/history', '/timer/history/summary', '/timer/plan', '/timer/plan/check']);
 const operatorReads = new Set([...viewerReads, '/pco/status', '/pco/plans', '/tv/status']);
 const operatorWrites = new Set(['/timer', '/deselect', '/pco/import', '/timer/plan', '/timer/plan/check', '/pairing/showqr']);
 function requireRole(req, res, next) {
@@ -205,7 +221,9 @@ module.exports = {
   createSession,
   destroySession,
   getSession,
+  hasLocalHost,
   hashPassword,
+  isLocalRequest,
   isLoopback,
   loginLockedOut,
   loginRetryAfter,

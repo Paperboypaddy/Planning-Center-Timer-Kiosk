@@ -16,18 +16,18 @@ test('only the local display sees the random sequence, and matching, cancel and 
   let clock = 0;
   const app = express();
   app.use(express.json());
-  mountPairing(app, { file, now:()=>clock });
+  const pairing = mountPairing(app, { file, now:()=>clock });
   const server = app.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(()=>{ server.close(); server.closeAllConnections(); });
   const base = 'http://127.0.0.1:' + server.address().port + '/api/pairing/';
   const post = (route,body={})=>fetch(base+route,{method:'POST',
     headers:{'Content-Type':'application/json','X-Forwarded-For':'192.168.1.7'},body:JSON.stringify(body)});
-  const display = async()=> (await fetch(base+'display')).json();
+  const display = async()=> pairing.display();
   const first = await (await post('start')).json();
   assert.equal(first.emojis,undefined);
   assert.equal((await post('start')).status,409);
-  assert.equal((await fetch(base+'display',{headers:{'X-Forwarded-For':'192.168.1.7'}})).status,403);
+  assert.equal((await fetch(base+'display')).status,404);
   const prompt = await display();
   assert.equal(new Set(prompt.emojis.split(' ')).size,5);
   assert.equal(prompt.emojis,symbols(new (require('crypto').X509Certificate)(cert),Buffer.from(first.nonce,'base64')));

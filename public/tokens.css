@@ -1,0 +1,13 @@
+/* Generated from design/tokens.json by design/build.js. Do not edit. */
+:root {
+  --kiosk-background: #0a101b;
+  --kiosk-surface: #141d2b;
+  --kiosk-surface-raised: #1c2838;
+  --kiosk-stroke: #2c3b50;
+  --kiosk-text: #f6f8fb;
+  --kiosk-muted: #9fb4ca;
+  --kiosk-accent: #61e7bf;
+  --kiosk-on-accent: #06281e;
+  --kiosk-warning: #ffd06d;
+  --kiosk-danger: #ff7578;
+}

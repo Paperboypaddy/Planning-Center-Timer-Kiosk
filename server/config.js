@@ -4,24 +4,14 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULT_TEMPLATE = '/timer.html?tv';
-
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
 function defaults() {
   return {
-    urlTemplate: DEFAULT_TEMPLATE,
     activeServiceId: null,
     services: [],
-    // Global defaults applied to every service when selected:
-    //   defaultDisplayType    - PCO live-controller layout ("" = leave as-is)
-    //   defaultTheme          - "light" | "dark" | null (leave as-is)
-    //   defaultCountdownMode  - how the countdown ends ("" = leave as-is)
-    defaultDisplayType: null,
-    defaultTheme: null,
-    defaultCountdownMode: null,
     // TV (HDMI-CEC) behavior: auto-on before the next service/rehearsal time,
     // leadMinutes before. reboot.cron is a 5-field cron expression for the
     // daily reboot (null = off).
@@ -34,9 +24,11 @@ function defaults() {
     nativeDisplays: [],
     // Software updates: also offer pre-release (beta) builds.
     update: { includePrereleases: false },
-    // Optional Planning Center API credentials (personal access token, or
-    // "<app_id>:<secret>"). Never exposed back through the API; the effective
-    // key is env KIOSK_PCO_API_KEY first, then this.
+    // Name of the connected Planning Center organization. The sign-in itself is
+    // stored separately and never in this file.
+    organization: null,
+    // A key saved by an older release. Used only until someone signs in to
+    // Planning Center, which removes it. New keys are never written.
     pco: { apiKey: null },
   };
 }
@@ -47,10 +39,6 @@ function normalize(data) {
   const cfg = clone(defaults());
   if (!data || typeof data !== 'object') return cfg;
 
-  if (typeof data.urlTemplate === 'string' && data.urlTemplate.trim()) {
-    cfg.urlTemplate = data.urlTemplate.trim();
-  }
-
   if (Array.isArray(data.services)) {
     cfg.services = data.services
       .filter((s) => s && typeof s.serviceId === 'string' && s.serviceId.trim())
@@ -58,18 +46,12 @@ function normalize(data) {
         id: typeof s.id === 'string' && s.id ? s.id : crypto.randomUUID(),
         name: (typeof s.name === 'string' && s.name.trim()) || s.serviceId.trim(),
         serviceId: s.serviceId.trim(),
-        displayType: typeof s.displayType === 'string' ? s.displayType.trim() : '',
-        countdownMode: typeof s.countdownMode === 'string' ? s.countdownMode.trim() : '',
         serviceTypeId: typeof s.serviceTypeId === 'string' && s.serviceTypeId ? s.serviceTypeId : null,
       }));
   }
 
   const active = cfg.services.find((s) => s.id === data.activeServiceId);
   cfg.activeServiceId = active ? active.id : null;
-
-  cfg.defaultDisplayType = (typeof data.defaultDisplayType === 'string' && data.defaultDisplayType) || null;
-  cfg.defaultTheme = data.defaultTheme === 'light' || data.defaultTheme === 'dark' ? data.defaultTheme : null;
-  cfg.defaultCountdownMode = (typeof data.defaultCountdownMode === 'string' && data.defaultCountdownMode) || null;
 
   cfg.tv = {
     autoOn: !!(data.tv && data.tv.autoOn),
@@ -104,6 +86,7 @@ function normalize(data) {
     .slice(0, 20).map(({ id, name, tokenHash }) => ({ id, name, tokenHash }));
   cfg.update = { includePrereleases: !!(data.update && data.update.includePrereleases) };
 
+  if (typeof data.organization === 'string' && data.organization) cfg.organization = data.organization.slice(0, 200);
   if (data.pco && typeof data.pco === 'object') {
     cfg.pco = {
       apiKey: typeof data.pco.apiKey === 'string' && data.pco.apiKey ? data.pco.apiKey : null,
@@ -125,7 +108,7 @@ function saveConfig(filePath, config) {
   const tmp = `${filePath}.tmp`;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n');
-  // The config holds the PCO API key and the admin bcrypt hash, so keep it
+  // The config holds the admin bcrypt hash and possibly an older API key, so keep it
   // owner-readable only (the control-server user). Best-effort on Windows,
   // where chmod is not meaningful.
   try {
@@ -136,4 +119,4 @@ function saveConfig(filePath, config) {
   fs.renameSync(tmp, filePath);
 }
 
-module.exports = { DEFAULT_TEMPLATE, defaults, loadConfig, saveConfig, normalize };
+module.exports = { defaults, loadConfig, saveConfig, normalize };

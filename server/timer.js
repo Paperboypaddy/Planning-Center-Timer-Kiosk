@@ -182,9 +182,9 @@ class PlanError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, kiosk, nativeConnected = () => false, nativeOnly = false, activate }) {
+// `connected` reports whether any screen is currently showing this timer.
+module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, connected, activate }) {
   const file = configPath && configPath + '.timer.json';
-  const url = !kiosk.idleUrl ? null : new URL('/timer.html?tv&v=3', kiosk.idleUrl).href;
   let state = { revision: randomUUID(), events: [], history: [] };
   if (file && fs.existsSync(file)) {
     state = { ...state, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
@@ -226,14 +226,14 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
     const { order, itemSlots, ...visible } = timerFields(view);
     const lastAction = state.events?.at(-1) || null;
     res.set('Cache-Control', 'no-store').json({ ...visible, timingMode: view.timingMode || 'duration', revision: state.revision, canSchedule: !!order,
-      now, connected: kiosk.connected || nativeConnected(), account: actor ? { username: actor.username, role: actor.role } : undefined,
+      now, connected: connected(), account: actor ? { username: actor.username, role: actor.role } : undefined,
       canUndo: !!state.undo && !state.hold, lastAction, variance: variance(state, now), capabilities: { productionSuite: 1, timingModes: 1 } });
   }
   async function readPlan(id) {
     const service = findService(id);
     if (!service) throw new PlanError(404, 'Select a saved service.');
     const opts = { apiKey: await pcoApiKey(), signal: AbortSignal.timeout(20000) };
-    if (!opts.apiKey) throw new PlanError(400, 'Configure Planning Center in the kiosk panel first.');
+    if (!opts.apiKey) throw new PlanError(400, 'Sign in to Planning Center first.');
     const plan = service.serviceId;
     const type = service.serviceTypeId || await pco.resolveServiceTypeId(plan, opts);
     if (!/^\d+$/.test(type) || !/^\d+$/.test(plan)) throw new PlanError(400, 'Import this service from Planning Center first.');
@@ -335,8 +335,6 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
           return send(res, actor);
         }
       }
-      try { if (!nativeOnly && (kiosk.connected || !nativeConnected())) await kiosk.navigate(url); }
-      catch { return res.status(502).json({ error: 'Timer saved. Reconnect the TV and tap Show on TV.' }); }
       send(res, actor);
     } catch (err) {
       if (err instanceof PlanError) return res.status(err.status).json({ error: err.message });
@@ -352,7 +350,7 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
       remaining: view.remaining, warning: view.warning ?? 60, hold: !!view.hold, cue: view.cue?.text || null,
       mode: view.schedule ? 'Automatic schedule' : view.timingMode === 'schedule' ? 'End item on time' : 'Full item length' };
   }
-  return { url, displaySnapshot, revision: () => state.revision, active: () => !!state.items, holding: () => !!state.hold, close };
+  return { displaySnapshot, revision: () => state.revision, active: () => !!state.items, holding: () => !!state.hold, close };
 };
 module.exports.transition = transition;
 module.exports.scheduled = scheduled;

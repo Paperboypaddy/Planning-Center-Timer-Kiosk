@@ -7,23 +7,22 @@ const os = require('os');
 const path = require('path');
 
 const { loadConfig } = require('../server/config');
-const { KioskDriver } = require('../server/kiosk');
 const { createApp } = require('../server/app');
 const { startMockPco } = require('./helpers/mock-pco');
 const { quietLogger } = require('./helpers/util');
 
-const IDLE = 'http://127.0.0.1:3999/nowplaying';
 
-async function startApp(pcoBase) {
+async function startApp(pcoBase, apiKey) {
   process.env.KIOSK_PCO_API_BASE = pcoBase;
   const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-pco-')), 'config.json');
   const config = loadConfig(configPath);
-  const kiosk = new KioskDriver({ host: '127.0.0.1', port: 1, idleUrl: IDLE, reconnectMs: 100 });
-  const { app } = createApp({ config, kiosk, configPath, idleUrl: IDLE, logger: quietLogger });
+  config.pco.apiKey = apiKey;
+  const { app } = createApp({ config, configPath, logger: quietLogger });
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
+    base,
     config,
     configPath,
     async send(p, method, body) {
@@ -36,29 +35,24 @@ async function startApp(pcoBase) {
     },
     close: () => {
       delete process.env.KIOSK_PCO_API_BASE;
-      kiosk.stop();
       return new Promise((resolve) => server.close(resolve));
     },
   };
 }
 
-test('PCO import flow: status, key save, plans, import with dedupe, clear', async () => {
+test('a key from an older release keeps working until Planning Center sign-in', async () => {
   const mock = await startMockPco();
-  const ctx = await startApp(`http://127.0.0.1:${mock.port}/services/v2`);
+  const ctx = await startApp(`http://127.0.0.1:${mock.port}/services/v2`, 'pat-abc123');
 
   try {
-    // Not configured yet
     let r = await ctx.send('/api/pco/status', 'GET');
-    assert.deepEqual(r.body, { configured: false, connected: false, oauthSupported: true, signInRequired: true, viaEnv: false });
-
-    // Save the key; verify it persists and is NOT leaked through /api/state
-    r = await ctx.send('/api/pco/config', 'PUT', { apiKey: 'pat-abc123' });
-    assert.deepEqual(r.body, { configured: true, viaEnv: false });
-    const onDisk = JSON.parse(fs.readFileSync(ctx.configPath, 'utf8'));
-    assert.equal(onDisk.pco.apiKey, 'pat-abc123');
+    assert.deepEqual(r.body, { configured: true, connected: false, oauthSupported: true, signInRequired: true, organization: null, legacyKey: true });
     r = await ctx.send('/api/state', 'GET');
-    assert.equal(r.body.pco.configured, true);
+    assert.equal(r.body.capabilities.pcoOAuth, 1);
     assert.equal('apiKey' in r.body.pco, false);
+    // Keys can no longer be added.
+    const saved = await fetch(ctx.base + '/api/pco/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"apiKey":"new"}' });
+    assert.equal(saved.status, 404);
 
     // List upcoming plans, segmented into folders -> service types
     const flatten = (groups) => groups.flatMap((g) => g.serviceTypes.flatMap((st) => st.plans));
@@ -90,9 +84,8 @@ test('PCO import flow: status, key save, plans, import with dedupe, clear', asyn
     const first = r.body.services.find((s) => s.serviceId === '90197325');
     assert.equal(first.name, 'Sunday 9am \u00b7 Aug 9, 9:00 AM');
 
-    // Clearing the key disables the feature
-    r = await ctx.send('/api/pco/config', 'PUT', { apiKey: '' });
-    assert.deepEqual(r.body, { configured: false, viaEnv: false });
+    // Without a sign-in or an old key there is nothing to read plans with.
+    ctx.config.pco.apiKey = null;
     r = await ctx.send('/api/pco/plans', 'GET');
     assert.equal(r.status, 400);
   } finally {
@@ -103,17 +96,14 @@ test('PCO import flow: status, key save, plans, import with dedupe, clear', asyn
 
 test('PCO endpoints surface 401 and 429 through the API', async () => {
   const mock = await startMockPco({ requiredAuth: 'correct', rateLimited: false });
-  const ctx = await startApp(`http://127.0.0.1:${mock.port}/services/v2`);
+  const ctx = await startApp(`http://127.0.0.1:${mock.port}/services/v2`, 'wrong');
   try {
-    await ctx.send('/api/pco/config', 'PUT', { apiKey: 'wrong' });
-
     let r = await ctx.send('/api/pco/plans', 'GET');
     assert.equal(r.status, 401);
     assert.equal(r.body.code, 'unauthorized');
 
     // rate limited mock
     const limited = await startMockPco({ rateLimited: true });
-    await ctx.send('/api/pco/config', 'PUT', { apiKey: 'ok' });
     const oldBase = process.env.KIOSK_PCO_API_BASE;
     process.env.KIOSK_PCO_API_BASE = `http://127.0.0.1:${limited.port}/services/v2`;
     try {

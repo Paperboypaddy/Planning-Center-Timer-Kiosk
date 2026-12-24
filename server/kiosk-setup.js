@@ -28,6 +28,15 @@ class SetupError extends Error {
   }
 }
 
+// The QR every kiosk shows. The phone verifies the certificate fingerprint; a
+// setup token is present only until the first administrator exists.
+function pairLocator(addresses, fingerprint, setupToken) {
+  const params = addresses.slice(0, 5).map(address => `address=${encodeURIComponent(address)}`);
+  params.push(`id=${encodeURIComponent(fingerprint)}`);
+  if (setupToken) params.push(`setupToken=${encodeURIComponent(setupToken)}`);
+  return `servicetimer://pair?${params.join('&')}`;
+}
+
 function createSetup({ now = Date.now, randomToken, challenge, equal, storage, tokens, admin }) {
   let setup;
   let pending;
@@ -40,9 +49,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
       setup = { token: randomToken(), expiresAt: now() + SETUP_TTL };
     }
     if (!addresses.length) return null;
-    const params = addresses.slice(0, 5).map(address => `address=${encodeURIComponent(address)}`);
-    params.push(`id=${encodeURIComponent(fingerprint)}`, `setupToken=${encodeURIComponent(setup.token)}`);
-    return { locator: `servicetimer://pair?${params.join('&')}`, expiresAt: setup.expiresAt };
+    return { locator: pairLocator(addresses, fingerprint, setup.token), expiresAt: setup.expiresAt };
   }
 
   async function createAdmin({ username, password, setupToken } = {}) {
@@ -51,6 +58,12 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
         !/^[A-Za-z0-9_-]{43}$/.test(setupToken) || !equal(setup.token, setupToken)) {
       throw new SetupError(403, 'The setup code has expired or is invalid. Scan the kiosk again.');
     }
+    return createLocalAdmin({ username, password });
+  }
+
+  // Without a code. Only for requests from the kiosk machine itself.
+  async function createLocalAdmin({ username, password } = {}) {
+    if (admin.configured() || claiming) throw new SetupError(409, 'The kiosk is already being set up.');
     if (typeof username !== 'string' || !username.trim() || username.trim().length > 80 ||
         !validPassword(password)) {
       throw new SetupError(400, 'Enter a username and a password of at least 8 characters and at most 72 UTF-8 bytes.');
@@ -70,12 +83,14 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     if (actor?.role !== 'admin' || !actor.username) throw new SetupError(403, 'Administrator access is required.');
   }
 
-  async function start(actor) {
+  // `local` sign-ins return to this machine's own callback. All others are
+  // finished by the phone or browser session that started them.
+  async function start(actor, { local = false } = {}) {
     requireAdmin(actor);
     if (oauthOperation) throw new SetupError(409, 'A Planning Center operation is already running.');
     const verifier = randomToken();
     const state = randomToken();
-    const attempt = { verifier, state, username: actor.username, expiresAt: now() + SIGN_IN_TTL };
+    const attempt = { verifier, state, local, username: actor.username, expiresAt: now() + SIGN_IN_TTL };
     pending = attempt;
     const codeChallenge = await challenge(verifier);
     if (pending !== attempt) throw new SetupError(409, 'This sign-in was replaced. Start again.');
@@ -98,10 +113,15 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
       expiresAt: refreshedAt + result.expires_in * 1000, refreshedAt };
   }
 
-  async function finish(actor, { code, state } = {}) {
+  async function finish(actor, body) {
     requireAdmin(actor);
+    return exchange(body, attempt => actor.username === attempt.username);
+  }
+  const finishLocal = body => exchange(body, attempt => attempt.local);
+
+  async function exchange({ code, state } = {}, permitted) {
     const attempt = pending;
-    if (!attempt || now() >= attempt.expiresAt || actor.username !== attempt.username ||
+    if (!attempt || now() >= attempt.expiresAt || !permitted(attempt) ||
         typeof state !== 'string' || state.length !== attempt.state.length || !equal(attempt.state, state) ||
         typeof code !== 'string' || !code || code.length > 2048) {
       throw new SetupError(400, 'This Planning Center sign-in has expired or is invalid. Start again.');
@@ -170,7 +190,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     return { configured: connected, connected, oauthSupported: true, signInRequired: !connected };
   }
 
-  return { isCurrent, setupQr, createAdmin, start, finish, credential, disconnect, status };
+  return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, finishLocal, credential, disconnect, status };
 }
 
-module.exports = { createSetup, SetupError, validPassword, CLIENT_ID, CALLBACK, OAUTH_BASE };
+module.exports = { createSetup, pairLocator, SetupError, validPassword, CLIENT_ID, CALLBACK, OAUTH_BASE };

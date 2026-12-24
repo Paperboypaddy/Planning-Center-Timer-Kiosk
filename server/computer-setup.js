@@ -66,15 +66,4 @@ function computerSetup({ configPath, admin, safeStorage, now = Date.now, tokens 
   } };
 }
 
-function route(handler) {
-  return async (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    try { res.json(await handler(req)); }
-    catch (err) {
-      if (err instanceof SetupError) return res.status(err.status).json({ error: err.message });
-      res.status(502).json({ error: 'Could not complete kiosk setup. Check the connection and local storage.' });
-    }
-  };
-}
-
-module.exports = { computerSetup, route };
+module.exports = { computerSetup };

@@ -8,7 +8,6 @@ const path = require('path');
 
 const { parseFields, sanitizeError } = require('../server/wifi');
 const { loadConfig } = require('../server/config');
-const { KioskDriver } = require('../server/kiosk');
 const { createApp } = require('../server/app');
 const { quietLogger } = require('./helpers/util');
 
@@ -48,16 +47,14 @@ function fakeWifi(overrides = {}) {
 async function startApp(wifi) {
   const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-wifi-')), 'config.json');
   const config = loadConfig(configPath);
-  const kiosk = new KioskDriver({ host: '127.0.0.1', port: -1, idleUrl: 'http://127.0.0.1:3001/nowplaying', reconnectMs: 100 });
   const cec = { isAvailable: () => true, powerOn: async () => ({ ok: true }), powerOff: async () => ({ ok: true }), powerStatus: async () => ({ ok: true, power: null }) };
-  const { app } = createApp({ config, kiosk, configPath, idleUrl: 'http://127.0.0.1:3001/nowplaying', logger: quietLogger, cec, wifi });
+  const { app } = createApp({ config, configPath, logger: quietLogger, cec, wifi });
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
     base,
     close: () => {
-      kiosk.stop();
       return new Promise((resolve) => server.close(resolve));
     },
   };

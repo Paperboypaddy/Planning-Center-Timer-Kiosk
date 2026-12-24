@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { once, EventEmitter } = require('node:events');
+const { once } = require('node:events');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
 const { startMockPco } = require('./helpers/mock-pco');
@@ -42,8 +42,7 @@ test('fresh computer: phone QR, PKCE, import, playback, restart, rotation and di
     revoke(values) { assert.equal(values.token, 'rotated-fixture'); revoked = true; },
   };
   async function boot() {
-    const kiosk = Object.assign(new EventEmitter(), { connected: true, navigate: async () => {} });
-    const { app } = createApp({ configPath, config: loadConfig(configPath), kiosk,
+    const { app } = createApp({ configPath, config: loadConfig(configPath),
       setupOptions: { tokens, now: () => now } });
     const server = app.listen(0, '127.0.0.1');
     servers.push(server);
@@ -63,9 +62,9 @@ test('fresh computer: phone QR, PKCE, import, playback, restart, rotation and di
     };
   }
   let call = await boot();
-  const scan = async () => new URL((await call('pairing/qr', undefined, true)).data.locator).searchParams;
+  const scan = async () => new URL((await call('display', undefined, true)).data.locator).searchParams;
   assert.equal((await call('auth/status')).data.setupTokenRequired, true);
-  assert.equal((await call('pairing/qr')).status, 403);
+  assert.equal((await call('display')).status, 401);
   const expired = (await scan()).get('setupToken');
   const admin = { username: 'operator-admin', password: 'synthetic-password' };
   assert.equal((await call('auth/setup', admin)).status, 403);
@@ -77,7 +76,7 @@ test('fresh computer: phone QR, PKCE, import, playback, restart, rotation and di
   const claim = { ...admin, setupToken: qr.get('setupToken') };
   assert.notEqual(claim.setupToken, expired);
   assert.equal((await call('auth/setup', claim)).data.authenticated, true);
-  assert.equal((await call('auth/setup', claim)).status, 400);
+  assert.equal((await call('auth/setup', claim)).status, 409);
   assert.equal((await scan()).has('setupToken'), false);
   assert.equal((await call('state')).data.capabilities.pcoOAuth, 1);
   auth = new URL((await call('pco/oauth/start', {})).data.url).searchParams;

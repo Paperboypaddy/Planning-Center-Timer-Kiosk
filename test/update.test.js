@@ -162,9 +162,7 @@ test('canApplyUpdate is false when script is empty or missing', () => {
 
 // App-level: /api/update/status reflects the toggle + current version.
 const { loadConfig } = require('../server/config');
-const { KioskDriver } = require('../server/kiosk');
 const { createApp } = require('../server/app');
-const { startMockCdp } = require('./helpers/mock-cdp');
 const { quietLogger } = require('./helpers/util');
 
 test('GET /api/update/status reports an available update and the version', async () => {
@@ -174,9 +172,8 @@ test('GET /api/update/status reports an available update and the version', async
 
   const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-upd-')), 'config.json');
   const config = loadConfig(configPath);
-  const kiosk = new KioskDriver({ host: '127.0.0.1', port: -1, idleUrl: 'http://127.0.0.1:3001/nowplaying', reconnectMs: 100 });
   const cec = { isAvailable: () => true, powerOn: async () => ({ ok: true }), powerOff: async () => ({ ok: true }), powerStatus: async () => ({ ok: true, power: null }) };
-  const { app } = createApp({ config, kiosk, configPath, idleUrl: 'http://127.0.0.1:3001/nowplaying', logger: quietLogger, cec, version: '2026.8.4' });
+  const { app } = createApp({ config, configPath, logger: quietLogger, cec, version: '2026.8.4' });
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   try {
@@ -188,7 +185,6 @@ test('GET /api/update/status reports an available update and the version', async
   } finally {
     if (old === undefined) delete process.env.KIOSK_UPDATE_BASE;
     else process.env.KIOSK_UPDATE_BASE = old;
-    kiosk.stop();
     await new Promise((resolve) => server.close(resolve));
     mockApi.server.close();
   }
@@ -197,7 +193,6 @@ test('GET /api/update/status reports an available update and the version', async
 test('GET /api/update/progress is public and reflects the state file', async () => {
   const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-upd-')), 'config.json');
   const config = loadConfig(configPath);
-  const kiosk = new KioskDriver({ host: '127.0.0.1', port: -1, idleUrl: 'http://127.0.0.1:3001/nowplaying', reconnectMs: 100 });
   const cec = { isAvailable: () => true, powerOn: async () => ({ ok: true }), powerOff: async () => ({ ok: true }), powerStatus: async () => ({ ok: true, power: null }) };
   // Exercise the Linux installer contract on every host without starting a process.
   let launched;
@@ -207,7 +202,7 @@ test('GET /api/update/progress is public and reflects the state file', async () 
     queueMicrotask(() => child.emit('spawn'));
     return child;
   }
-  const { app } = createApp({ updatePlatform: 'linux', spawnUpdater, config, kiosk, configPath, idleUrl: 'http://127.0.0.1:3001/nowplaying', logger: quietLogger, cec, version: '2026.8.4' });
+  const { app } = createApp({ updatePlatform: 'linux', spawnUpdater, config, configPath, logger: quietLogger, cec, version: '2026.8.4' });
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -243,7 +238,6 @@ test('GET /api/update/progress is public and reflects the state file', async () 
     assert.deepEqual(launched, { command: 'sudo', args: ['-n', process.execPath, '2026.8.5'] });
     assert.equal(body.progress, 0);
   } finally {
-    kiosk.stop();
     await new Promise((resolve) => server.close(resolve));
   }
 });

@@ -6,62 +6,45 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { defaults, normalize, loadConfig, saveConfig, DEFAULT_TEMPLATE } = require('../server/config');
+const { defaults, normalize, loadConfig, saveConfig } = require('../server/config');
 
 function tmpFile(name) {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-')), name);
 }
 
-test('defaults has the local TV page', () => {
-  assert.equal(DEFAULT_TEMPLATE, '/timer.html?tv');
+test('defaults', () => {
   assert.deepEqual(defaults(), {
-    urlTemplate: DEFAULT_TEMPLATE,
     activeServiceId: null,
     services: [],
-    defaultDisplayType: null,
-    defaultTheme: null,
-    defaultCountdownMode: null,
     tv: { autoOn: false, leadMinutes: 30 },
     reboot: { cron: null },
     admin: { username: null, passwordHash: null },
     operators: [],
     nativeDisplays: [],
     update: { includePrereleases: false },
+    organization: null,
     pco: { apiKey: null },
   });
 });
 
-test('normalize keeps display defaults, TV and reboot settings', () => {
+test('normalize keeps TV and reboot settings and drops retired Live settings', () => {
   const cfg = normalize({
-    defaultDisplayType: 'Lower Third',
-    defaultTheme: 'dark',
+    urlTemplate: 'https://x/{serviceId}', defaultDisplayType: 'Lower Third', defaultTheme: 'dark',
+    services: [{ id: 'a', serviceId: '1', displayType: 'countdown', countdownMode: 'End item on time' }],
     tv: { autoOn: true, leadMinutes: 45 },
     reboot: { cron: '30 4 * * *' },
   });
-  assert.equal(cfg.defaultDisplayType, 'Lower Third');
-  assert.equal(cfg.defaultTheme, 'dark');
   assert.equal(cfg.tv.autoOn, true);
   assert.equal(cfg.tv.leadMinutes, 45);
   assert.equal(cfg.reboot.cron, '30 4 * * *');
-  assert.equal(normalize({ defaultTheme: 'pink' }).defaultTheme, null);
   assert.equal(normalize({ reboot: { cron: 'garbage' } }).reboot.cron, 'garbage');
-  assert.equal(normalize({ defaultDisplayType: 42 }).defaultDisplayType, null);
+  for (const key of ['urlTemplate', 'defaultDisplayType', 'defaultTheme']) assert.equal(key in cfg, false);
+  assert.deepEqual(Object.keys(cfg.services[0]).sort(), ['id', 'name', 'serviceId', 'serviceTypeId']);
 });
 
 test('normalize migrates the old HH:MM reboot.at into a daily cron', () => {
   assert.equal(normalize({ reboot: { at: '04:30' } }).reboot.cron, '30 4 * * *');
   assert.equal(normalize({ reboot: { at: null } }).reboot.cron, null);
-});
-
-test('normalize keeps defaultCountdownMode and per-service countdownMode', () => {
-  const cfg = normalize({
-    defaultCountdownMode: 'End item on time',
-    services: [{ id: 'a', serviceId: '1', countdownMode: 'End service on time' }],
-  });
-  assert.equal(cfg.defaultCountdownMode, 'End item on time');
-  assert.equal(cfg.services[0].countdownMode, 'End service on time');
-  assert.equal(normalize({ defaultCountdownMode: 42 }).defaultCountdownMode, null);
-  assert.equal(normalize({ services: [{ id: 'a', serviceId: '1' }] }).services[0].countdownMode, '');
 });
 
 test('normalize keeps serviceTypeId on services', () => {
@@ -84,17 +67,14 @@ test('normalize keeps the prerelease update toggle', () => {
 
 test('normalize keeps well-formed services', () => {
   const cfg = normalize({
-    urlTemplate: 'https://x/{serviceId}',
     activeServiceId: 'a',
     services: [
-      { id: 'a', name: 'Sunday 9am', serviceId: '111', displayType: 'countdown' },
+      { id: 'a', name: 'Sunday 9am', serviceId: '111' },
       { id: 'b', name: 'Wed night', serviceId: '222' },
     ],
   });
   assert.equal(cfg.activeServiceId, 'a');
   assert.equal(cfg.services.length, 2);
-  assert.equal(cfg.services[0].displayType, 'countdown');
-  assert.equal(cfg.services[1].displayType, '');
 });
 
 test('normalize drops malformed services and assigns missing ids', () => {
@@ -114,11 +94,6 @@ test('normalize drops malformed services and assigns missing ids', () => {
 test('normalize clears activeServiceId when it does not match a service', () => {
   const cfg = normalize({ activeServiceId: 'missing', services: [{ id: 'a', serviceId: '1' }] });
   assert.equal(cfg.activeServiceId, null);
-});
-
-test('normalize ignores bad urlTemplate', () => {
-  assert.equal(normalize({ urlTemplate: 42 }).urlTemplate, DEFAULT_TEMPLATE);
-  assert.equal(normalize({ urlTemplate: '   ' }).urlTemplate, DEFAULT_TEMPLATE);
 });
 
 test('loadConfig returns defaults when file is missing or corrupt', () => {

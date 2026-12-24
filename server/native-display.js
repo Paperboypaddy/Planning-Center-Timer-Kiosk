@@ -7,24 +7,24 @@ const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const fingerprint = () => digest(new crypto.X509Certificate(fs.readFileSync(process.env.KIOSK_CERT || '/etc/caddy/kiosk-cert.pem')).raw);
 
 // A display token authorizes only a projected snapshot, never operator actions.
-function nativeDisplays(app, { config, persist, pairing, snapshot, now = Date.now }) {
+function nativeDisplays(app, { config, persist, pairing, screen, now = Date.now }) {
   config.nativeDisplays ||= [];
   const pending = new Map();
   const seen = new Map();
   const maxDisplays = 20;
   let cachedLocator, cachedRows;
-  function displayQr() {
-    const qr = pairing.qr();
-    if (!qr.visible || !qr.locator) return null;
-    if (qr.locator !== cachedLocator) {
+  // Native apps draw the QR themselves from these rows.
+  function qrRows(locator) {
+    if (!locator) return null;
+    if (locator !== cachedLocator) {
       const code = require('../public/vendor/qrcode-generator')(0, 'M');
-      code.addData(qr.locator);
+      code.addData(locator);
       code.make();
       cachedRows = Array.from({ length: code.getModuleCount() }, (_, y) =>
         Array.from({ length: code.getModuleCount() }, (_, x) => code.isDark(y, x) ? '1' : '0').join(''));
-      cachedLocator = qr.locator;
+      cachedLocator = locator;
     }
-    return { rows: cachedRows, ttl: qr.ttl };
+    return { rows: cachedRows, ttl: pairing.qrTtl() || 60000 };
   }
   const prune = () => {
     for (const [code, entry] of pending) if (entry.until <= now()) pending.delete(code);
@@ -57,7 +57,8 @@ function nativeDisplays(app, { config, persist, pairing, snapshot, now = Date.no
     if (!display) return res.status(401).json({ error: 'Display enrollment required.' });
     prune();
     seen.set(display.id, now());
-    res.json({ ...snapshot(), pairing: pairing.display(), qr: displayQr(), display: display.name });
+    const { locator, wifi, symbols, symbolsTtl, ...snapshot } = screen();
+    res.json({ ...snapshot, pairing: symbols ? { emojis: symbols, ttl: symbolsTtl } : {}, qr: qrRows(locator), display: display.name });
   });
   return {
     connected() { prune(); return seen.size > 0; },

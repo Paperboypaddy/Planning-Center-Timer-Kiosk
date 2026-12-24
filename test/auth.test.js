@@ -70,8 +70,13 @@ test('sessionToken parses the kiosk_session cookie', () => {
 });
 
 test('requireAuth lets loopback through without a session', async () => {
-  const r = await call(requireAuth, '127.0.0.1', undefined);
-  assert.equal(r.passed, true);
+  const local = headers => call(requireAuth, '127.0.0.1', undefined, { host: '127.0.0.1:3001', ...headers });
+  assert.equal((await local()).passed, true);
+  assert.equal((await local({ origin: 'http://127.0.0.1:3001', 'sec-fetch-site': 'same-origin' })).passed, true);
+  // Another website open on the kiosk computer, or one whose domain points here.
+  assert.equal((await local({ origin: 'https://example.com' })).status, 401);
+  assert.equal((await local({ 'sec-fetch-site': 'cross-site' })).status, 401);
+  assert.equal((await local({ host: 'example.com' })).status, 401);
 });
 
 test('requireAuth does not mistake proxied LAN clients for loopback', async () => {

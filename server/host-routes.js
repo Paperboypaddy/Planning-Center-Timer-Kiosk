@@ -1,0 +1,214 @@
+'use strict';
+
+// Controller routes shared by every kiosk host: the Express server on Linux,
+// macOS and Windows, and the runtime bundled into the Android TV and Apple TV
+// apps. `api` needs get/post/delete(path, handler). Everything that differs by
+// platform arrives through `host`:
+//
+//   accounts   admin(), operators(), save({ admin?, operators? }) (throws)
+//   sessions   current(req), issue(req, res, account), end(req, res), revoke(name)
+//   peer(req)  address used for login throttling; trusted(req) is this machine
+//   setup      createSetup() instance; credential() resolves an API credential
+//   services   list(), save(list) (throws)
+//   organization  get(), set(name)
+//   signal(req, res), newId(), onConnected()
+const pco = require('./pco');
+const auth = require('./auth');
+const { SetupError, validPassword } = require('./kiosk-setup');
+
+const publicAccount = ({ username, role }) => ({ username, role });
+
+// Turn thrown setup and Planning Center errors into the same responses on
+// every host. Credentials and upstream bodies never reach the client.
+function guard(handler) {
+  return async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try { await handler(req, res); }
+    catch (error) {
+      if (error instanceof SetupError) {
+        return res.status(error.status).json({ error: error.message, ...(error.code && { code: error.code }) });
+      }
+      if (error instanceof pco.PcoError) {
+        const status = error.code === 'unauthorized' ? 401 : error.code === 'rate_limited' ? 429 : 502;
+        return res.status(status).json({ error: error.message, code: error.code });
+      }
+      res.status(502).json({ error: 'Could not complete the kiosk request. Check the connection and try again.' });
+    }
+  };
+}
+
+function accountFor(accounts, username) {
+  const admin = accounts.admin();
+  if (admin && admin.username === username) return { ...admin, role: 'admin' };
+  return accounts.operators().find(account => account.username === username);
+}
+
+// Reachable before signing in.
+function mountAuth(api, host) {
+  const { accounts, sessions, setup } = host;
+  const throttled = (req, res) => {
+    const peer = host.peer(req);
+    if (host.trusted(req) || !auth.loginLockedOut(peer)) return false;
+    res.status(429).set('Retry-After', String(auth.loginRetryAfter(peer)))
+      .json({ error: 'Too many sign-in attempts. Try again shortly.' });
+    return true;
+  };
+
+  api.get('/api/auth/status', guard((req, res) => {
+    const session = sessions.current(req);
+    const setupRequired = !accounts.admin();
+    res.json({ authenticated: !!session, setupRequired,
+      ...(setupRequired && !host.trusted(req) && { setupTokenRequired: true }),
+      ...(session && { account: publicAccount(session) }) });
+  }));
+
+  api.post('/api/auth/setup', guard(async (req, res) => {
+    if (throttled(req, res)) return;
+    const body = req.body || {};
+    const account = host.trusted(req)
+      ? await setup.createLocalAdmin(body)
+      : await setup.createAdmin(body);
+    auth.clearLoginFailures(host.peer(req));
+    sessions.issue(req, res, account);
+    res.json({ ok: true, authenticated: true, setupRequired: false, account: publicAccount(account) });
+  }));
+
+  api.post('/api/auth/login', guard(async (req, res) => {
+    if (throttled(req, res)) return;
+    if (!accounts.admin()) return res.status(400).json({ error: 'Set up this kiosk first.' });
+    const { username, password } = req.body || {};
+    const account = accountFor(accounts, username);
+    const valid = typeof password === 'string' && account && await auth.verifyPassword(password, account.passwordHash);
+    const current = accountFor(accounts, username);
+    if (!valid || current?.passwordHash !== account.passwordHash || current?.role !== account.role) {
+      if (!host.trusted(req)) auth.recordLoginFailure(host.peer(req));
+      return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+    auth.clearLoginFailures(host.peer(req));
+    sessions.issue(req, res, account);
+    res.json({ ok: true, authenticated: true, account: publicAccount(account) });
+  }));
+
+  api.post('/api/auth/logout', guard((req, res) => {
+    sessions.end(req, res);
+    res.json({ ok: true });
+  }));
+}
+
+function mountOperators(api, host) {
+  const { accounts, sessions } = host;
+  api.get('/api/operators', guard((req, res) => {
+    const admin = accounts.admin();
+    res.json({ accounts: [
+      ...(admin ? [{ username: admin.username, role: 'admin', primary: true }] : []),
+      ...accounts.operators().map(publicAccount),
+    ] });
+  }));
+
+  api.post('/api/operators', guard(async (req, res) => {
+    const { username: raw, role, password } = req.body || {};
+    const username = typeof raw === 'string' ? raw.trim() : '';
+    const find = () => accounts.operators().find(account => account.username === username);
+    if (!username || username.length > 80 || !auth.ROLES.includes(role) || username === accounts.admin()?.username) {
+      return res.status(400).json({ error: 'Enter a unique username and an account role.' });
+    }
+    const existing = find();
+    if (!existing && accounts.operators().length >= 100) return res.status(400).json({ error: 'Account limit reached.' });
+    if ((!existing || password !== undefined) && !validPassword(password)) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters and at most 72 UTF-8 bytes.' });
+    }
+    const passwordHash = password === undefined ? existing.passwordHash : await auth.hashPassword(password);
+    // Hashing yields, so another request may have changed the list.
+    if (find() !== existing || username === accounts.admin()?.username ||
+        (!existing && accounts.operators().length >= 100)) {
+      return res.status(409).json({ error: 'Accounts changed. Refresh and try again.' });
+    }
+    const account = { username, role, passwordHash };
+    const operators = accounts.operators();
+    accounts.save({ operators: existing ? operators.map(item => item === existing ? account : item) : [...operators, account] });
+    sessions.revoke(username);
+    res.json({ account: publicAccount(account) });
+  }));
+
+  api.post('/api/operators/remove', guard((req, res) => {
+    const username = req.body?.username;
+    const operators = accounts.operators();
+    if (!operators.some(account => account.username === username)) return res.status(404).json({ error: 'Account not found.' });
+    accounts.save({ operators: operators.filter(account => account.username !== username) });
+    sessions.revoke(username);
+    res.json({ ok: true });
+  }));
+}
+
+function mountPlanningCenter(api, host) {
+  const { setup, services, organization } = host;
+
+  async function status() {
+    const current = await setup.status();
+    return { ...current, organization: current.connected ? organization.get() || null : null,
+      ...(host.legacyKey?.() && !current.connected && { configured: true, legacyKey: true }) };
+  }
+  async function connected() {
+    let name = null;
+    try { name = await pco.organizationName({ apiKey: await setup.credential(), signal: AbortSignal.timeout(8000) }); }
+    catch { /* Some Services accounts cannot read the organization name. */ }
+    organization.set(name);
+    host.onConnected?.();
+    return status();
+  }
+  async function plans(req, res) {
+    const apiKey = await host.credential();
+    if (!apiKey) throw new SetupError(400, 'Sign in to Planning Center first.', 'unauthorized');
+    return pco.listPlanGroups({ apiKey, signal: host.signal(req, res) });
+  }
+  const flatten = groups => groups.flatMap(group => group.serviceTypes.flatMap(type => type.plans));
+
+  api.get('/api/pco/status', guard(async (req, res) => res.json(await status())));
+  api.post('/api/pco/oauth/start', guard(async (req, res) => res.json(await setup.start(req.actor, { local: host.trusted(req) }))));
+  api.post('/api/pco/oauth/finish', guard(async (req, res) => {
+    await setup.finish(req.actor, req.body);
+    res.json(await connected());
+  }));
+  const disconnect = guard(async (req, res) => {
+    await setup.disconnect(req.actor);
+    organization.set(null);
+    res.json(await status());
+  });
+  api.delete('/api/pco/oauth', disconnect);
+  api.post('/api/pco/oauth/disconnect', disconnect);
+
+  api.get('/api/pco/plans', guard(async (req, res) => {
+    const groups = await plans(req, res);
+    const existing = new Set(services.list().map(service => service.serviceId));
+    for (const plan of flatten(groups)) plan.existing = existing.has(plan.id);
+    res.json({ groups });
+  }));
+
+  api.post('/api/pco/import', guard(async (req, res) => {
+    const ids = Array.isArray(req.body?.planIds) ? [...new Set(req.body.planIds.map(String))] : [];
+    if (!ids.length || ids.length > 100 || ids.some(id => !/^\d+$/.test(id))) {
+      return res.status(400).json({ error: 'Choose a service plan.' });
+    }
+    const available = flatten(await plans(req, res));
+    const saved = [...services.list()];
+    const created = [];
+    const skipped = [];
+    for (const id of ids) {
+      const plan = available.find(item => item.id === id);
+      if (saved.some(service => service.serviceId === id)) { skipped.push({ id, reason: 'already exists' }); continue; }
+      if (!plan) { skipped.push({ id, reason: 'not found' }); continue; }
+      const service = { id: host.newId(), serviceId: id, serviceTypeId: plan.serviceTypeId || null,
+        name: `${plan.serviceTypeName} · ${plan.shortDates || plan.sortDate || id}` };
+      created.push(service);
+      saved.push(service);
+    }
+    services.save(saved);
+    res.json({ ok: true, created, skipped });
+  }));
+
+  return { status,
+    // The kiosk computer's own browser callback.
+    async finishLocal(query) { await setup.finishLocal(query); return connected(); } };
+}
+
+module.exports = { guard, mountAuth, mountOperators, mountPlanningCenter };

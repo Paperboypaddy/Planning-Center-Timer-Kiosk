@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
-const { once, EventEmitter } = require('node:events');
+const { once } = require('node:events');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
 const { transition, scheduled, variance } = require('../server/timer');
@@ -53,15 +53,12 @@ async function fixture(t) {
     fs.rmSync(dir, { recursive:true, force:true });
   });
   async function boot(source = config) {
-    const kiosk = new EventEmitter();
-    kiosk.connected = true;
-    kiosk.navigate = async target => { kiosk.destination = target; };
-    const { app } = createApp({ config:source, kiosk, configPath });
+    const { app } = createApp({ config:source, configPath });
     const server = app.listen(0, '127.0.0.1');
     servers.push(server);
     await once(server,'listening');
     const base = 'http://127.0.0.1:' + server.address().port;
-    return { base, kiosk, admin:client(base), operator:client(base), viewer:client(base), local:client(base,false) };
+    return { base, admin:client(base), operator:client(base), viewer:client(base), local:client(base,false) };
   }
   return { boot, changePlan: seconds => { itemLength = seconds; }, configPath };
 }
@@ -69,7 +66,7 @@ async function fixture(t) {
 test('server enforces account roles, revokes changed roles and attributes timer operations', async t => {
   const f = await fixture(t);
   const { admin, operator, viewer, local } = await f.boot();
-  const setupToken = new URL((await local('pairing/qr')).data.locator).searchParams.get('setupToken');
+  const setupToken = new URL((await local('display')).data.locator).searchParams.get('setupToken');
   assert.equal((await admin('auth/setup','POST',{ setupToken, username:'admin', password:'synthetic-admin' })).status,200);
   for (const role of ['operator','viewer']) assert.equal((await admin('operators','POST',{ username:role, password:'synthetic-'+role, role })).status,200);
   const accounts = await admin('operators');
@@ -156,15 +153,24 @@ test('live exact duration, hold, cue, undo, stale plan protection and durable hi
   assert.equal(events[0].action,'deselect');
   assert.ok(events.some(event => event.action === 'hold'));
   assert.equal((await restarted.local('timer/history/summary')).data.count,1);
-  const qr = (await restarted.local('pairing/qr')).data;
+  assert.equal((await restarted.local('auth/setup','POST',{ username:'admin', password:'synthetic-admin' })).status,200);
+  const qr = (await restarted.local('display')).data;
   const locator = new URL(qr.locator);
   assert.equal(locator.protocol,'servicetimer:');
   assert.equal(locator.hostname,'pair');
   assert.equal(Buffer.from(locator.searchParams.get('id'),'base64').length,32);
   assert.ok(locator.searchParams.getAll('address').length);
+  assert.equal(qr.view.screen,'signin');
+  assert.equal((await restarted.viewer('display')).status,401);
+  // During a service the code appears only when a controller asks for it.
+  const idle = (await restarted.local('timer')).data;
+  assert.equal((await restarted.local('timer','POST',{action:'load',id:'morning',revision:idle.revision})).status,200);
+  assert.equal((await restarted.local('display')).data.locator,null);
   assert.equal((await restarted.local('pairing/showqr','POST',{})).status,200);
-  assert.equal((await restarted.local('pairing/qr')).data.visible,true);
-  assert.equal((await restarted.viewer('pairing/qr')).status,403);
+  const shown = (await restarted.local('display')).data;
+  assert.equal(shown.locator,qr.locator);
+  assert.equal(shown.view.screen,'timer');
+  assert.equal(shown.view.qr,'small');
 });
 
 test('authoritative timing accrues manual and automatic segments past the expected finish', () => {

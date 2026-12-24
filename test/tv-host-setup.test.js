@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { createSetup, CLIENT_ID, CALLBACK } = require('../tv-host/setup');
+const { createSetup, CLIENT_ID, CALLBACK } = require('../server/kiosk-setup');
 
 function fixture() {
   let now = 1700000000000;

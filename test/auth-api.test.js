@@ -8,20 +8,16 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 
 const { loadConfig } = require('../server/config');
-const { KioskDriver } = require('../server/kiosk');
 const { createApp } = require('../server/app');
-const { startMockCdp } = require('./helpers/mock-cdp');
 const { quietLogger } = require('./helpers/util');
 
-const IDLE = 'http://127.0.0.1:3001/nowplaying';
 
 async function startApp(initial) {
   const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-auth-')), 'config.json');
   if (initial) fs.writeFileSync(configPath, JSON.stringify(initial));
   const config = loadConfig(configPath);
-  const kiosk = new KioskDriver({ host: '127.0.0.1', port: -1, idleUrl: IDLE, reconnectMs: 100 });
   const cec = { isAvailable: () => true, powerOn: async () => ({ ok: true }), powerOff: async () => ({ ok: true }), powerStatus: async () => ({ ok: true, power: null }) };
-  const { app } = createApp({ config, kiosk, configPath, idleUrl: IDLE, logger: quietLogger, cec });
+  const { app } = createApp({ config, configPath, logger: quietLogger, cec });
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -38,7 +34,6 @@ async function startApp(initial) {
       return { status: res.status, body: await res.json() };
     },
     close: () => {
-      kiosk.stop();
       return new Promise((resolve) => server.close(resolve));
     },
   };
@@ -61,7 +56,7 @@ test('first-run setup creates the admin account and logs in', async () => {
 
     // A second setup attempt is rejected.
     r = await ctx.send('/api/auth/setup', 'POST', { username: 'other', password: 'anotherpass' });
-    assert.equal(r.status, 400);
+    assert.equal(r.status, 409);
   } finally {
     await ctx.close();
   }

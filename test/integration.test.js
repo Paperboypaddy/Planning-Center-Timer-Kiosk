@@ -8,26 +8,18 @@ const os = require('os');
 const path = require('path');
 
 const { loadConfig } = require('../server/config');
-const { KioskDriver } = require('../server/kiosk');
 const { createApp } = require('../server/app');
-const { startMockCdp } = require('./helpers/mock-cdp');
 const { waitFor, quietLogger } = require('./helpers/util');
 
-const IDLE = 'http://127.0.0.1:3999/nowplaying';
-const DEFAULT_TEMPLATE = '/timer.html?tv';
-
-async function startApp(cdpPort) {
+async function startApp() {
   const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-int-')), 'config.json');
   const config = loadConfig(configPath);
-  const kiosk = new KioskDriver({ host: '127.0.0.1', port: cdpPort, idleUrl: IDLE, reconnectMs: 100 });
-  const { app } = createApp({ config, kiosk, configPath, idleUrl: IDLE, logger: quietLogger });
-  kiosk.start();
+  const { app } = createApp({ config, configPath, logger: quietLogger });
   const server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
     config,
-    kiosk,
     configPath,
     base,
     get: (p) => fetch(base + p).then((r) => r.json()),
@@ -38,20 +30,17 @@ async function startApp(cdpPort) {
         body: body ? JSON.stringify(body) : undefined,
       }),
     close: () => {
-      kiosk.stop();
       return new Promise((resolve) => server.close(resolve));
     },
   };
 }
 
-test('services CRUD and local idle screen', async () => {
-  const mock = await startMockCdp({ url: IDLE });
-  const appCtx = await startApp(mock.port);
+test('services CRUD and deselect', async () => {
+  const appCtx = await startApp();
 
   try {
     let state = await appCtx.get('/api/state');
     assert.equal(state.services.length, 0);
-    assert.equal(state.urlTemplate, DEFAULT_TEMPLATE);
     // Add a service
     let res = await appCtx.send('/api/services', 'POST', { name: 'Sunday 9am', serviceId: '90197325' });
     assert.equal(res.status, 201);
@@ -59,16 +48,14 @@ test('services CRUD and local idle screen', async () => {
     assert.ok(service.id);
 
     // Update the service
-    res = await appCtx.send(`/api/services/${service.id}`, 'PUT', { name: 'Sunday 11am', displayType: 'countdown' });
+    res = await appCtx.send(`/api/services/${service.id}`, 'PUT', { name: 'Sunday 11am' });
     assert.equal(res.status, 200);
     state = await appCtx.get('/api/state');
     assert.equal(state.services[0].name, 'Sunday 11am');
-    assert.equal(state.services[0].displayType, 'countdown');
 
     // Deselect -> back to idle page
     res = await appCtx.send('/api/deselect', 'POST');
     assert.equal(res.status, 200);
-    assert.equal(await appCtx.kiosk.currentUrl(), IDLE);
     state = await appCtx.get('/api/state');
     assert.equal(state.activeServiceId, null);
 
@@ -83,6 +70,5 @@ test('services CRUD and local idle screen', async () => {
     assert.equal(res.status, 400);
   } finally {
     await appCtx.close();
-    await mock.close();
   }
 });

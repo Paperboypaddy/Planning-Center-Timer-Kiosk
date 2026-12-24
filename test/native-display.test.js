@@ -7,7 +7,7 @@ const os = require('node:os');
 const https = require('node:https');
 const http = require('node:http');
 const crypto = require('node:crypto');
-const { once, EventEmitter } = require('node:events');
+const { once } = require('node:events');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
 
@@ -35,12 +35,10 @@ test('native display enrollment, scope, timer synchronization, pairing, restart 
   const initial = loadConfig(configPath);
   initial.services = [{ id:'morning', name:'Sunday service', serviceId:'12', serviceTypeId:'11' }];
   initial.pco.apiKey = 'synthetic';
-  async function boot(config, nativeOnly = false) {
-    const kiosk = new EventEmitter(); kiosk.connected = false;
-    kiosk.navigate = async () => { throw Error('No browser display'); };
-    const { app } = createApp({ config, configPath, kiosk, nativeOnly });
+  async function boot(config) {
+    const { app } = createApp({ config, configPath });
     const server = https.createServer({ cert, key:fs.readFileSync(keyFile) }, (req,res) => {
-      if (req.url !== '/api/pairing/qr') req.headers['x-forwarded-for'] = '192.0.2.12';
+      if (req.url !== '/api/display') req.headers['x-forwarded-for'] = '192.0.2.12';
       app(req,res);
     }).listen(0,'127.0.0.1');
     servers.push(server); await once(server,'listening');
@@ -55,7 +53,7 @@ test('native display enrollment, scope, timer synchronization, pairing, restart 
     });
   }
   let request = await boot(initial);
-  const setupToken = new URL((await request('pairing/qr')).data.locator).searchParams.get('setupToken');
+  const setupToken = new URL((await request('display')).data.locator).searchParams.get('setupToken');
   const owner = await request('auth/setup',{ method:'POST', body:{ setupToken, username:'owner',password:'synthetic-password' } });
   let cookie = owner.cookie;
   const admin = (route,body) => request(route,{ ...(body ? { method:'POST', body } : {}), cookie });
