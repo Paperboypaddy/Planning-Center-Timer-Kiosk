@@ -24,6 +24,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import com.google.zxing.qrcode.encoder.ByteMatrix;
@@ -127,6 +128,9 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(KioskColors.BACKGROUND);
         frame = new FrameLayout(this);
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        // The keyboard from the setup form would otherwise stay over the kiosk.
+        ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE))
+            .hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
         setContentView(frame);
         settingsButton = null;
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -176,12 +180,12 @@ public class MainActivity extends Activity {
     private LinearLayout row(View... views) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER);
-        for (View view : views) {
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-            if (row.getChildCount() > 0)
-                params.leftMargin = px(2);
-            row.addView(view, params);
-        }
+        // A divider, unlike a margin, takes no room beside a hidden view.
+        GradientDrawable gap = new GradientDrawable();
+        gap.setSize(px(2), 1);
+        row.setDividerDrawable(gap);
+        row.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        for (View view : views) row.addView(view, new LinearLayout.LayoutParams(-2, -2));
         return row;
     }
     private void startLocalHost() {
@@ -342,10 +346,9 @@ public class MainActivity extends Activity {
 
         FrameLayout stage = new FrameLayout(this);
         stage.addView(clock, new FrameLayout.LayoutParams(-1, -1));
-        stage.addView(largeCode, new FrameLayout.LayoutParams(px(36), px(36), Gravity.CENTER));
+        stage.addView(largeCode, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         LinearLayout footer = row(symbolsLabel, symbols, smallCode, detail);
         footer.setMinimumHeight(px(5));
-        smallCode.getLayoutParams().width = smallCode.getLayoutParams().height = px(14);
 
         add(eyebrow);
         add(title);
@@ -540,8 +543,8 @@ public class MainActivity extends Activity {
                 : timing ? KioskColors.ACCENT : KioskColors.STROKE);
 
         String size = lost ? "" : view.optString("qr"), source = size.isEmpty() ? "" : codeSource(age);
-        showCode(largeCode, "large".equals(size) ? source : "");
-        showCode(smallCode, "small".equals(size) ? source : "");
+        showCode(largeCode, 36, "large".equals(size) ? source : "");
+        showCode(smallCode, 14, "small".equals(size) ? source : "");
         JSONObject pairing = snapshot.optJSONObject("pairing");
         String emojis = hostMode ? string(snapshot, "symbols") : pairing == null ? "" : string(pairing, "emojis");
         long ttl = hostMode ? snapshot.optLong("symbolsTtl") : pairing == null ? 0 : pairing.optLong("ttl");
@@ -589,10 +592,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < rows.length(); i++) text.append(i == 0 ? "" : "\n").append(rows.optString(i));
         return text.toString();
     }
-    private void showCode(ImageView view, String source) {
+    private void showCode(ImageView view, float size, String source) {
         if (!source.isEmpty() && !source.equals(view.getTag())) {
             view.setTag(source);
-            view.setImageBitmap(draw(source, view.getLayoutParams().width));
+            view.setImageBitmap(draw(source, px(size)));
         }
         view.setVisibility(source.isEmpty() || view.getDrawable() == null ? View.GONE : View.VISIBLE);
     }
@@ -604,7 +607,8 @@ public class MainActivity extends Activity {
             if (count < 21 || count > 177)
                 return null;
             // Whole pixels per module and a four-module quiet zone keep the code easy to scan.
-            int cell = Math.max(1, side / (count + 8)), start = (side - cell * count) / 2;
+            int cell = Math.max(1, Math.round(side / (count + 8f))), start = cell * 4;
+            side = cell * (count + 8);
             Bitmap image = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(image);
             canvas.drawColor(Color.WHITE);
