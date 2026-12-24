@@ -1,0 +1,40 @@
+name: Windows
+
+on:
+  push:
+    paths:
+      - windows/**
+      - installer/windows/**
+      - tv-host/**
+      - server/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/windows.yml
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # The kiosk host, network listener, pairing and sign-in, on synthetic data.
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        run: dotnet test windows/ServiceTimer.Core.Tests -c Release --logger "console;verbosity=normal"
