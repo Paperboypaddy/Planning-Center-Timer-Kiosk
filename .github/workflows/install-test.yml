@@ -8,9 +8,16 @@ name: Install test
 
 on:
   push:
-    branches: [main]
+    paths: [kiosk/**, server/**, public/**, package.json, package-lock.json, .github/scripts/**, .github/workflows/install-test.yml]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   install-ubuntu-arm64:

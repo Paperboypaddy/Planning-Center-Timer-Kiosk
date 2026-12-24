@@ -7,13 +7,11 @@ result-*
 .env
 .env.*
 
-# Windows single-file app build artifacts (recreated by build-windows.ps1)
-app/node_modules/
-app/dist/
-app/build/
-app/server/
-app/public/
-app/kiosk/
+# Xcode
+xcuserdata/
+DerivedData/
+*.xcresult
+
 *.timer.json
 *.timer.json.tmp
 

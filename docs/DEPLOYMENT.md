@@ -30,17 +30,15 @@ Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
 
 - [ ] `config.json` is mode `0600` and owned by the control user (not root):
       `sudo ls -l /var/lib/kiosk/config.json`.
-- [ ] PCO API key (if used) is treated as an on-device credential. Prefer
-      `KIOSK_PCO_API_KEY`; use a **read-only** Services token. The key is never
-      returned by the API. (Stored in plaintext in `config.json` when saved
-      from the panel — the device is the trust boundary.)
+- [ ] Planning Center is connected by signing in, not with an API key. Remove
+      `KIOSK_PCO_API_KEY` and any key in `config.json` left from an older setup.
 - [ ] Keep the credential file and temporary copies out of backups and images.
       Use a protected backup for configuration, which may contain a legacy key.
 
 ### Network exposure
 
-- [ ] Panel is LAN-only behind HTTPS. Control server: `127.0.0.1:3001`. CDP:
-      `127.0.0.1:9222`.
+- [ ] Panel is LAN-only behind HTTPS. Control server: `127.0.0.1:3001`.
+      Nothing listens on port 9222.
 - [ ] Self-signed cert encrypts traffic but does **not** prove identity —
       users accept a warning once per device. Pin/distribute the cert for
       stronger guarantees. Not suitable as a public/cloud deployment by itself.
@@ -116,11 +114,6 @@ baseline.
 ---
 
 ## Support boundaries for a pilot
-
-> [!IMPORTANT]
-> The kiosk depends on Planning Center's **live URL pattern** and
-> **live-controller DOM** (layout/theme selectors). Both can change without
-> notice — watch the panel's best-effort "apply" warnings.
 
 - CEC behavior varies by TV / HDMI adapter; test on the actual display.
 - Treat first deployments as **supported pilots** with clear on-call

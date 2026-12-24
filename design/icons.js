@@ -3,15 +3,16 @@
 // Draws the Service Timer mark (the same one the phone and TV apps use) at
 // every size the desktop apps need, with no dependencies:
 //   icon.ico              Windows executable and tray
-//   icon.png              macOS app icon, 1024 px
-//   trayTemplate[@2x].png macOS menu bar, black with transparency
+//   AppIcon.icns          macOS app
+// The remote control apps use the same mark on a violet plate.
 //
-// Usage: node app/gen-icon.js [outputFolder]
+// Usage: node design/icons.js <outputFolder> [remote]
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
 const BACK = [11, 14, 22];
+const REMOTE_BACK = [58, 49, 148];
 const RING = [170, 178, 255];
 const PLAY = [247, 248, 255];
 const DOT = [113, 226, 198];
@@ -44,11 +45,11 @@ function plate(x, y, margin, radius) {
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
 }
 
-function render(size, { margin = 0, radius = 200, template = false } = {}) {
+function render(size, { margin = 0, radius = 200, back = BACK } = {}) {
   const rgba = Buffer.alloc(size * size * 4);
   const unit = 1024 / size;
   const cover = distance => Math.max(0, Math.min(1, 0.5 - distance / unit));
-  const zoom = template ? 0.66 : 1024 / (1024 - margin * 2);
+  const zoom = 1024 / (1024 - margin * 2);
   // Thin lines vanish at tray sizes, so small marks are drawn heavier.
   const extra = size <= 36 ? 16 : size <= 64 ? 8 : 0;
   for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
@@ -57,8 +58,7 @@ function render(size, { margin = 0, radius = 200, template = false } = {}) {
     const at = (py * size + px) * 4;
     const mark = [[ring(mx, my, extra), RING], [play(mx, my, extra), PLAY], [dot(mx, my, extra), DOT]]
       .map(([distance, color]) => [cover(distance / zoom), color]);
-    if (template) { rgba[at + 3] = Math.round(255 * Math.max(...mark.map(([alpha]) => alpha))); continue; }
-    let color = BACK;
+    let color = back;
     for (const [alpha, paint] of mark) color = color.map((value, i) => value + (paint[i] - value) * alpha);
     color.forEach((value, i) => { rgba[at + i] = Math.round(value); });
     rgba[at + 3] = Math.round(255 * cover(plate(x, y, margin, radius)));
@@ -104,8 +104,8 @@ function bitmap(size, rgba) {
   }
   return Buffer.concat([header, pixels, Buffer.alloc(Math.ceil(size / 32) * 4 * size)]);
 }
-function ico(sizes) {
-  const images = sizes.map(size => bitmap(size, render(size)));
+function ico(sizes, back) {
+  const images = sizes.map(size => bitmap(size, render(size, { back })));
   const head = Buffer.alloc(6 + 16 * sizes.length);
   head.writeUInt16LE(1, 2);
   head.writeUInt16LE(sizes.length, 4);
@@ -120,15 +120,26 @@ function ico(sizes) {
   return Buffer.concat([head, ...images]);
 }
 
-function main(out = process.argv[2] || path.join(__dirname, 'build')) {
+// Each entry is a PNG. The names are Apple's codes for the sizes.
+function icns(back) {
+  const sizes = { icp4: 16, icp5: 32, ic11: 32, ic12: 64, ic07: 128, ic13: 256, ic08: 256, ic14: 512, ic09: 512, ic10: 1024 };
+  const block = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.write(type, 'latin1');
+    head.writeUInt32BE(data.length + 8, 4);
+    return Buffer.concat([head, data]);
+  };
+  const images = Object.fromEntries([...new Set(Object.values(sizes))].map(size => [size, png(size, render(size, { margin: 100, radius: 185, back }))]));
+  return block('icns', Buffer.concat(Object.entries(sizes).map(([type, size]) => block(type, images[size]))));
+}
+
+function main(out, kind) {
+  if (!out) throw new Error('Usage: node design/icons.js <outputFolder> [remote]');
+  const back = kind === 'remote' ? REMOTE_BACK : BACK;
   fs.mkdirSync(out, { recursive: true });
-  const write = (name, data) => fs.writeFileSync(path.join(out, name), data);
-  write('icon.ico', ico([256, 64, 48, 32, 24, 16]));
-  write('icon.png', png(1024, render(1024, { margin: 100, radius: 185 })));
-  write('trayTemplate.png', png(18, render(18, { template: true })));
-  write('trayTemplate@2x.png', png(36, render(36, { template: true })));
-  console.log('Icons written to ' + out);
+  fs.writeFileSync(path.join(out, 'icon.ico'), ico([256, 64, 48, 32, 24, 16], back));
+  fs.writeFileSync(path.join(out, 'AppIcon.icns'), icns(back));
 }
 
 module.exports = { main };
-if (require.main === module) main();
+if (require.main === module) main(process.argv[2], process.argv[3]);

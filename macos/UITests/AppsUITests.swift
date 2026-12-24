@@ -1,0 +1,100 @@
+import CryptoKit
+import XCTest
+
+/// Drives both apps end to end with synthetic Planning Center data and keeps a
+/// picture of each screen. The debug builds use folders instead of the keychain.
+final class AppsUITests: XCTestCase {
+  private let folder = URL(fileURLWithPath: "/tmp/service-timer-qa-\(ProcessInfo.processInfo.processIdentifier)")
+  private let username = "Sunday Team"
+  private let password = UUID().uuidString
+
+  override func setUp() { continueAfterFailure = false }
+  override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+  private func launch(_ name: String, _ arguments: [String] = []) -> XCUIApplication {
+    let products = Bundle(for: Self.self).bundleURL.pathComponents.prefix { !$0.hasSuffix("-Runner.app") }
+    let app = XCUIApplication(url: URL(fileURLWithPath: NSString.path(withComponents: Array(products))).appendingPathComponent(name + ".app"))
+    app.launchArguments = arguments
+    app.launchEnvironment = [
+      "SERVICE_TIMER_QA_DATA": folder.appendingPathComponent(name).path, "SERVICE_TIMER_QA_SYNTHETIC_PCO": "1",
+    ]
+    app.launch()
+    return app
+  }
+  private func picture(_ name: String, _ app: XCUIApplication) {
+    let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+  private func fill(_ field: XCUIElement, _ text: String) { field.click(); field.typeText(text) }
+
+  func testKioskAndRemote() throws {
+    let kiosk = launch("Service Timer", ["--windowed"])
+    let signIn = kiosk.buttons["Sign In on This Mac"]
+    XCTAssert(signIn.waitForExistence(timeout: 30))
+    picture("kiosk-1-setup", kiosk)
+
+    signIn.click()
+    fill(kiosk.textFields.firstMatch, username)
+    fill(kiosk.secureTextFields.element(boundBy: 0), password)
+    fill(kiosk.secureTextFields.element(boundBy: 1), password)
+    picture("kiosk-2-administrator", kiosk)
+    kiosk.buttons["Continue"].click()
+
+    let connect = kiosk.buttons["Sign In with Planning Center"]
+    XCTAssert(connect.waitForExistence(timeout: 20))
+    picture("kiosk-3-planning-center", kiosk)
+    connect.click()
+    let plan = kiosk.buttons.containing(NSPredicate(format: "label CONTAINS 'Sunday service'")).firstMatch
+    XCTAssert(plan.waitForExistence(timeout: 20))
+    picture("kiosk-4-choose-service", kiosk)
+    plan.click()
+    XCTAssert(plan.waitForNonExistence(timeout: 20))
+    Thread.sleep(forTimeInterval: 1.5)
+    picture("kiosk-5-timer", kiosk)
+
+    kiosk.typeKey(",", modifierFlags: .command)
+    let settings = kiosk.windows["Timer"]
+    XCTAssert(settings.waitForExistence(timeout: 10))
+    picture("settings-timer", kiosk)
+    for page in ["Services", "Planning Center", "Phones and displays", "Accounts", "This Mac"] {
+      kiosk.staticTexts[page].firstMatch.click()
+      Thread.sleep(forTimeInterval: 1)
+      picture("settings-" + page.lowercased().replacingOccurrences(of: " ", with: "-"), kiosk)
+    }
+
+    // The network never lets a stranger in, not even from this Mac.
+    let certificate = try Data(contentsOf: folder.appendingPathComponent("Service Timer/certificate"))
+    let id = Data(SHA256.hash(data: certificate)).base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    let remote = launch("Service Timer Remote", ["-AppleInterfaceStyle", "Dark"])
+    XCTAssert(remote.buttons["Enter Link…"].waitForExistence(timeout: 20))
+    picture("remote-1-kiosks", remote)
+    remote.buttons["Enter Link…"].click()
+    fill(remote.textFields.firstMatch, "servicetimer://pair?address=https%3A%2F%2F127.0.0.1%3A8443&id=\(id)")
+    remote.buttons["Connect"].firstMatch.click()
+    XCTAssert(remote.secureTextFields.firstMatch.waitForExistence(timeout: 20))
+    fill(remote.textFields.firstMatch, username)
+    fill(remote.secureTextFields.firstMatch, password)
+    picture("remote-2-sign-in", remote)
+    remote.buttons["Sign In"].firstMatch.click()
+
+    let start = remote.buttons["Start"]
+    XCTAssert(start.waitForExistence(timeout: 20))
+    start.click()
+    XCTAssert(remote.buttons["Pause"].waitForExistence(timeout: 10))
+    picture("remote-3-timer", remote)
+    remote.buttons["Next"].firstMatch.click()
+    Thread.sleep(forTimeInterval: 2)
+    remote.typeKey("t", modifierFlags: .command)
+    XCTAssert(remote.windows["Compact Timer"].waitForExistence(timeout: 10))
+    let compact = XCTAttachment(screenshot: remote.windows["Compact Timer"].screenshot())
+    compact.name = "remote-4-compact"
+    compact.lifetime = .keepAlways
+    add(compact)
+    let whole = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    whole.name = "whole-desktop"
+    whole.lifetime = .keepAlways
+    add(whole)
+  }
+}

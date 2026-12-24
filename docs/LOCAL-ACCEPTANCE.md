@@ -75,39 +75,13 @@ The separate guest check below also evaluates the module and builds the package.
 
 ## Platform checks
 
-On macOS, use a local Caddy binary and run the following in the checkout.
+Apps for every platform are built and driven on GitHub Actions. The workflow
+table in [AGENTS.md](../AGENTS.md#builds) says which run covers which platform.
+Each run keeps pictures of the main screens.
 
-```sh
-agent-broker run light -- node tools/check-macos.js "$(command -v caddy)"
-nixfmt --check flake.nix nix/*.nix
-```
-
-The Caddy check uses an isolated home, loopback, an ephemeral port and a
-test server. It does not register a login item. The panel launcher is syntax
-checked without opening the browser.
-
-For the unsigned Windows check use a disposable checkout. On Apple Silicon
-the bundled Intel makensis cannot run without translation. I used an extracted
-ARM64 Homebrew makensis 3.13 bottle in scratch, with its share/nsis directory
-copied to a temporary NSIS directory, bin/makensis copied to mac/makensis
-there, and elevate.exe from electron-builder's NSIS 3.0.4.1 cache at its root.
-Point ELECTRON_BUILDER_NSIS_DIR at that directory. Use a clean environment
-with no signing or publishing credentials.
-
-```sh
-node installer/windows/stage.js
-(cd app && agent-broker run io-heavy -- npm ci --ignore-scripts --no-audit --no-fund &&
-  agent-broker run io-heavy -- env CSC_IDENTITY_AUTO_DISCOVERY=false \
-    node node_modules/electron-builder/cli.js --win portable --x64 --publish never \
-    -c.win.signAndEditExecutable=false -c.npmRebuild=false)
-node installer/windows/verify.js
-```
-
-The normal Windows build script uses the same staging and verification steps.
-It additionally edits the executable and builds the Inno installer on Windows.
-The cross-build omits these steps. The verifier extracts the embedded
-app.asar, compares it byte for byte with the unpacked archive and checks the
-packaged files against the source tree.
+To use a debug build of a Mac app without the keychain, the network or Planning
+Center, set `SERVICE_TIMER_QA_DATA` to an empty folder and
+`SERVICE_TIMER_QA_SYNTHETIC_PCO=1`.
 
 On Apple Silicon, use QEMU with HVF, coreutils timeout and the official
 Ubuntu Noble ARM64 server image in a local scratch directory. Save its matching

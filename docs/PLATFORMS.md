@@ -1,40 +1,44 @@
 # Platforms
 
-The computer timer server runs on Node. A directly attached display uses Chromium.
-Android TV and Apple TV can run a
-[standalone host](TV-HOST-MODE.md) or connect as a [display](NATIVE-TV.md).
-The matrix below describes computer installations.
+Every kiosk runs the same timer, sign-in and pairing code, and every kiosk
+screen shows the same states in the same design. Only the shell differs.
 
 Related: [SETUP.md](SETUP.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [README](../README.md)
 
 ---
 
-## Feature matrix
+## Apps
 
-| Feature | Linux (Debian) | NixOS | Windows | macOS |
+| Platform | Kiosk | Remote control |
+| --- | --- | --- |
+| Linux | Node service with a Chromium screen | Web panel |
+| Windows | WinUI 3 app (Fluent 2) | WinUI 3 app (Fluent 2) |
+| macOS 14 or later | SwiftUI app | SwiftUI app |
+| Apple TV | SwiftUI app | |
+| Android TV | Android app | |
+| iPhone, Android | | Flutter app with watch companions |
+
+A TV can also [follow another kiosk](NATIVE-TV.md) instead of hosting.
+
+## Differences
+
+| Feature | Linux | Windows | macOS | TVs |
 | --- | :---: | :---: | :---: | :---: |
-| Control server + panel | ✅ | ✅ | ✅ | ✅ |
-| Kiosk browser (CDP-driven) | ✅ X11 | Optional HDMI display | ✅ | ✅ |
-| Display type / theme | ✅ | ✅ | ✅ | ✅ |
-| QR and phone sign-in | Local tests | Module wired | Adapter wired | Adapter wired |
-| PCO API importer | ✅ | ✅ | ✅ | ✅ |
-| Daily reboot schedule | ✅ | ✅ | ✅ | ⚠️ needs privileges |
-| TV power (CEC) + auto-on | ✅ | ✅ | ❌[^cec] | ❌ |
-| mDNS (`https://hostname.local`) | ✅ avahi | ✅ avahi | ✅ built-in | ✅ Bonjour |
-| In-panel software update | ✅ `update.sh` | ❌ use `nixos-rebuild` | download / reinstall | re-run installer |
-
-[^cec]: Windows would need a Pulse-Eight USB-CEC adapter; the panel hides the
-section when `cec-client` is missing. Auto-on depends on CEC, so it is off on
-Windows/macOS too.
+| Planning Center sign-in with a phone | ✅ | ✅ | ✅ | ✅ |
+| Planning Center sign-in on the kiosk itself | ✅ | ✅ | ✅ | |
+| Found automatically on the network | ✅ | ✅ | ✅ | ✅ |
+| TV power (CEC) and daily reboot | ✅ | | | |
+| Wi-Fi setup | Raspberry Pi | | | |
+| Update from the panel | Debian | | | |
 
 ```mermaid
 flowchart TB
-  Core["Shared core<br/>server/ + public/"]
-
-  Core --> Linux["Linux<br/>install.sh · systemd · Caddy · X11"]
-  Core --> NixOS["NixOS<br/>flake module · optional HDMI"]
-  Core --> Windows["Windows<br/>Electron · in-process HTTPS"]
-  Core --> macOS["macOS<br/>launchd · Homebrew Caddy"]
+  Core["Shared code<br/>server/ and design/"]
+  Core --> Linux["Linux<br/>Express, public/kiosk.html"]
+  Core --> Host["tv-host/ bundle"]
+  Host --> Apple["apple/<br/>macOS and Apple TV"]
+  Host --> Windows["windows/<br/>Windows"]
+  Host --> Android["mobile/android/tv<br/>Android TV"]
 ```
 
 ---
@@ -119,54 +123,43 @@ module).
 
 ---
 
-## Windows (Mini PC / laptop)
+## Windows
 
-A **single-file Electron app** (`Planning Center Kiosk.exe`): control server
-in-process with HTTPS on `:443` (no Caddy), fullscreen kiosk window driven by
-the same CDP logic, and a **system tray**:
-
-| Tray action | Effect |
-| --- | --- |
-| **Start / Stop kiosk** | Show or hide the kiosk window (panel stays reachable) |
-| **Open control panel** | Opens `https://<hostname>.local` (also on double-click) |
-| **Quit** | Stop everything and exit |
-
-First run generates a self-signed cert under
-`%APPDATA%\Planning Center Kiosk`. Create the administrator from the phone using the displayed QR.
-Single-instance, restart-on-crash logging to `kiosk.log`, always non-elevated
-(avoids the admin-owned profile bug that broke Edge).
-
-### Build
-
-Needs Node ≥ 18 and Inno Setup 6 (`ISCC` on PATH or set explicitly):
-
-```powershell
-$env:ISCC = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-powershell -ExecutionPolicy Bypass -File installer\windows\build-windows.ps1
-```
-
-| Output | Description |
-| --- | --- |
-| `app\dist\Planning-Center-Kiosk-<version>.exe` | Portable single-file app (~150–200 MB) |
-| `installer\windows\output\KioskSetup.exe` | Slim installer (Program Files, shortcuts, firewall for :443) |
-
-For an unattended kiosk, enable Windows **autologon** so the box boots into
-the session that runs the Startup shortcut.
+See [WINDOWS.md](WINDOWS.md). Installing over the older Electron version keeps
+the kiosk's identity, accounts and services, so paired phones stay paired.
 
 ---
 
-## macOS (best-effort)
+## macOS
+
+Open `macos/ServiceTimerMac.xcodeproj` and build the `ServiceTimer` or
+`ServiceTimerRemote` scheme. Node and `npm ci` are needed for the shared host
+bundle. From the command line:
 
 ```bash
-./kiosk/install-macos.sh
+xcodebuild -project macos/ServiceTimerMac.xcodeproj -scheme ServiceTimer -configuration Release build
 ```
 
-Installs Node + Caddy via Homebrew, copies the app to
-`/usr/local/planningcenter-kiosk`, generates a self-signed cert, installs a
-launchd agent that keeps `kiosk/run.js` (server + Caddy + browser) alive in
-your GUI session, and adds a **Kiosk Control panel** app under `/Applications`.
-Allow Caddy in the firewall when prompted.
+**Service Timer** fills the screen, keeps the display awake and adds a menu bar
+item. Move the pointer to show **Settings**. **Settings › This Mac** has *Open
+at login*. Start it with `--windowed` to try it in a normal window.
+
+**Service Timer Remote** finds kiosks on the network. Match the five symbols
+with the kiosk screen, then sign in. Space starts and pauses, and the left and
+right arrows change the item. **Timer › Compact Timer** stays above other apps.
+
+macOS asks once whether each app may use the local network. Allow it, or phones
+and remotes cannot connect. The kiosk's certificate, accounts and Planning
+Center tokens are in the login keychain.
+
+The earlier macOS kiosk, which used Homebrew, Caddy and Chrome, is gone. Its
+settings are not imported. Set up the new app, then remove the old one:
+
+```bash
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.planningcenter.kiosk.plist
+rm ~/Library/LaunchAgents/com.planningcenter.kiosk.plist
+```
 
 > [!NOTE]
-> The daily-reboot schedule needs elevated privileges, so it is best-effort
-> from a user agent.
+> Builds are signed for local use only. Sharing them with other Macs needs a
+> Developer ID certificate and notarization.
