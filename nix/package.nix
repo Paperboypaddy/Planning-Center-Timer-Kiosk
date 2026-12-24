@@ -45,7 +45,7 @@ buildNpmPackage {
     ${lib.getExe nodejs} ${./computer-dependencies.js} "$out"
   '';
 
-  npmDepsHash = "sha256-ZyxCo2NpQEWsDuQjCHdOedvHpOm1fbC7GPLnOdr3HYQ=";
+  npmDepsHash = "sha256-aGMbsafL9tej0dBQMJO6YZTVPsZl2SJlWwhdMG9G/qk=";
 
   nativeBuildInputs = [ makeWrapper ];
 
