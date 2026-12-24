@@ -164,6 +164,7 @@ final class HostPlatform {
                 case "sha256Hex": value = hex(digest(a.getString("text").getBytes(StandardCharsets.UTF_8))); break;
                 case "uuid": value = UUID.randomUUID().toString(); break;
                 case "fingerprint": value = b64(digest(certificate)); break;
+                case "fingerprintHex": value = hex(digest(certificate)); break;
                 case "symbols": value = symbols(a.getString("nonce")); break;
                 case "http": value = http(a); break;
                 default: throw new IllegalArgumentException();

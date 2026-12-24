@@ -36,8 +36,9 @@ val bundleHost by tasks.registering(Exec::class) {
     val output = generatedHost.get().file("service-timer-host.js").asFile
     workingDir(repositoryRoot)
     inputs.dir(repositoryRoot.resolve("tv-host"))
-    inputs.files(repositoryRoot.resolve("server/kiosk-setup.js"), repositoryRoot.resolve("server/timer.js"), repositoryRoot.resolve("server/timer-history.js"),
-        repositoryRoot.resolve("server/pco.js"), repositoryRoot.resolve("server/auth.js"), repositoryRoot.resolve("package-lock.json"))
+    // The host shares most of server/, so any change there rebuilds the bundle.
+    inputs.dir(repositoryRoot.resolve("server"))
+    inputs.files(repositoryRoot.resolve("public/vendor/qrcode-generator.js"), repositoryRoot.resolve("package-lock.json"))
     outputs.file(output)
     commandLine("node", "tv-host/build.js", output.absolutePath)
 }
