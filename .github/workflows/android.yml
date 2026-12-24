@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -31,10 +31,8 @@ jobs:
           ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
           path: .flutter-sdk
           persist-credentials: false
-      - name: Set up Flutter and Android SDK
-        run: |
-          echo "$GITHUB_WORKSPACE/.flutter-sdk/bin" >> "$GITHUB_PATH"
-          sdkmanager 'platforms;android-36' 'platforms;android-37' 'build-tools;36.0.0'
+      - name: Add Flutter to PATH
+        run: echo "$GITHUB_WORKSPACE/.flutter-sdk/bin" >> "$GITHUB_PATH"
       - name: Install locked Flutter dependencies
         working-directory: mobile
         run: flutter pub get --enforce-lockfile
