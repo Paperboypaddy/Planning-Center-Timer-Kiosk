@@ -67,7 +67,7 @@ fn style(dedicated: bool) {
     css.load_from_string(&format!(
         ".kiosk, window.screen {{ background: {background}; }}
          window.screen:fullscreen {{ padding: 0; border: none; box-shadow: none; }}
-         .kiosk .controls button {{ color: {text}; background: {raised}; border: 1px solid {stroke}; min-height: 44px; padding: 4px 24px; border-radius: 12px; font-size: 16px; font-weight: 600; }}
+         .kiosk .controls button {{ color: {text}; background: {raised}; border: 1px solid {stroke}; min-height: 40px; padding: 4px 18px; border-radius: 12px; font-size: 15px; font-weight: 600; }}
          .kiosk .controls button:hover {{ background: {stroke}; }}
          .kiosk .controls button:focus-visible {{ outline: 3px solid {accent}; outline-offset: 2px; }}
          .kiosk .controls button.sign-in {{ color: {on_accent}; background: {accent}; border-color: {accent}; }}
@@ -100,17 +100,18 @@ struct Kiosk {
 impl Kiosk {
     fn new(app: &adw::Application, options: Options, failed: Rc<Cell<bool>>) -> Rc<Self> {
         let screen = KioskScreen::new();
-        let controls = gtk::Box::builder().spacing(12).halign(gtk::Align::End).valign(gtk::Align::End).margin_end(40).margin_bottom(40).css_classes(["controls"]).build();
+        let controls = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).halign(gtk::Align::End).valign(gtk::Align::End).margin_end(24).margin_bottom(24).css_classes(["controls"]).build();
         let sign_in = button("Sign In on This Computer", "sign-in");
         sign_in.set_visible(false);
-        let more = gtk::Box::builder().spacing(12).visible(false).build();
+        let more = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).visible(false).build();
         let settings = button("Settings", "");
         let close = button("Close Screen", "");
         close.set_visible(!options.dedicated);
         more.append(&settings);
         more.append(&close);
-        controls.append(&sign_in);
+        // One narrow column, so that it stays beside the text of the screen.
         controls.append(&more);
+        controls.append(&sign_in);
         let overlay = gtk::Overlay::builder().child(&screen).css_classes(["kiosk"]).build();
         overlay.add_overlay(&controls);
         let window = adw::ApplicationWindow::builder().application(app).title("Service Timer").default_width(1280).default_height(720).content(&overlay).css_classes(["screen"]).build();
@@ -371,7 +372,7 @@ fn settings_window(kiosk: &Rc<Kiosk>, session: &Rc<Session>) -> adw::Application
         ("Timer", "alarm-symbolic", Box::new(clone!(#[strong] session, move || pages::timer(&session)))),
         ("Services", "x-office-calendar-symbolic", Box::new(clone!(#[strong] session, move || pages::services(&session)))),
         ("Planning Center", "network-workgroup-symbolic", Box::new(clone!(#[strong] session, move || pages::planning_center(&session)))),
-        ("Phones and displays", "video-display-symbolic", Box::new(clone!(#[strong] session, move || pages::displays(&session)))),
+        ("Phones and displays", "phone-symbolic", Box::new(clone!(#[strong] session, move || pages::displays(&session)))),
         ("Accounts", "system-users-symbolic", Box::new(clone!(#[strong] session, move || pages::accounts(&session)))),
         ("This computer", "computer-symbolic", Box::new(clone!(#[strong] session, move || pages::device(&session, &own)))),
     ];

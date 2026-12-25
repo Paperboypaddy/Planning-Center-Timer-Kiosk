@@ -86,6 +86,8 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session -- bash -c '
             gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+            # What a GNOME desktop would tell the app.
+            mkdir -p ~/.config/gtk-4.0 && printf "[Settings]\ngtk-font-name=Inter 11\n" > ~/.config/gtk-4.0/settings.ini
             openbox & sleep 1
             /usr/bin/python3 linux/qa/drive.py linux/target/debug/service-timer pictures'
       - uses: actions/upload-artifact@v4

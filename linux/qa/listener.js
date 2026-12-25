@@ -26,7 +26,8 @@ const get = path => new Promise((resolve, reject) => {
   // A client that offers nothing else can only connect with this group.
   assert.equal((await connect({ ecdhCurve: 'X25519MLKEM768' })).protocol, 'TLSv1.3');
   assert.equal((await connect({ ecdhCurve: 'X25519' })).protocol, 'TLSv1.3');
-  assert.equal((await connect({ maxVersion: 'TLSv1.2', ecdhCurve: 'X25519' })).protocol, 'TLSv1.2');
+  // TLS 1.2 also needs the curve of the kiosk's own certificate.
+  assert.equal((await connect({ maxVersion: 'TLSv1.2', ecdhCurve: 'X25519:P-256' })).protocol, 'TLSv1.2');
 
   const status = await get('/api/auth/status');
   assert.equal(status.status, 200);

@@ -46,9 +46,12 @@ pub fn plan_picker(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Widget
     let margin = gtk::Box::builder().margin_top(6).margin_bottom(12).margin_start(6).margin_end(6).build();
     list.set_hexpand(true);
     margin.append(&list);
-    let stack = gtk::Stack::builder().vexpand(true).build();
+    let stack = gtk::Stack::builder().vexpand(true).vhomogeneous(false).build();
     stack.add_named(&loading, Some("loading"));
-    stack.add_named(&super::widgets::scroll(&margin), Some("list"));
+    let plans = super::widgets::scroll(&margin);
+    plans.set_propagate_natural_height(true);
+    plans.set_max_content_height(340);
+    stack.add_named(&plans, Some("list"));
     stack.add_named(&empty, Some("empty"));
     stack.add_named(&failed, Some("failed"));
 
@@ -185,7 +188,6 @@ pub fn setup_view(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Stack {
             let plans = column();
             plans.append(&text("Choose a service", "title-2"));
             let picker = plan_picker(session, finished.clone());
-            picker.set_size_request(-1, 340);
             plans.append(&picker);
             stack.add_named(&plans, Some("plans"));
         }

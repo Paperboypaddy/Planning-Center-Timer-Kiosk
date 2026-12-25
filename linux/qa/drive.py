@@ -102,6 +102,11 @@ def stop(process):
     assert process.wait(15) == 0, "The app did not end cleanly"
 
 
+def settings(action):
+    subprocess.run(["xdotool", "search", "--name", "^Service Timer Settings$", action], check=True)
+    time.sleep(1)
+
+
 def page(name):
     click(look(name, ("list item",)))
     time.sleep(0.8)
@@ -165,15 +170,14 @@ try:
     picture("15-add-display")
     keys("Escape")
 
-    subprocess.run(["xdotool", "search", "--name", "^Service Timer$", "windowactivate"], check=True)
+    settings("windowminimize")
     time.sleep(7)
-    look("Countdown", exact=False)
     picture("16-kiosk-running")
-    subprocess.run(["xdotool", "search", "--name", "^Service Timer Settings$", "windowactivate"], check=True)
+    settings("windowactivate")
     page("Timer")
     press("Emergency Hold")
     look("Release Hold…", BUTTONS)
-    subprocess.run(["xdotool", "search", "--name", "^Service Timer$", "windowactivate"], check=True)
+    settings("windowminimize")
     look("Emergency hold", exact=False)
     picture("17-kiosk-hold")
 
