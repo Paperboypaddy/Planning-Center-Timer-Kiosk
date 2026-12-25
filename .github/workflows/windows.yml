@@ -67,7 +67,7 @@ jobs:
             if ($LASTEXITCODE) { $failed = $true }
           }
           if ($failed) {
-            Get-ChildItem windows/artifacts/qa/Kiosk | Format-Table Name, Length | Out-String
+            Get-ChildItem windows/artifacts/qa/Kiosk -File | Where-Object Extension -notin '.dll', '.winmd' | Format-Table Name, Length | Out-String
             Get-WinEvent -LogName Application -MaxEvents 200 | Where-Object ProviderName -in '.NET Runtime', 'Application Error' | Select-Object -First 4 -ExpandProperty Message
             exit 1
           }

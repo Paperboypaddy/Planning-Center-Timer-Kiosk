@@ -74,14 +74,14 @@ public sealed partial class KioskScreen : UserControl
         Clock.Foreground = view.Screen == "ready" ? Quiet : frame.Tone switch { Tone.Danger => Danger, Tone.Warning => Warning, _ => Accent };
         Message.Foreground = frame.Tone == Tone.Danger ? Danger : Muted;
 
-        Show(LargeCode, view.Qr == "large" ? snapshot.Locator : null, 36);
-        Show(SmallCode, view.Qr == "small" ? snapshot.Locator : null, 14);
+        Show(LargeCode, view.Qr == "large" ? snapshot.Locator : null, Math.Min(44 * unit, Math.Floor(StageRow.ActualHeight)));
+        Show(SmallCode, view.Qr == "small" ? snapshot.Locator : null, 14 * unit);
     }
 
-    private void Show(QrImage code, string? text, double units)
+    private void Show(QrImage code, string? text, double size)
     {
         code.Visibility = text != null ? Visibility.Visible : Visibility.Collapsed;
-        if (text != null) code.Draw(text, units * unit);
+        if (text != null) code.Draw(text, size);
     }
 
     private static void Set(TextBlock block, string text)
