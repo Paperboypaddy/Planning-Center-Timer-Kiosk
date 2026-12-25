@@ -12,24 +12,21 @@ Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
 
 ### Authentication
 
-- [ ] A LAN client **cannot** use the panel without logging in. Behind
-      Caddy/HTTPS the app treats proxied requests as LAN traffic (trusts
-      `X-Forwarded-For` only from a loopback peer; uses the rightmost entry).
-      The kiosk window stays loopback-exempt on purpose.
-- [ ] A forged `X-Forwarded-For: 127.0.0.1` from a LAN device **cannot** bypass
-      auth (the proxy appends the real client IP last).
+- [ ] A phone that is not signed in **cannot** see or change the timer:
+      `curl -k https://<kiosk>:8443/api/timer` answers 401.
+- [ ] The kiosk's own window needs no login on purpose. Anyone with a keyboard or
+      mouse at the kiosk can open **Settings**. Keep them away from the public.
 - [ ] Admin account created on first run with a **strong** password (8+ chars;
-      change later under **Settings → Change password**).
+      change later under **Settings › Accounts**).
 - [ ] Login rate limit works (5 failures / 60 s per IP → HTTP 429). Counters
-      are in-memory and **reset on server restart** — expected.
-- [ ] Sessions are in-memory — **every restart logs everyone out**. Apply
-      software updates over the LAN, not from the kiosk's own browser.
+      are in memory and **reset when the kiosk restarts** — expected.
+- [ ] Sessions are in-memory — **every restart logs everyone out**.
 - [ ] Password is not reused from another system.
 
 ### Secrets & data at rest
 
-- [ ] `config.json` is mode `0600` and owned by the control user (not root):
-      `sudo ls -l /var/lib/kiosk/config.json`.
+- [ ] `/var/lib/kiosk` is mode `0700` and its files are `0600`, owned by `kiosk`:
+      `sudo ls -lR /var/lib/kiosk`.
 - [ ] Planning Center is connected by signing in, not with an API key. Remove
       `KIOSK_PCO_API_KEY` and any key in `config.json` left from an older setup.
 - [ ] Keep the credential file and temporary copies out of backups and images.
@@ -37,29 +34,28 @@ Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
 
 ### Network exposure
 
-- [ ] Panel is LAN-only behind HTTPS. Control server: `127.0.0.1:3001`.
-      Nothing listens on port 9222.
-- [ ] Self-signed cert encrypts traffic but does **not** prove identity —
-      users accept a warning once per device. Pin/distribute the cert for
-      stronger guarantees. Not suitable as a public/cloud deployment by itself.
-- [ ] Remote access uses **Tailscale** (ACL-isolated), not port-forwarding.
-- [ ] Consider restricting `:443` at the router/guest VLAN to trusted devices.
+- [ ] Only the kiosk's own ports are open: 8443, and one more on a kiosk that was
+      moved from an older release. `sudo ss -tlnp` shows them.
+- [ ] Apps check the kiosk's certificate against the QR code or the five symbols.
+      A phone that shows different symbols than the screen must not be paired.
+- [ ] Remote access uses a VPN, not port-forwarding.
+- [ ] Consider allowing only trusted devices on the kiosk's network.
 
 ### Privileges
 
-- [ ] Control server runs unprivileged. Sudoers
-      (`/etc/sudoers.d/kiosk-reboot`) only allow `systemctl reboot` and the
-      update script. Verify: `sudo visudo -c` and review the file.
-- [ ] Understand that **`kiosk/update.sh` runs as root**. It verifies SHA-256
-      and version before install, but a compromised GitHub
-      account/repo/workflow remains the residual trust boundary.
-- [ ] Review third-party installers used at setup (NodeSource apt key, optional
-      Google Chrome / Tailscale vendor installs).
+- [ ] The kiosk runs as the user `kiosk`, which has no password and no sudo.
+      `/etc/polkit-1/rules.d/49-service-timer.rules` lists what else it may do:
+      restart, Wi-Fi, and start the updater for a release version.
+- [ ] Understand that **the updater runs as root**. It checks the SHA-256 of the
+      package, but a compromised GitHub account, repository or workflow remains
+      the residual trust boundary.
+- [ ] On Ubuntu the installer adds Google Chrome from Google, only for sign-in on
+      the kiosk. Without it, sign in with a phone.
 
 ### Platform ownership
 
-- [ ] Device is reserved for the kiosk. Installer binds `:443` and takes over
-      the display (lightdm autologin). Use `KIOSK_PANEL_PORT` if 443 is taken.
+- [ ] The computer is reserved for the kiosk. The installer turns the login screen
+      off and takes the display.
 
 ### Wi-Fi (Raspberry Pi only)
 
@@ -67,14 +63,14 @@ Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
       default on Raspberry Pi OS Bookworm+. Hidden elsewhere.
 - [ ] Passwords go to NetworkManager only (never stored/echoed by the kiosk);
       nmcli errors are scrubbed. Note: password is briefly visible in `ps`
-      while `nmcli` runs. Connecting can drop the panel's network — operator
+      while `nmcli` runs. Connecting can drop the kiosk's network — operator
       should be on-site or follow the new network.
 
 ### Updates
 
-- [ ] Update progress bar works across the control-server restart
-      (`update-state.json`); you must sign in again when it finishes.
-- [ ] Failed updates turn the bar red and leave no half-applied state.
+- [ ] The update page shows progress while the kiosk restarts. Phones must sign in
+      again when it finishes.
+- [ ] A failed update says so and leaves the installed version running.
 
 ---
 
@@ -82,31 +78,26 @@ Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
 
 Run on the exact Raspberry Pi / SBC / Mini PC and TV after a fresh install:
 
-- [ ] **Fresh install** — `sudo ./kiosk/install.sh` completes; both systemd
-      units `active`; panel at `https://<hostname>.local`
-- [ ] **Admin setup** — first-run account works; panel requires login from a
-      phone (not only localhost)
-- [ ] **Auth through the proxy** — from a LAN device, `/api/state` returns
-      **401** before login; session cookie works through Caddy; forged
-      `X-Forwarded-For: 127.0.0.1` cannot bypass auth
+- [ ] **Fresh install** — `install.sh` completes, `service-timer-kiosk` is active
+      and the TV shows the setup code
 - [ ] **Phone setup** — scan a fresh QR, create an administrator, sign in
       through the system browser and verify the intended organization.
 - [ ] **Persistence** — reboot, sign back in to the kiosk and import another plan.
 - [ ] **Service selection** — preview and load the service. Verify full-length,
       end-on-time and automatic timing, hold and stage cues.
-- [ ] **TV power (CEC)** — on / off / status work from the panel
+- [ ] **TV power (CEC)** — on / off / status work from **Settings › This computer**
 - [ ] **Auto-on** — with Planning Center connected, TV powers on before the next
       service/rehearsal
 - [ ] **Reboot schedule** — cron a few minutes ahead; device reboots on time
 - [ ] **Wi-Fi** (Pi + NetworkManager) — section appears; scan + WPA2 connect
-      works; Show/Hide behaves; section hidden on Windows/macOS
-- [ ] **Crash recovery** — kill Chromium; systemd restarts it; TV returns to
-      the active service
-- [ ] **Server restart** — restart `kiosk-control`; kiosk re-syncs from
-      `config.json`
-- [ ] **Software update** — on staging, publish a release; `update.sh`
-      downloads, verifies checksum, reinstalls; live progress bar; with
-      **Include prereleases** on, applying a beta installs that beta
+      works
+- [ ] **Crash recovery** — `sudo pkill -9 service-timer`; the TV returns to the
+      active service
+- [ ] **Power cut** — pull the plug during a running timer; it continues after
+      the start
+- [ ] **TV off at start** — start the computer with the TV off, then turn it on
+- [ ] **Software update** — on staging, publish a release and install it from the
+      settings; with **Offer beta versions** on, a beta installs
 
 Log results per commissioned device so future pilots start from a known-good
 baseline.
@@ -119,4 +110,4 @@ baseline.
 - Treat first deployments as **supported pilots** with clear on-call
   boundaries.
 - Collect logs before expanding sites:
-  `journalctl -u kiosk-control` · `journalctl -u kiosk-browser`
+  `journalctl -u service-timer-kiosk`

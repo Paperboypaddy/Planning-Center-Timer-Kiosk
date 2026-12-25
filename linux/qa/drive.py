@@ -2,7 +2,7 @@
 setup, sign-in on this computer, the timer and every settings page. Saves
 pictures. Needs a display, D-Bus with accessibility, xdotool and ImageMagick.
 
-  python3 linux/test/drive.py <service-timer> <pictures folder>
+  python3 linux/qa/drive.py <service-timer> <pictures folder>
 """
 import os
 import shutil

@@ -26,7 +26,7 @@ let
         ../design/icons.js
       ];
     };
-    npmDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    npmDepsHash = "sha256-Us8GBfydGXXvrbAHUtvduUqXc3M3IC3hRPMl4doJv+U=";
     dontNpmBuild = true;
     installPhase = ''
       runHook preInstall

@@ -47,15 +47,9 @@ and reopens the saved pairing before sign-in. The TV variant bundles the same
 JavaScript as the two TV applications and substitutes the native bridge,
 including storage and provider responses. All three use the Flutter controller.
 
-The `screens` job in `ci.yml` runs `tools/check-onboarding.js`. This checks
-rendered images, screen bounds and overlap at 1024×768, 1280×720 and
-1920×1080 in both standard and simulated hotspot mode.
-
-For a desktop dependency audit, copy both root package manifests to a
-temporary directory and run `node nix/computer-dependencies.js <directory>`.
-The two filtered files at this revision match the files at `0312eab` byte
-for byte. A fresh offline production npm install succeeded on those files.
-The separate guest check below also evaluates the module and builds the package.
+The screen checks and the desktop dependency audit of that revision covered the
+older Chromium screen, which is gone. `linux.yml` now drives the real Linux app
+and uploads its pictures.
 
 ## Platform checks
 

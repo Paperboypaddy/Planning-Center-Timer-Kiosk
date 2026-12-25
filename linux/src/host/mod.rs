@@ -182,9 +182,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Status, body and headers of a reply from the bundle.
-type Reply = (u16, Value, Option<Map<String, Value>>);
+type Parts = (u16, Value, Option<Map<String, Value>>);
 
-fn reply_parts(text: &str) -> Option<Reply> {
+fn reply_parts(text: &str) -> Option<Parts> {
     let mut reply: Value = serde_json::from_str(text).ok()?;
     let status = u16::try_from(reply["status"].as_u64()?).ok()?;
     let body = reply["body"].take();

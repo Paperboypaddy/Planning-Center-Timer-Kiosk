@@ -34,7 +34,7 @@ The v0.7 follow-up is based on merged mobile v0.6.0 (`cb60161`). The kiosk owns 
 
 ## Review evidence
 
-The synthetic fixture uses the production Express server and mock Planning Center data, with TLS and native secure storage. No real Planning Center account or live kiosk is required for these checks.
+The synthetic fixture uses the same host bundle as the native kiosks and mock Planning Center data, with TLS and native secure storage. No real Planning Center account or live kiosk is required for these checks.
 
 | # | Implementation and verification |
 | --- | --- |

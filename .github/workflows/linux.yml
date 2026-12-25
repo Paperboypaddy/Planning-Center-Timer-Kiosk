@@ -46,8 +46,10 @@ jobs:
       - name: Check the source
         run: cargo clippy --manifest-path linux/Cargo.toml --all-targets -- -D warnings
       - name: Test the host, its listener and post-quantum TLS
+        if: ${{ !cancelled() }}
         run: cargo test --manifest-path linux/Cargo.toml
       - name: Check the scripts
+        if: ${{ !cancelled() }}
         run: |
           shellcheck -S warning kiosk/install.sh linux/build-deb.sh linux/data/session .github/scripts/install-test.sh
           sudo apt-get install -y -qq desktop-file-utils && desktop-file-validate linux/data/*.desktop
@@ -57,6 +59,7 @@ jobs:
           name: cargo-lock
           path: linux/Cargo.lock
       - name: Drive the real app
+        if: ${{ !cancelled() }}
         env:
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
@@ -69,7 +72,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session -- bash -c '
             gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
             openbox & sleep 1
-            /usr/bin/python3 linux/test/drive.py linux/target/debug/service-timer pictures'
+            /usr/bin/python3 linux/qa/drive.py linux/target/debug/service-timer pictures'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -112,7 +115,7 @@ jobs:
       # Raspberry Pi OS is based on.
       - name: Install and start it on Debian 13
         run: |
-          docker run --rm -v "$PWD/out:/out:ro" -v "$PWD/linux/test:/test:ro" debian:13 bash -euc '
+          docker run --rm -v "$PWD/out:/out:ro" -v "$PWD/linux/qa:/qa:ro" debian:13 bash -euc '
             apt-get update -qq
             apt-get install -y -qq /out/*.deb nodejs > /dev/null
             service-timer --version

@@ -53,7 +53,7 @@ for port in 8443 943; do
   new_print="$(openssl s_client -connect "127.0.0.1:$port" < /dev/null 2> /dev/null | openssl x509 -noout -fingerprint -sha256)"
   [[ "$new_print" == "$old_print" ]] || fail "port $port shows another certificate"
 done
-"$node" linux/test/listener.js 8443
+"$node" linux/qa/listener.js 8443
 
 echo "==> Only the kiosk can read its files"
 [[ -z "$(find /var/lib/kiosk \( -perm /077 -o ! -user kiosk \) -print)" ]] || fail "files are open to others: $(find /var/lib/kiosk -perm /077)"

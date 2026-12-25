@@ -1,6 +1,6 @@
 'use strict';
 
-// Checks a running kiosk from outside: node linux/test/listener.js <port>
+// Checks a running kiosk from outside: node linux/qa/listener.js <port>
 // Needs Node.js 24, whose OpenSSL knows the post-quantum key exchange.
 const assert = require('node:assert/strict');
 const https = require('node:https');
