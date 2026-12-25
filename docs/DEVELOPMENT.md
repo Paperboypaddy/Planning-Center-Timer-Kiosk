@@ -35,6 +35,10 @@ that file inside a native app:
 `node tv-host/build.js <file>` builds the bundle. Add `linux` for the Linux one.
 Every app's build does this by itself.
 
+Both Mac apps run in the App Sandbox, which TestFlight requires. `macos/Mac.entitlements`
+lets them use the network and nothing else. Debug builds can also use `/private/tmp`,
+for test data.
+
 ## Linux
 
 `linux/` is one Rust program. `linux/build.rs` puts the bundle into it, so a
