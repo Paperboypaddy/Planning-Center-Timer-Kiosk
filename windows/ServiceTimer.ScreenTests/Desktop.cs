@@ -112,8 +112,7 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
 
     public void Type(string field, string text)
     {
-        // A number box is a spinner.
-        Click(field, item => item.Name == field && item.ControlType is ControlType.Edit or ControlType.Spinner);
+        Click(field, ControlType.Edit);
         Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
         Keyboard.Type(text);
         Thread.Sleep(150);

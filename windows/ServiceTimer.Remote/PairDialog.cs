@@ -26,6 +26,7 @@ internal sealed partial class PairDialog : ContentDialog
     {
         this.kiosk = kiosk;
         Title = "Compare five symbols";
+        PrimaryButtonText = "They match";
         CloseButtonText = "Cancel";
         DefaultButton = ContentDialogButton.Primary;
         AutomationProperties.SetAutomationId(symbols, "PairSymbols");

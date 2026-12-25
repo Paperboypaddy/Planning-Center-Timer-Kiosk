@@ -116,7 +116,8 @@
                                 <Button x:Name="MinusButton" Content="−1 min" />
                                 <Button x:Name="PlusButton" Grid.Column="1" Content="+1 min" />
                                 <Button x:Name="ResetButton" Grid.Column="2" Content="Reset" />
-                                <NumberBox x:Name="DurationBox" Grid.Column="3" AutomationProperties.Name="Countdown in seconds" Maximum="86400" Minimum="0" PlaceholderText="Seconds" />
+                                <!-- A NumberBox has no value yet when a click on Set takes the focus from it. -->
+                                <TextBox x:Name="DurationBox" Grid.Column="3" AutomationProperties.Name="Countdown in seconds" InputScope="Number" MaxLength="5" PlaceholderText="Seconds" />
                                 <Button x:Name="DurationButton" Grid.Column="4" Content="Set" />
                             </Grid>
                         </toolkit:SettingsCard>

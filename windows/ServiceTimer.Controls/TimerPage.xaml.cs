@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 
 namespace ServiceTimer.Controls;
 
@@ -34,7 +37,9 @@ public sealed partial class TimerPage : UserControl, IControlPage
         PlusButton.Click += session.Click(() => AdjustAsync(60));
         ResetButton.Click += session.Click(() => live.SendAsync("reset"));
         DurationButton.Click += session.Click(SetDurationAsync);
-        SendCueButton.Click += session.Click(() => live.SendAsync("cue", new JsonObject { ["text"] = CueBox.Text }));
+        DurationBox.KeyDown += (_, args) => OnEnter(args, SetDurationAsync);
+        CueBox.KeyDown += (_, args) => OnEnter(args, SendCueAsync);
+        SendCueButton.Click += session.Click(SendCueAsync);
         ClearCueButton.Click += session.Click(() => live.SendAsync("clearCue"));
         ModePicker.SelectionChanged += (_, _) => session.Attempt(ChangeModeAsync);
         WarningBox.ValueChanged += (_, _) => session.Attempt(SaveDisplayAsync);
@@ -67,9 +72,18 @@ public sealed partial class TimerPage : UserControl, IControlPage
 
     private Task AdjustAsync(int seconds) => live.SendAsync("adjust", new JsonObject { ["seconds"] = seconds });
 
-    private Task SetDurationAsync() => double.IsNaN(DurationBox.Value)
-        ? throw new KioskException(400, "Enter the countdown in seconds.")
-        : live.SendAsync("duration", new JsonObject { ["seconds"] = (int)DurationBox.Value });
+    private Task SetDurationAsync() => int.TryParse(DurationBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && seconds <= 86400
+        ? live.SendAsync("duration", new JsonObject { ["seconds"] = seconds })
+        : throw new KioskException(400, "Enter the countdown in seconds, up to 86400.");
+
+    private Task SendCueAsync() => live.SendAsync("cue", new JsonObject { ["text"] = CueBox.Text });
+
+    private void OnEnter(KeyRoutedEventArgs args, Func<Task> action)
+    {
+        if (args.Key != VirtualKey.Enter) return;
+        args.Handled = true;
+        session.Attempt(action);
+    }
 
     // These three run when the page itself sets a value too, so they compare first.
     private async Task ChangeModeAsync()
