@@ -35,6 +35,36 @@ Before publishing, configure these GitHub Actions repository secrets:
 
 Keep the same signing key across GitHub releases and increment the Android version code (the number after `+` in `pubspec.yaml`) for each update. Android requires the installed app and its update to share a signing identity. If Google Play signs the installed copy with a different key, the GitHub APK cannot update that copy in place.
 
+## Automatic store uploads
+
+The **Store uploads** workflow (`.github/workflows/stores.yml`) builds, signs and uploads every app to testers. It runs for each published release, or from the **Actions** tab. It never publishes to the public.
+
+| App | Goes to |
+| --- | --- |
+| iPhone, with its widget and watch app | TestFlight, one internal group |
+| Apple TV | TestFlight, one internal group |
+| Android phone and Wear OS | Google Play, `internal` and `wear:internal` |
+| Android TV | Google Play, `internal` |
+
+Build numbers go up by themselves. The version that people see (`version` in `pubspec.yaml`, `versionName` for the TV and watch, `MARKETING_VERSION` for Apple) is changed by hand, and Apple requires a new one after a version is public.
+
+To turn uploads on, create an environment named `stores` in the repository settings, under **Environments**, and limit it to the release tags and `main`. Add these to it:
+
+| Variable | Value |
+| --- | --- |
+| `STORE_UPLOADS` | `on`. With anything else, the workflow does nothing |
+| `TESTFLIGHT_GROUP`, `TESTFLIGHT_TV_GROUP` | Names of the internal TestFlight groups |
+
+| Secret | Value |
+| --- | --- |
+| `PLAY_KEYSTORE_BASE64`, `PLAY_KEYSTORE_PASSWORD`, `PLAY_KEY_ALIAS` | The Google Play upload key. One password for the store and the key |
+| `GOOGLE_SERVICE_ACCOUNT` | JSON key of a service account that may release to testing tracks |
+| `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD` | The Apple Distribution certificate as a `.p12` file |
+| `APPLE_PROFILES_BASE64` | A zip of the App Store profiles for the app, its widget, the watch app and the TV app |
+| `APP_STORE_KEY_ID`, `APP_STORE_ISSUER_ID`, `APP_STORE_PRIVATE_KEY` | An App Store Connect API key |
+
+`tool/store-apple.sh phone 1 --no-upload` tests the Apple signing on a Mac that has the certificate. `test/stores.test.js` covers the store requests.
+
 ## Test on the local network
 
 1. Start a kiosk on the same network. It answers on port 8443 and announces itself as `_servicetimer._tcp`. On iOS grant Local Network permission when prompted.

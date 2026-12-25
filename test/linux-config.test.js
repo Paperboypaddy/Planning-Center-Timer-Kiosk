@@ -20,7 +20,8 @@ test('a config from an older kiosk keeps accounts, services, TVs and schedules',
     operators: [{ username: 'Robin', role: 'viewer', passwordHash: '$2a$10$def' }, { username: 'admin', role: 'admin', passwordHash: 'x' }, { username: 'x', role: 'owner', passwordHash: 'x' }],
     services: [{ id: 'a', serviceId: '1', serviceTypeId: '100', displayType: 'countdown' }, { name: 'no id', serviceId: '' }, { name: 'ok', serviceId: '123' }, null, 'junk'],
     nativeDisplays: [{ id: '1', name: 'Lobby', tokenHash, extra: 1 }, { id: '2', name: 'Bad', tokenHash: 'x' }],
-    church: { id: '77', admins: ['501', 'x'] }, organization: 'Example Church', pco: { apiKey: 'old-key' },
+    church: { id: '77', admins: ['501', 'x'], newPeople: 'viewer', people: [{ id: '502', name: 'Robin Example', role: 'none' },
+      { id: '503', name: 'Kim Example', role: 'owner' }, { id: 'x', name: 'Nobody' }, { id: '504' }] }, organization: 'Example Church', pco: { apiKey: 'old-key' },
     tv: { autoOn: true, leadMinutes: 45 }, reboot: { at: '04:30' }, update: { includePrereleases: true },
   });
   assert.deepEqual(config.admin, { username: 'admin', role: 'admin', passwordHash: '$2a$10$abc' });
@@ -29,7 +30,8 @@ test('a config from an older kiosk keeps accounts, services, TVs and schedules',
   assert.equal(config.services.length, 2);
   assert.ok(config.services[1].id);
   assert.deepEqual(config.nativeDisplays, [{ id: '1', name: 'Lobby', tokenHash }]);
-  assert.deepEqual(config.church, { id: '77', admins: ['501'] });
+  assert.deepEqual(config.church, { id: '77', admins: ['501'], newPeople: 'viewer',
+    people: [{ id: '502', name: 'Robin Example', role: 'none' }, { id: '503', name: 'Kim Example' }] });
   assert.equal(config.organization, 'Example Church');
   assert.equal(config.pco.apiKey, 'old-key');
   assert.deepEqual(config.tv, { autoOn: true, leadMinutes: 45 });

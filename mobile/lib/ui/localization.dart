@@ -119,6 +119,12 @@ const _korean = <String, String>{
   'viewer': '보기 전용',
   'operator': '운영자',
   'admin': '관리자',
+  'No access': '접근 불가',
+  'You': '나',
+  'New people': '새로 로그인하는 사람',
+  'Planning Center people': 'Planning Center 사용자',
+  "Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once.":
+      '키오스크가 속한 교회의 누구나 Planning Center로 로그인할 수 있습니다. 처음 로그인하면 여기에 표시됩니다. 변경 사항은 바로 적용됩니다.',
   'No scheduled start available.': '예약 시작 시간이 없습니다.',
   'Loaded plan matches Planning Center.': '불러온 순서가 Planning Center와 일치합니다.',
   'Planning Center plan has changed.': 'Planning Center 순서가 변경되었습니다.',

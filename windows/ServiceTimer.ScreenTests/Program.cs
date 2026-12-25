@@ -201,6 +201,10 @@ try
     again.Click("Planning Center", ControlType.ListItem);
     again.Named("Disconnect Synthetic church", ControlType.Button);
     again.Picture($"{theme}-32-remote-signed-in", Remote);
+    again.Click("Accounts", ControlType.ListItem);
+    again.Named("Access for New people", ControlType.ComboBox);
+    Check("people cannot change their own access", !again.Named("Access for Sam Example", ControlType.ComboBox).IsEnabled);
+    again.Picture($"{theme}-32-remote-people", Remote);
     again.Dispose();
 
     // --- The kiosk's warning colors, and a second copy ---

@@ -1448,6 +1448,20 @@ class TimerController extends ChangeNotifier {
     return success;
   }
 
+  /// What one Planning Center person, or without an [id] somebody new, may do.
+  Future<bool> setAccess(String? id, String role) async {
+    if (!supportsProduction || !canAdminister || demoMode) return false;
+    var success = false;
+    await _action(() async {
+      await _request(
+        id == null ? 'operators/new-people' : 'operators/people',
+        body: {'id': ?id, 'role': role},
+      );
+      success = true;
+    });
+    return success;
+  }
+
   Future<void> showPairingQr() async {
     if (!supportsProduction || !canOperate || demoMode) return;
     await _action(() async {

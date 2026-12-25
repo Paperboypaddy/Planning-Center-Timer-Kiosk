@@ -1045,11 +1045,36 @@ Future<void> _accounts(BuildContext context, app.TimerController c) async {
               icon: const Icon(Icons.person_add),
               label: Text(sheet.tr('Add operator')),
             ),
+            // Absent while the kiosk belongs to no church.
+            if (data['people'] is List) ...[
+              const SizedBox(height: 24),
+              Text(
+                sheet.tr('Planning Center people'),
+                style: Theme.of(sheet).textTheme.titleMedium,
+              ),
+              Text(
+                sheet.tr(
+                  "Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once.",
+                ),
+              ),
+              _Access(name: sheet.tr('New people'), role: data['newPeople']),
+              for (final person in jsonList(data['people']))
+                _Access(
+                  name: person['name'].toString(),
+                  id: person['id'].toString(),
+                  role: person['role'],
+                  own: person['self'] == true,
+                ),
+            ],
           ],
         ),
       ),
     );
     if (selected == null || !context.mounted) return;
+    if (selected['access'] case final String access) {
+      await c.setAccess(selected['id'] as String?, access);
+      continue;
+    }
     final value = await _sheet<Json>(
       context,
       'Edit operator',
@@ -1074,6 +1099,51 @@ Future<void> _accounts(BuildContext context, app.TimerController c) async {
       );
     }
   }
+}
+
+/// Chooses what a Planning Center person may do. Closes the sheet with the choice.
+class _Access extends StatelessWidget {
+  const _Access({
+    required this.name,
+    required this.role,
+    this.id,
+    this.own = false,
+  });
+  final String name;
+
+  /// Null for people who have not signed in yet.
+  final String? id;
+  final Object? role;
+  final bool own;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(name),
+    subtitle: own ? Text(context.tr('You')) : null,
+    trailing: DropdownButton<String>(
+      value: role?.toString(),
+      items: [
+        // Nobody becomes an administrator without being chosen.
+        for (final value in [
+          if (id != null) 'admin',
+          'operator',
+          'viewer',
+          'none',
+        ])
+          DropdownMenuItem(
+            value: value,
+            child: Text(context.tr(value == 'none' ? 'No access' : value)),
+          ),
+      ],
+      onChanged: own
+          ? null
+          : (value) => Navigator.pop(context, <String, dynamic>{
+              'id': id,
+              'access': value,
+            }),
+    ),
+  );
 }
 
 class _AccountEditor extends StatefulWidget {

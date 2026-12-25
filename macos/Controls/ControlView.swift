@@ -504,8 +504,13 @@ struct DisplaysPage: View {
 
 struct AccountsPage: View {
   struct Account: Identifiable, Hashable { var username, role: String; let primary: Bool; var id: String { username } }
+  struct Person: Identifiable { let id, name, role: String; let isSelf: Bool }
   static let roles = [("admin", "Administrator"), ("operator", "Operator"), ("viewer", "Viewer")]
+  static let access = roles + [("none", "No access")]
   let session: KioskSession
+  /// Nil while the kiosk belongs to no church, and on kiosks before this existed.
+  @State private var people: [Person]?
+  @State private var newPeople = "operator"
   @State private var accounts: [Account] = []
   @State private var editing: Account?
   @State private var removing: Account?
@@ -526,6 +531,23 @@ struct AccountsPage: View {
         }
         Button("Add an Account…") { editing = Account(username: "", role: "operator", primary: false) }
       } footer: { Text("Administrators change settings, operators run the timer, and viewers only watch.") }
+      if let people {
+        Section {
+          Picker("New people", selection: choice(newPeople) { ["role": $0] }) {
+            ForEach(Self.access.dropFirst(), id: \.0) { Text($0.1).tag($0.0) }
+          }
+          ForEach(people) { person in
+            Picker(selection: choice(person.role) { ["id": person.id, "role": $0] }) {
+              ForEach(Self.access, id: \.0) { Text($0.1).tag($0.0) }
+            } label: {
+              Text(person.name)
+              if person.isSelf { Text("You") }
+            }.disabled(person.isSelf)
+          }
+        } header: { Text("Planning Center people") } footer: {
+          Text("Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once.")
+        }
+      }
     }
     .formStyle(.grouped)
     .sheet(item: $editing) { AccountEditor(session: session, account: $0) { await refresh() } }
@@ -537,8 +559,22 @@ struct AccountsPage: View {
     .task { await refresh() }
   }
   private func refresh() async {
-    guard let list = try? await session.connection.get("operators")["accounts"] as? [JSON] else { return }
+    guard let answer = try? await session.connection.get("operators"), let list = answer["accounts"] as? [JSON] else { return }
+    show(answer)
     accounts = list.map { Account(username: $0["username"] as? String ?? "", role: $0["role"] as? String ?? "", primary: $0["primary"] as? Bool ?? false) }
+  }
+  private func show(_ answer: JSON) {
+    newPeople = answer["newPeople"] as? String ?? "operator"
+    people = (answer["people"] as? [JSON])?.map {
+      Person(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "", role: $0["role"] as? String ?? "", isSelf: $0["self"] as? Bool ?? false)
+    }
+  }
+  /// Shows what the kiosk has, and sends a new choice to it.
+  private func choice(_ role: String, _ body: @escaping (String) -> JSON) -> Binding<String> {
+    Binding(get: { role }, set: { value in
+      let body = body(value)
+      session.attempt { show(try await session.connection.post(body["id"] == nil ? "operators/new-people" : "operators/people", body)) }
+    })
   }
 }
 

@@ -108,6 +108,59 @@ for (const name of ['tv', 'linux']) test(`${name}: only people from the kiosk's 
   if (kiosk.revoked) assert.ok(kiosk.revoked().length >= 4);
 });
 
+for (const name of ['tv', 'linux']) test(`${name}: an administrator decides what each Planning Center person can do`, async () => {
+  const kiosk = hosts[name]();
+  const owner = kiosk.client();
+  await owner('auth/setup', { ...admin, setupToken: kiosk.token() });
+  assert.equal((await owner('operators')).data.people, undefined, 'no church yet');
+  assert.equal((await owner('operators/new-people', { role: 'viewer' })).status, 409);
+  const state = new URL((await owner('pco/oauth/start', {})).data.url).searchParams.get('state');
+  await owner('pco/oauth/finish', { code: 'synthetic-code', state });
+
+  const robin = kiosk.client(), claims = { sub: '502', name: 'Robin Example' };
+  await signIn(kiosk, robin, claims);
+  assert.deepEqual((await owner('operators')).data.people, [{ id: '502', name: 'Robin Example', role: 'operator' }]);
+  assert.equal((await robin('operators/people', { id: '502', role: 'admin' })).status, 403, 'only administrators choose');
+
+  // It applies at once, without signing in again.
+  assert.equal((await owner('operators/people', { id: '502', role: 'viewer' })).data.people[0].role, 'viewer');
+  assert.deepEqual((await robin('timer')).status, 200);
+  assert.equal((await robin('timer', { action: 'start' })).status, 403);
+  assert.equal((await robin('auth/status')).data.account.role, 'viewer');
+  assert.equal((await signIn(kiosk, robin, { ...claims, name: 'Robin Renamed' })).data.account.role, 'viewer', 'also the next time');
+  assert.equal((await owner('operators')).data.people[0].name, 'Robin Renamed');
+
+  // An administrator cannot lock themselves out by mistake.
+  await owner('operators/people', { id: '502', role: 'admin' });
+  assert.equal((await robin('operators')).data.people[0].self, true);
+  assert.equal((await robin('operators/people', { id: '502', role: 'none' })).status, 400);
+
+  await owner('operators/people', { id: '502', role: 'none' });
+  assert.equal((await robin('timer')).status, 401);
+  assert.deepEqual((({ status, data }) => [status, data.code])(await signIn(kiosk, robin, claims, '192.0.2.30')), [403, 'no_access']);
+
+  // Somebody new can be kept out until an administrator lets them in.
+  assert.equal((await owner('operators/new-people', { role: 'admin' })).status, 400);
+  assert.equal((await owner('operators/new-people', { role: 'none' })).data.newPeople, 'none');
+  const kim = kiosk.client(), other = { sub: '503', name: 'Kim Example' };
+  assert.equal((await signIn(kiosk, kim, other, '192.0.2.31')).data.code, 'no_access');
+  await owner('operators/people', { id: '503', role: 'operator' });
+  assert.equal((await signIn(kiosk, kim, other, '192.0.2.31')).data.account.role, 'operator');
+  // Whoever connected the kiosk still manages it.
+  assert.equal((await signIn(kiosk, kiosk.client(), {}, '192.0.2.32')).data.account.role, 'admin');
+
+  for (const body of [{ id: '999', role: 'viewer' }, { role: 'viewer' }]) assert.equal((await owner('operators/people', body)).status, 404);
+  assert.equal((await owner('operators/people', { id: '503', role: 'owner' })).status, 400);
+
+  // Connecting again keeps every choice.
+  delete kiosk.person.sub;
+  const again = new URL((await owner('pco/oauth/start', {})).data.url).searchParams.get('state');
+  for (const key of Object.keys(kiosk.person)) delete kiosk.person[key];
+  assert.equal((await owner('pco/oauth/finish', { code: 'synthetic-code', state: again })).status, 200);
+  const kept = (await owner('operators')).data;
+  assert.deepEqual([kept.newPeople, kept.people.find(({ id }) => id === '502').role], ['none', 'none']);
+});
+
 test('identity tokens must be for this app, this sign-in and still valid', () => {
   const now = Date.now(), nonce = sha('nonce.verifier');
   const read = claims => readIdentity(idToken('verifier', sha, claims), { clientId: CLIENT_ID, nonce, now });

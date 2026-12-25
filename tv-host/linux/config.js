@@ -5,6 +5,22 @@ const { cronFromTime } = require('./cron');
 
 const text = value => typeof value === 'string' && value ? value : null;
 
+// The church this kiosk belongs to, who in it connected the kiosk, and what
+// the people who signed in may do.
+function church(from) {
+  const isId = id => /^\d{1,20}$/.test(id);
+  if (!isId(from?.id)) return null;
+  const people = new Map();
+  for (const person of Array.isArray(from.people) ? from.people : []) {
+    if (!isId(person?.id) || !text(person.name) || people.size >= 500) continue;
+    const role = ['admin', 'operator', 'viewer', 'none'].includes(person.role) && person.role;
+    people.set(String(person.id), { id: String(person.id), name: person.name.slice(0, 200), ...(role && { role }) });
+  }
+  return { id: String(from.id), admins: Array.isArray(from.admins) ? from.admins.filter(isId).map(String).slice(-100) : [],
+    ...(people.size && { people: [...people.values()] }),
+    ...(['viewer', 'none'].includes(from.newPeople) && { newPeople: from.newPeople }) };
+}
+
 // Reads a config file from any older kiosk. Anything malformed or retired is
 // dropped, so a hand-edited file can never stop the kiosk.
 function normalize(data) {
@@ -39,9 +55,7 @@ function normalize(data) {
     // Name of the connected Planning Center organization. The sign-in itself
     // is stored separately and never in this file.
     organization: text(from.organization)?.slice(0, 200) || null,
-    // The church this kiosk belongs to, and who in it connected the kiosk.
-    church: /^\d{1,20}$/.test(from.church?.id) ? { id: String(from.church.id),
-      admins: Array.isArray(from.church.admins) ? from.church.admins.filter(id => /^\d{1,20}$/.test(id)).map(String).slice(-100) : [] } : null,
+    church: church(from.church),
     // A key saved by an older release. Used only until someone signs in to
     // Planning Center, which removes it. New keys are never written.
     pco: { apiKey: text(from.pco?.apiKey) },

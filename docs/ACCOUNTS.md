@@ -5,7 +5,7 @@ A kiosk accepts two kinds of account.
 | Account | Who can use it | What it can do |
 | --- | --- | --- |
 | Kiosk account | Anyone who knows its username and password | Its role: administrator, operator or viewer |
-| Planning Center account | Anyone in the church that the kiosk belongs to | Operator. The person who connected the kiosk is an administrator |
+| Planning Center account | Anyone in the church that the kiosk belongs to | What [an administrator chose for them](#what-each-person-can-do) |
 
 Setup always creates one kiosk administrator. It keeps working when Planning
 Center or the internet does not.
@@ -52,10 +52,35 @@ stores that church's id. From then on:
 
 - People from another church cannot sign in, even with a pairing code.
 - Connecting again with an account from another church is refused.
-- **Disconnect** clears the church and ends every Planning Center session.
+- **Disconnect** clears the church, forgets its people and ends every Planning Center session.
 
 A kiosk that was connected before this existed must be connected once more
 before people can use their Planning Center accounts.
+
+### What each person can do
+
+**Accounts** in the settings of a kiosk or remote lists everyone who has signed in with
+Planning Center. An administrator gives each of them a role from the table above, or
+**No access**. **New people** says what somebody new can do before anyone has chosen.
+
+- New people are operators unless this is changed. Nobody can be made an
+  administrator that way. The person who connected the kiosk is one.
+- With **No access** for new people, they try to sign in once, and then an
+  administrator finds them in the list and lets them in.
+- A change applies at once, also to people who are signed in. With **No access**
+  they are signed out.
+- Administrators cannot change their own access, so they cannot lock themselves out.
+- The kiosk keeps the name and Planning Center id of up to 500 people, and nothing
+  else about them.
+
+| Route | Body |
+| --- | --- |
+| `GET /api/operators` | Adds `people` (`{ id, name, role, self? }`) and `newPeople`, once the kiosk belongs to a church |
+| `POST /api/operators/people` | `{ id, role }`: `admin`, `operator`, `viewer` or `none` |
+| `POST /api/operators/new-people` | `{ role }`: `operator`, `viewer` or `none` |
+
+Both changes return the new `people` and `newPeople`. `personRole` in
+`server/kiosk-setup.js` is the one place that decides a role.
 
 ### How a kiosk gets connected
 
@@ -104,7 +129,8 @@ one to a kiosk. It only carries the one-time code from the browser.
 3. The app listens on `127.0.0.1:3001` and opens the address in the browser.
 4. `POST /api/auth/planning-center/finish` with `{ code, state }` sets the
    session cookie and returns `{ account: { username, role, planningCenter } }`.
-   Error code `other_church` (403) means the account is from another church.
+   Error code `other_church` (403) means the account is from another church, and
+   `no_access` (403) that an administrator gave this person no access.
 
 The kiosk trades the code for an ID token, checks the church, and discards the
 sign-in at once. It asks only for `openid`, which gives the person's name, email
@@ -133,6 +159,4 @@ revokes the token. This is only for display: the kiosk always checks for itself.
 
 ## Later
 
-- Choose who can view and who can control, per Planning Center person.
-  `memberFinish` in `server/kiosk-setup.js` is the one place that decides a role.
 - An optional setting that lets only one person control the timer at a time.

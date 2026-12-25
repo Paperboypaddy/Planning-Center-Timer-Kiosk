@@ -91,6 +91,15 @@ function revokeSessions(username, scope) {
     if (session.username === username && session.scope === scope && !session.person) sessions.delete(token);
   }
 }
+// Gives everyone who signed in with Planning Center the role that applies now.
+// Without one, the session ends.
+function updatePeople(scope, roleOf) {
+  for (const [token, session] of sessions) {
+    if (!session.person || session.scope !== scope) continue;
+    const role = roleOf(session.person);
+    if (ROLES.includes(role)) session.role = role; else sessions.delete(token);
+  }
+}
 // `person` is the Planning Center user id of someone who signed in with it.
 function revokePeople(scope) {
   for (const [token, session] of sessions) if (session.person && session.scope === scope) sessions.delete(token);
@@ -154,6 +163,7 @@ module.exports = {
   revokeSessions,
   sessionToken,
   setSessionCookie,
+  updatePeople,
   clearSessionCookie,
   verifyPassword,
 };

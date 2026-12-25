@@ -83,6 +83,13 @@ final class AppsUITests: XCTestCase {
     XCTAssert(member.buttons["Start"].waitForExistence(timeout: 20))
     member.terminate()
 
+    // The kiosk now lists that person, so that an administrator can choose their access.
+    kiosk.activate()
+    kiosk.staticTexts["Accounts"].firstMatch.click()
+    let person = kiosk.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Sam Example' OR value CONTAINS 'Sam Example'")).firstMatch
+    XCTAssert(person.waitForExistence(timeout: 10))
+    picture("settings-accounts-person", kiosk)
+
     // Local only: the kiosk's own username and password.
     let remote = launch("Service Timer Remote", ["-AppleInterfaceStyle", "Dark"])
     XCTAssert(remote.buttons["Continue Local Only"].waitForExistence(timeout: 20))

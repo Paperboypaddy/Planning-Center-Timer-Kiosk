@@ -43,6 +43,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
       end: (req, res) => { auth.destroySession(auth.sessionToken(req)); auth.clearSessionCookie(res); },
       revoke: username => auth.revokeSessions(username, scope),
       revokePeople: () => auth.revokePeople(scope),
+      updatePeople: roleOf => auth.updatePeople(scope, roleOf),
     },
     peer: req => req.peer,
     trusted: req => req.local === true, // Only dispatchLocal sets this.

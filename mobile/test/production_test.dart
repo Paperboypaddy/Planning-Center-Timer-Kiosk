@@ -418,6 +418,26 @@ void main() {
       ),
       false,
     );
+    expect(await c.setAccess('502', 'admin'), false);
+    api.role = 'admin';
+    await c.retryConnection();
+    expect(await c.setAccess('502', 'viewer'), true);
+    expect(await c.setAccess(null, 'none'), true);
+    expect(
+      api.requests
+          .where((r) => r.$2.startsWith('operators/'))
+          .map((r) => [r.$2, r.$4]),
+      [
+        [
+          'operators/people',
+          {'id': '502', 'role': 'viewer'},
+        ],
+        [
+          'operators/new-people',
+          {'role': 'none'},
+        ],
+      ],
+    );
   });
   test(
     'imported plan runs in an isolated rehearsal with exact seconds and hold',

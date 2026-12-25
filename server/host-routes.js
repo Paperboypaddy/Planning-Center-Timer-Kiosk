@@ -5,19 +5,20 @@
 //
 //   accounts   admin(), operators(), save({ admin?, operators? }) (throws)
 //   sessions   current(req), issue(req, res, account), end(req, res), revoke(name),
-//              revokePeople() ends every Planning Center session
+//              revokePeople() ends every Planning Center session, and
+//              updatePeople(roleOf) gives each of them the role that applies now
 //   peer(req)  address used for login throttling; trusted(req) is this machine
 //   nearby(req)  may set up a new kiosk without a code; network(req) adds to the
 //              sign-in status. Only Linux has these two. See NETWORK-SETUP.md
 //   setup      createSetup() instance; credential() resolves an API credential
 //   services   list(), save(list) (throws)
 //   organization  get(), set(name)
-//   church     get(), set({ id, admins } or null); also given to createSetup()
+//   church     get(), set({ id, admins, people, newPeople } or null); also given to createSetup()
 //   fingerprint()  base64 SHA-256 of the kiosk certificate, or null
 //   signal(req, res), newId(), onConnected()
 const pco = require('./pco');
 const auth = require('./auth');
-const { SetupError, validPassword } = require('./kiosk-setup');
+const { SetupError, personRole, validPassword } = require('./kiosk-setup');
 
 const publicAccount = ({ username, role, person }) => ({ username, role, ...(person && { planningCenter: true }) });
 
@@ -120,13 +121,43 @@ function mountAuth(api, host) {
 }
 
 function mountOperators(api, host) {
-  const { accounts, sessions } = host;
+  const { accounts, sessions, church } = host;
   api.get('/api/operators', guard((req, res) => {
     const admin = accounts.admin();
     res.json({ accounts: [
       ...(admin ? [{ username: admin.username, role: 'admin', primary: true }] : []),
       ...accounts.operators().map(publicAccount),
-    ] });
+    ], ...people(req) });
+  }));
+
+  // People of the kiosk's church who signed in with Planning Center, and what
+  // somebody new may do. Absent while the kiosk belongs to no church.
+  function people(req) {
+    const current = church.get();
+    return current && { newPeople: current.newPeople || 'operator', people: (current.people || [])
+      .map(({ id, name }) => ({ id, name, role: personRole(current, id), ...(id === req.actor?.person && { self: true }) }))
+      .sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+  function changePeople(req, res, next) {
+    church.set(next);
+    sessions.updatePeople(id => personRole(next, id));
+    res.json(people(req));
+  }
+  api.post('/api/operators/people', guard((req, res) => {
+    const { id, role } = req.body || {};
+    const current = church.get();
+    if (!current?.people?.some(person => person.id === id)) return res.status(404).json({ error: 'Person not found.' });
+    if (![...auth.ROLES, 'none'].includes(role)) return res.status(400).json({ error: 'Choose what this person can do.' });
+    if (id === req.actor?.person) return res.status(400).json({ error: 'You cannot change your own access. Ask another administrator.' });
+    changePeople(req, res, { ...current, people: current.people.map(person => person.id === id ? { ...person, role } : person) });
+  }));
+  api.post('/api/operators/new-people', guard((req, res) => {
+    const role = req.body?.role;
+    const current = church.get();
+    if (!current) return res.status(409).json({ error: 'Connect this kiosk to Planning Center first.' });
+    // Nobody becomes an administrator without being chosen.
+    if (!['operator', 'viewer', 'none'].includes(role)) return res.status(400).json({ error: 'Choose what new people can do.' });
+    changePeople(req, res, { ...current, newPeople: role });
   }));
 
   api.post('/api/operators', guard(async (req, res) => {

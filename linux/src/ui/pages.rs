@@ -526,16 +526,63 @@ pub fn displays(session: &Rc<Session>) -> gtk::Widget {
 // Accounts
 
 const ROLES: [(&str, &str); 3] = [("admin", "Administrator"), ("operator", "Operator"), ("viewer", "Viewer")];
+const ACCESS: [(&str, &str); 4] = [ROLES[0], ROLES[1], ROLES[2], ("none", "No access")];
 
 struct Accounts {
     session: Rc<Session>,
     rows: Rows,
+    people: glib::WeakRef<adw::PreferencesGroup>,
+    people_rows: Rows,
 }
 impl Accounts {
     async fn refresh(self: Rc<Self>) {
         let Ok(answer) = self.session.get("operators").await else { return };
         let accounts = answer["accounts"].as_array().cloned().unwrap_or_default();
         self.rows.show(answer["accounts"].to_string(), || accounts.iter().map(|account| self.row(account).upcast()).collect());
+        self.show_people(&answer);
+    }
+    /// Without a list, the kiosk belongs to no church yet.
+    fn show_people(self: &Rc<Self>, answer: &Value) {
+        let Some(group) = self.people.upgrade() else { return };
+        group.set_visible(answer["people"].is_array());
+        let people = answer["people"].as_array().cloned().unwrap_or_default();
+        self.people_rows.show(json!([answer["newPeople"], people]).to_string(), || {
+            let new = self.choice("New people", &ACCESS[1..], answer["newPeople"].as_str().unwrap_or_default(), None);
+            let known = people.iter().map(|person| {
+                let text = |key: &str| person[key].as_str().unwrap_or_default();
+                let row = self.choice(text("name"), &ACCESS, text("role"), Some(text("id").to_owned()));
+                if person["self"] == true {
+                    row.set_subtitle("You");
+                    row.set_sensitive(false);
+                }
+                row.upcast()
+            });
+            std::iter::once(new.upcast()).chain(known).collect()
+        });
+    }
+    /// What one person, or somebody new, may do. A new choice applies at once.
+    fn choice(self: &Rc<Self>, title: &str, roles: &'static [(&'static str, &'static str)], current: &str, person: Option<String>) -> adw::ComboRow {
+        let names: Vec<_> = roles.iter().map(|(_, name)| *name).collect();
+        let row = adw::ComboRow::builder().use_markup(false).title(title).model(&gtk::StringList::new(&names)).build();
+        row.set_selected(roles.iter().position(|(id, _)| *id == current).unwrap_or(0) as u32);
+        row.connect_selected_notify(clone!(#[strong(rename_to = own)] self, move |row| {
+            let Some((role, _)) = roles.get(row.selected() as usize) else { return };
+            let (accounts, person) = (own.clone(), person.clone());
+            own.session.attempt(row, async move {
+                let answer = match person {
+                    Some(id) => accounts.session.post("operators/people", json!({ "id": id, "role": role })).await,
+                    None => accounts.session.post("operators/new-people", json!({ "role": role })).await,
+                };
+                if answer.is_err() {
+                    // Shows what the kiosk still has.
+                    accounts.people_rows.show(String::new(), Vec::new);
+                    accounts.clone().refresh().await;
+                }
+                accounts.show_people(&answer?);
+                Ok(())
+            });
+        }));
+        row
     }
     fn row(self: &Rc<Self>, account: &Value) -> adw::ActionRow {
         let (username, role) = (account["username"].as_str().unwrap_or_default().to_owned(), account["role"].as_str().unwrap_or_default().to_owned());
@@ -616,12 +663,15 @@ impl Accounts {
 pub fn accounts(session: &Rc<Session>) -> gtk::Widget {
     let list = group("");
     list.set_description(Some("Administrators change settings, operators run the timer, and viewers only watch."));
-    let accounts = Rc::new(Accounts { session: session.clone(), rows: Rows::new(&list) });
+    let people = group("Planning Center people");
+    people.set_description(Some("Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once."));
+    people.set_visible(false);
+    let accounts = Rc::new(Accounts { session: session.clone(), rows: Rows::new(&list), people_rows: Rows::new(&people), people: people.downgrade() });
     let add = button("Add an Account…", "");
     add.connect_clicked(clone!(#[strong] accounts, move |button| {
         accounts.session.attempt(button, accounts.clone().edit(button.clone(), None));
     }));
-    let page = page(&[&list]);
+    let page = page(&[&list, &people]);
     page.connect_map(move |_| spawn(accounts.clone().refresh()));
     view(&page, &[&add]).upcast()
 }

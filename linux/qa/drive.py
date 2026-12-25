@@ -167,7 +167,7 @@ try:
             ("Services", "Add from Planning Center"),
             ("Planning Center", "Disconnect…"),
             ("Phones and displays", "Show Code on Screens"),
-            ("Accounts", "Add an Account…"),
+            ("Accounts", "New people"),
             ("This computer", "Version"),
         ],
         9,

@@ -5,8 +5,9 @@
 // TV view calls setupQr; the LAN controller exposes the other operations.
 //
 // The first Planning Center connection ties the kiosk to that church. `church`
-// keeps { id, admins } for it. Afterwards anyone in the same church can sign in
-// with their own Planning Center account; everyone else is refused.
+// keeps { id, admins, people, newPeople } for it. Afterwards anyone in the same
+// church can sign in with their own Planning Center account, with the role that an
+// administrator chose for them; everyone else is refused.
 const { readIdentity } = require('./identity');
 
 const CLIENT_ID = 'fffbf6568b9cac11b5d9dbc3fc725cef7c1fa1ba87768375da62c739728bf079';
@@ -14,6 +15,7 @@ const CALLBACK = 'http://127.0.0.1:3001/api/pco/oauth/callback';
 const OAUTH_BASE = 'https://api.planningcenteronline.com/oauth';
 const SETUP_TTL = 3 * 60 * 1000;
 const SIGN_IN_TTL = 10 * 60 * 1000;
+const PEOPLE_LIMIT = 500;
 const MEMBER_ATTEMPTS = 60;
 const MEMBER_ATTEMPTS_PER_PEER = 3;
 const REFRESH_WINDOW = 5 * 60 * 1000;
@@ -46,6 +48,23 @@ function pairLocator(addresses, fingerprint, setupToken, code) {
   if (code) params.push(`networkToken=${encodeURIComponent(code.networkToken)}`);
   if (setupToken) params.push(`setupToken=${encodeURIComponent(setupToken)}`);
   return `servicetimer://pair?${params.join('&')}`;
+}
+
+// What a Planning Center person may do here: a role, or 'none'.
+function personRole(church, id) {
+  return church.people?.find(person => person.id === id)?.role ||
+    (church.admins.includes(id) ? 'admin' : church.newPeople || 'operator');
+}
+
+// Everyone who signs in is remembered, so that an administrator can find them.
+// Beyond the limit, whoever came first and has no role of their own goes.
+function remember(church, { id, name }) {
+  const known = church.people || [];
+  const people = known.some(person => person.id === id)
+    ? known.map(person => person.id === id ? { ...person, name } : person) : [...known, { id, name }];
+  const oldest = people.findIndex(person => !person.role);
+  if (people.length > PEOPLE_LIMIT) people.splice(oldest, 1);
+  return { ...church, people };
 }
 
 function createSetup({ now = Date.now, randomToken, challenge, equal, storage, tokens, admin, church }) {
@@ -163,7 +182,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
           : new SetupError(502, 'Planning Center did not say who signed in. Try again.');
       }
       await storage.save(saved);
-      church.set({ id: person.organizationId, admins: [...new Set([...(current?.admins || []), person.id])].slice(-100) });
+      church.set({ ...current, id: person.organizationId, admins: [...new Set([...(current?.admins || []), person.id])].slice(-100) });
       return { connected: true, organization: person.organizationName };
     } finally {
       oauthOperation = undefined;
@@ -204,8 +223,12 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     if (!current || current.id !== person.organizationId) {
       throw new SetupError(403, 'This kiosk belongs to another church. Use a Planning Center account from that church, or a kiosk account.', 'other_church');
     }
-    // View-only and other permissions will be decided here.
-    return { username: person.name, person: person.id, role: current.admins.includes(person.id) ? 'admin' : 'operator' };
+    if (current.people?.find(known => known.id === person.id)?.name !== person.name) church.set(remember(current, person));
+    const role = personRole(current, person.id);
+    if (role === 'none') {
+      throw new SetupError(403, 'Your account has no access to this kiosk. Ask an administrator of the kiosk.', 'no_access');
+    }
+    return { username: person.name, person: person.id, role };
   }
 
   let refreshPromise;
@@ -264,4 +287,4 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
   return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, memberStart, memberFinish, credential, disconnect, status };
 }
 
-module.exports = { createSetup, pairLocator, SetupError, validPassword, CLIENT_ID, CALLBACK, OAUTH_BASE };
+module.exports = { createSetup, personRole, pairLocator, SetupError, validPassword, CLIENT_ID, CALLBACK, OAUTH_BASE };
