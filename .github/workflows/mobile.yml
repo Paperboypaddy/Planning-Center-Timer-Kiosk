@@ -52,6 +52,14 @@ jobs:
       - name: Phone sign-in against the real kiosk server
         run: flutter test tool/computer_contract_test.dart
         working-directory: mobile
+      - name: Pictures of the phone sign-in screens
+        run: flutter test --update-goldens tool/phone_screens_test.dart
+        working-directory: mobile
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phone-screens
+          path: mobile/build/phone-screens
+          if-no-files-found: error
 
   android:
     name: Phone, Wear and TV builds
