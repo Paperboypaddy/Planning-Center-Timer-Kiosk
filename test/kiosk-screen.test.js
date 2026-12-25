@@ -24,5 +24,27 @@ test('every kiosk moves through setup, sign-in, ready and timer', () => {
   assert.equal(displayView({ ...screens[4][0], hold: true, deadline: null }).message, 'Emergency hold · Stand by');
   assert.equal(displayView({ ...screens[4][0], deadline: null }).message, 'Paused');
   assert.match(displayView({ ...idle, locator: null }, { localSignIn: true }).message, /on this computer/);
-  assert.match(displayView({ ...idle, wifi: { ssid: 'Fixture' } }).message, /Join Fixture/);
+});
+
+test('a kiosk without a network says so', () => {
+  const claimed = { active: false, setupRequired: false, pcoConnected: true, locator: null, offline: true };
+  const running = { ...claimed, active: true, title: 'Welcome', deadline: 1, mode: 'On time' };
+  // A TV, a Mac, a Windows computer or a desktop.
+  assert.deepEqual([displayView(claimed).screen, displayView(claimed).title, displayView(claimed).qr], ['ready', 'No network', null]);
+  assert.match(displayView(claimed).message, /system settings/);
+  assert.deepEqual([displayView(running).screen, displayView(running).title, displayView(running).detail], ['timer', 'Welcome', 'No network']);
+
+  // A Linux kiosk that a phone can help.
+  const locator = 'servicetimer://pair?x', network = { offline: true };
+  const bluetooth = { ...claimed, locator, network };
+  const hotspot = { ...bluetooth, network: { ...network, hotspot: { ssid: 'x', qr: 'WIFI:x' } } };
+  assert.deepEqual([displayView(bluetooth).title, displayView(bluetooth).qr], ['No network', 'large']);
+  assert.match(displayView(hotspot).message, /first code.*second code/);
+  assert.equal(displayView({ ...hotspot, setupRequired: true }).title, 'Set up Service Timer');
+  assert.match(displayView({ ...bluetooth, network: { ...network, failed: true } }).detail, /did not work/);
+  assert.deepEqual([displayView({ ...running, locator, network }).qr, displayView({ ...running, locator, network }).detail], ['small', 'No network']);
+  assert.equal(displayView({ ...claimed, network: { ...network, joining: true } }).title, 'Connecting');
+  assert.match(displayView({ ...claimed, network: { ...network, looking: true } }).message, /Looking/);
+  assert.match(displayView({ ...claimed, network: { ...network, waiting: true } }).message, /Looking/);
+  assert.match(displayView({ ...claimed, network }).message, /Ethernet cable/);
 });

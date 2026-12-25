@@ -39,7 +39,7 @@ test('server enforces account roles, revokes changed roles and attributes timer 
   assert.equal((await operator('auth/login', { username:'operator',password:'synthetic-operator' })).data.account.role,'operator');
   assert.equal((await viewer('auth/login', { username:'viewer',password:'synthetic-viewer' })).data.account.role,'viewer');
   for (const client of [operator, viewer]) {
-    for (const path of ['pco/oauth/start', 'pco/oauth/finish', 'pco/oauth/disconnect', 'wifi/handover']) {
+    for (const path of ['pco/oauth/start', 'pco/oauth/finish', 'pco/oauth/disconnect', 'wifi/connect', 'network/join']) {
       assert.equal((await client(path, {})).status, 403);
     }
   }

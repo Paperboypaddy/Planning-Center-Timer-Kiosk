@@ -28,8 +28,8 @@ test('new routes are for administrators until a role is given them', () => {
   assert.equal(allowed('viewer', 'POST', '/timer'), 403);
   assert.equal(allowed('viewer', 'GET', '/timer'), true);
   for (const role of ['operator', 'viewer', undefined]) {
-    for (const path of ['/settings', '/tv/on', '/wifi/connect', '/wifi/handover', '/update', '/operators/password']) assert.equal(allowed(role, 'POST', path), 403);
-    for (const path of ['/operators', '/wifi/networks', '/update/status']) assert.equal(allowed(role, 'GET', path), 403);
+    for (const path of ['/settings', '/tv/on', '/wifi/connect', '/network/join', '/update', '/operators/password']) assert.equal(allowed(role, 'POST', path), 403);
+    for (const path of ['/operators', '/wifi/networks', '/network', '/update/status']) assert.equal(allowed(role, 'GET', path), 403);
   }
 });
 
