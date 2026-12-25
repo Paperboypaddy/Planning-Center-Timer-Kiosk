@@ -9,6 +9,8 @@ const { once } = require('node:events');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
 const { displayView } = require('../server/display-view');
+const { idToken } = require('../tv-host/qa-pco');
+const sha = value => crypto.createHash('sha256').update(value).digest('base64url');
 const { startMockPco } = require('./helpers/mock-pco');
 const { quietLogger } = require('./helpers/util');
 
@@ -46,7 +48,7 @@ async function fixture(t, { apiKey = null } = {}) {
   const config = loadConfig(configPath);
   config.pco.apiKey = apiKey;
   const tokens = {
-    exchange: () => ({ access_token: 'fixture-bearer', refresh_token: 'fixture-refresh', expires_in: 3600 }),
+    exchange: values => ({ access_token: 'fixture-bearer', refresh_token: 'fixture-refresh', expires_in: 3600, id_token: idToken(values.code_verifier, sha, { organization_name: 'Example Church' }) }),
     refresh() { throw new Error('unexpected refresh'); }, revoke() {},
   };
   const { app } = createApp({ config, configPath, logger: quietLogger, setupOptions: { tokens, now: () => clock } });

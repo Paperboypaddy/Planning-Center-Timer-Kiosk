@@ -1,4 +1,4 @@
-# Planning Center Countdown Kiosk
+# Service Timer for Planning Center
 
 [![CI](https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk/actions/workflows/ci.yml/badge.svg)](https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
@@ -8,7 +8,8 @@
 
 Run `mobile/tool/build-release.sh` from the repository root to build the Android
 phone, TV and Wear OS bundles plus iPhone, watch, widget and Apple TV artifacts
-on macOS. Other hosts build Android only. Pass `android` or `apple` to select a
+on macOS. Other hosts build Android only. Windows and macOS desktop apps are
+covered in [platforms](docs/PLATFORMS.md). Pass `android` or `apple` to select a
 platform. See [mobile prerequisites](mobile/README.md) and [TV setup](docs/TV-HOST-MODE.md).
 This command compiles Release artifacts without publishing or installing them.
 Sign store artifacts with the distribution credentials for the existing app IDs.
@@ -21,13 +22,13 @@ service order, durations and scheduled starts. Once a plan is loaded, the
 timer works without internet. Keep the kiosk powered and the controller on
 the same LAN. The kiosk clock should be set correctly.
 
-1. Run this version of the server with the existing kiosk browser and HTTPS
-   panel. An older installed kiosk needs updating or rebuilding first.
-   For local development run `npm ci`, `npm start` and, in another terminal,
-   `npm run kiosk`. Open http://127.0.0.1:3001 on that computer.
+1. Start a kiosk. For local development run `npm ci`, `npm start` and, on
+   Linux in another terminal, `npm run kiosk`. The screen is at
+   http://127.0.0.1:3001/kiosk and its settings at http://127.0.0.1:3001.
 2. Join the kiosk network with Service Timer on Android or iPhone. Tap
-   **Scan kiosk QR** and create the first administrator. Sign in to Planning
-   Center on your phone. Existing API-key installations still work.
+   **Scan kiosk QR** and create the first administrator. Planning Center
+   sign-in then opens by itself. On Linux, Windows and macOS you can also choose
+   **Sign in on this computer** on the kiosk screen.
 3. Pair additional phones by matching the five emojis and signing in. See
    [phone setup](docs/SETUP.md), [mobile builds](mobile/README.md) and
    [standalone Apple TV and Android TV](docs/TV-HOST-MODE.md).
@@ -35,8 +36,6 @@ the same LAN. The kiosk clock should be set correctly.
    or import an upcoming plan,
    and confirm the load. The first item starts paused. **Settings** includes
    display preferences, Show on TV, the idle screen and sign-out.
-   The backup browser controller is at `/timer.html` and the TV view at
-   `/timer.html?tv`.
 5. Choose **Follow scheduled time** to run automatically. The first during-service
    item starts at the selected time. Pre-service items count back from that
    time. Each timed item begins when the previous one ends. The timer skips
@@ -87,7 +86,7 @@ prompt. The display endpoint is available only to the local kiosk.
 The Flutter app is in [`mobile/`](mobile/). Build and test with the pinned
 Flutter toolchain described in [mobile/README.md](mobile/README.md).
 
-On Windows, `./android/build.ps1` builds the Flutter phone release bundle.
+In a Windows checkout, `./android/build.ps1` builds the Flutter phone release bundle.
 The Java migration reference requires `./android/build.ps1 -LegacyDebug`,
 JDK 17, Android platform 34 and build tools 34.0.0. Its debug APK is for
 isolated migration tests only.
@@ -104,8 +103,8 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for setup and feature differences.
 | --- | --- |
 | **Linux** | `sudo ./kiosk/install.sh` |
 | **NixOS** | Flake module — see [PLATFORMS.md](docs/PLATFORMS.md#nixos-local-timer-server) |
-| **Windows** | `installer\windows\build-windows.ps1` → portable exe + installer |
-| **macOS** | `./kiosk/install-macos.sh` |
+| **Windows** | Kiosk and remote control apps — see [WINDOWS.md](docs/WINDOWS.md) |
+| **macOS** | Kiosk and remote control apps — see [PLATFORMS.md](docs/PLATFORMS.md#macos) |
 
 Full walkthrough: **[docs/SETUP.md](docs/SETUP.md)** · platform matrix:
 **[docs/PLATFORMS.md](docs/PLATFORMS.md)** · pilot checklist:
@@ -132,8 +131,9 @@ Passwords go straight to NetworkManager and are never stored by the kiosk.
 
 ### Import from Planning Center
 
-Connect a read-only personal access token (or `app_id:secret`) and pull
-upcoming plans into the service list — no manual plan IDs.
+Sign in with a Planning Center account from a phone, a remote or the kiosk
+itself, then choose an upcoming plan. The kiosk only reads Services. A kiosk
+set up earlier with an API key keeps working until someone signs in.
 
 <details>
 <summary><strong>Configuration & environment</strong></summary>
@@ -147,9 +147,8 @@ systemd: `/var/lib/kiosk/config.json`):
   "tv": { "autoOn": false, "leadMinutes": 30 },
   "reboot": { "cron": null },
   "services": [
-    { "id": "…", "name": "Sunday 9am", "serviceId": "90197325", "displayType": "", "serviceTypeId": "…" }
-  ],
-  "pco": { "apiKey": null }
+    { "id": "…", "name": "Sunday 9am", "serviceId": "90197325", "serviceTypeId": "…" }
+  ]
 }
 ```
 
@@ -158,9 +157,7 @@ systemd: `/var/lib/kiosk/config.json`):
 | `KIOSK_PORT` | `3001` | Control-server port (localhost) |
 | `KIOSK_PANEL_PORT` | `443` | HTTPS panel port (Caddy / installers) |
 | `KIOSK_CONFIG` | `./config.json` | Config file path |
-| `KIOSK_CDP_HOST` | `127.0.0.1` | Chromium CDP host |
-| `KIOSK_CDP_PORT` | `9222` | Chromium remote-debugging port |
-| `KIOSK_PCO_API_KEY` | — | PCO token; overrides config-file key |
+| `KIOSK_PCO_API_KEY` | — | Deprecated. Used only until someone signs in to Planning Center |
 
 </details>
 
@@ -173,10 +170,11 @@ systemd: `/var/lib/kiosk/config.json`):
 | `GET` | `/api/health` | Liveness + kiosk connection |
 | `PUT` | `/api/settings` | TV, reboot and update preferences |
 | `GET` / `POST` | `/api/tv/status` · `/on` · `/off` | HDMI-CEC TV power |
-| `POST` / `PUT` / `DELETE` | `/api/services` · `/:id` | Manage services |
+| `POST` | `/api/services/remove` | Remove a saved service |
+| `GET` | `/api/display` | Kiosk screen state (local screen only) |
 | `GET` / `POST` | `/api/timer` | Current timer and revision-checked commands |
 | `POST` | `/api/deselect` | Return to idle |
-| `GET` / `PUT` / `POST` | `/api/pco/*` | Status, key, plans, import |
+| `GET` / `POST` | `/api/pco/*` | Status, sign-in, plans, import |
 | `GET` / `POST` | `/api/wifi/*` | Status, scan, connect (SBCs) |
 | `GET` | `/api/update/progress` | Update progress (public across restarts) |
 
@@ -187,18 +185,16 @@ systemd: `/var/lib/kiosk/config.json`):
 
 ## Resilience
 
-- **Browser crash** — systemd (or the tray/supervisor) restarts Chromium with
-  the same profile; the server reconnects over CDP and re-navigates.
-- **Server restart** — state reloads from `config.json`; the kiosk re-syncs on
-  the next CDP connect.
-- **Reconnect loop** — if Chromium is down, the server retries every ~5s.
+- **Browser crash** — systemd restarts Chromium, which reopens the kiosk screen.
+- **Server restart** — accounts, services and the running timer are restored, and
+  the screen reconnects by itself.
+- **No internet** — a loaded service keeps running.
 
 ---
 
 ## Continuous integration & updates
 
-CI (`.github/workflows/ci.yml`) runs tests, Nix flake checks, a Windows build,
-and a source tarball on every push/PR.
+CI runs the tests, Nix checks, and the macOS, Apple TV and Windows builds.
 
 Releases are **manual** from the GitHub Releases page:
 
@@ -208,8 +204,8 @@ Releases are **manual** from the GitHub Releases page:
 | Beta | `2026.8.5-beta` | Opt-in via **Include prereleases** |
 
 > [!IMPORTANT]
-> Bump `package.json` and `app/package.json` to match the tag before
-> publishing. The updater refuses mismatches as a downgrade guard.
+> Bump the version in `package.json`, `nix/package.nix`,
+> `installer/windows/` and the macOS project to match the tag before publishing. The updater refuses mismatches as a downgrade guard.
 
 Publishing a release attaches the Windows artifacts, source tarball, and
 `checksums.txt`. Linux panels can apply updates in-place; Windows/macOS link
@@ -220,14 +216,15 @@ to the release for a manual reinstall. NixOS: bump the flake input and
 
 ## Security
 
-- CDP and the control server bind to **127.0.0.1** only.
-- The panel is HTTPS (Caddy or in-server TLS) with **cookie sessions** and a
-  first-run admin setup. Loopback (kiosk window) skips auth; LAN clients must
-  log in.
+- On Linux the control server binds to **127.0.0.1** only, and Caddy adds HTTPS.
+  The other kiosks answer the network over HTTPS themselves.
+- Every network client must sign in. Only the kiosk's own screen and settings
+  window skip this.
+- Planning Center passwords are typed only into Planning Center's own page. The
+  kiosk keeps the resulting tokens and never sends them to a phone or remote.
 - The control user is unprivileged; sudo is limited to reboot (+ update on
   Linux).
-- Keep the panel on a trusted LAN. Prefer
-  `KIOSK_PCO_API_KEY` over storing the key in config when possible.
+- Keep the kiosk on a trusted LAN.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full pre-flight checklist.
 
@@ -238,7 +235,9 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full pre-flight checklist.
 | Doc | Contents |
 | --- | --- |
 | [SETUP.md](docs/SETUP.md) | Install, PCO login, mDNS, troubleshooting |
-| [PLATFORMS.md](docs/PLATFORMS.md) | Feature matrix + per-platform packaging |
+| [PLATFORMS.md](docs/PLATFORMS.md) | Every kiosk and remote, and how they differ |
+| [WINDOWS.md](docs/WINDOWS.md) | Windows kiosk and remote |
+| [CUES-PLAN.md](docs/CUES-PLAN.md) | Plan for MIDI and ProPresenter cues |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Security & hardware acceptance checklists |
 | [AGENTS.md](AGENTS.md) | Architecture notes for contributors / agents |
 

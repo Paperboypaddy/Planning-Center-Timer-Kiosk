@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
+const { idToken } = require('../../tv-host/qa-pco');
 
 function tvFixture(dir, identity = 'synthetic') {
   const bundleFile = path.join(dir, 'host.js');
@@ -12,6 +13,7 @@ function tvFixture(dir, identity = 'synthetic') {
   const bundle = fs.readFileSync(bundleFile, 'utf8');
   const storage = new Map();
   const calls = [];
+  const person = {}; // Claims for the next Planning Center sign-in.
   const startTime = new Date().toISOString();
   const response = (data) => ({ status: 200, body: JSON.stringify(data), headers: {} });
   function call(method, raw) {
@@ -44,7 +46,8 @@ function tvFixture(dir, identity = 'synthetic') {
           assert.equal(form.has('client_secret'), false);
           assert.equal(form.get('code'), 'synthetic-code');
           assert.ok(form.get('code_verifier'));
-          value = response({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 7200 });
+          value = response({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 7200,
+            id_token: idToken(form.get('code_verifier'), text => crypto.createHash('sha256').update(text).digest('base64url'), person) });
         } else if (url.pathname === '/oauth/revoke') value = response({});
         else if (url.pathname === '/services/v2') value = response({ data: { id:'1', attributes:{ name:'Synthetic church' } } });
         else if (url.pathname.endsWith('/folders')) value = response({ data: [] });
@@ -69,6 +72,6 @@ function tvFixture(dir, identity = 'synthetic') {
     vm.runInContext(bundle, context);
     return context;
   }
-  return { boot, storage, calls };
+  return { boot, storage, calls, person };
 }
 module.exports = { tvFixture };

@@ -8,9 +8,9 @@ Get a kiosk running on real hardware in this order:
 4. Reach the control panel
 5. Add services
 
-Assumes Raspberry Pi OS, Debian, or Ubuntu on **arm64 or amd64** with a display
-attached. For NixOS, use
-[PLATFORMS.md](PLATFORMS.md#nixos-local-timer-server) instead.
+This guide is for Raspberry Pi OS, Debian, or Ubuntu on **arm64 or amd64** with
+a display attached. For NixOS, Windows and macOS see [PLATFORMS.md](PLATFORMS.md).
+Pairing and sign-in are the same everywhere.
 
 ---
 
@@ -52,6 +52,10 @@ kiosk session, starts the control-server and browser units, configures Caddy
 
 ## 2. Pair the first phone
 
+To finish on the kiosk itself instead, plug in a mouse and keyboard and choose
+**Sign in on this computer** on the kiosk screen. It creates the administrator,
+opens Planning Center sign-in and lets you choose a service.
+
 Install Service Timer on iPhone or Android. Join the kiosk network and allow
 local network and camera access. Choose **Scan kiosk QR** inside the app and
 scan the kiosk screen. The phone checks the HTTPS certificate against the QR.
@@ -89,20 +93,21 @@ separately on each machine. Never duplicate a configured disk image.
 
 ## 3. Connect Planning Center and load a plan
 
-Choose **Sign in to Planning Center** on the phone. Complete sign-in in the
+After you scan the code and create the administrator, Planning Center sign-in
+opens on the phone by itself. If you closed it, choose **Sign in to Planning
+Center**. Complete sign-in in the
 system browser using an account with Services access. Return to the app,
 choose an upcoming plan, preview it and load it. A loaded timer continues
 locally when internet access is lost. The controller still needs LAN access.
 
 If interrupted after administrator creation, sign in with that account and
 resume from **Production tools**. Disconnect there to revoke the connection.
-Existing API-key installations keep their import path. Clear the configured
-key or remove the environment override and reconnect to switch to OAuth.
+A kiosk that still uses an API key from an older setup keeps working. Signing
+in replaces the key.
 
 The phone returns the authorization result to the kiosk. The kiosk keeps
 the verifier and stores rotating credentials separately from configuration
-in `<config path>.pco-credentials`. Electron uses safeStorage. On Linux and
-macOS the file is restricted to the service user. Exclude it and its temporary
+in `<config path>.pco-credentials`. The file is restricted to the service user. Exclude it and its temporary
 files from backups, images and diagnostic bundles.
 
 ---
@@ -113,9 +118,8 @@ files from backups, images and diagnostic bundles.
 sudo systemctl enable --now kiosk-browser.service
 ```
 
-Chromium runs fullscreen at `http://127.0.0.1:3001/nowplaying` with CDP on
-`127.0.0.1:9222`. On crash, systemd restarts it and the control server
-re-navigates automatically.
+Chromium runs fullscreen at `http://127.0.0.1:3001/kiosk`. On a crash, systemd
+restarts it and the screen reconnects by itself.
 
 ---
 
@@ -151,12 +155,9 @@ Then reach the panel from your tailnet at `https://<machine-name>.ts.net`
 
 ## 6. Add services
 
-| Method | How |
-| --- | --- |
-| **Manual** | **+ Add service** → friendly name + PCO plan ID |
-| **Import** | Sign in on the phone or configure a key, then **Load upcoming plans** → select |
-
-Tap a service to put it on the TV. **Show idle page** returns to `/nowplaying`.
+Choose **Add from Planning Center** in the panel, or **Choose service** on the
+phone, and select an upcoming plan. It loads on the kiosk screen. **Clear
+screens** returns to the ready screen.
 
 ---
 
@@ -193,8 +194,7 @@ sudo reboot
 | --- | --- |
 | Panel unreachable | `systemctl status caddy kiosk-control`, `journalctl -u caddy -f`, `.local` name, Caddy on :443 |
 | Blank / error on TV | Panel status badge; `systemctl status kiosk-browser.service`; `pgrep -a chromium` |
-| PCO session gone after reboot | Redo step 2; confirm the same `KIOSK_PROFILE_DIR` |
-| "kiosk unreachable" on select | Selection is still saved — fix the browser unit; TV catches up on reconnect |
+| Planning Center asks for sign-in again | Someone disconnected it, or the kiosk was offline for months. Sign in again |
 
 ---
 

@@ -1,4 +1,3 @@
-import CoreImage
 import Foundation
 import SwiftUI
 import UIKit
@@ -78,12 +77,9 @@ struct DisplayView: View {
   @State private var settingsRevealed = false
   @FocusState private var settingsFocused: Bool
   @StateObject private var discovery = Discovery()
-  private let mint = Color(red: 0.38, green: 0.91, blue: 0.75)
-  private let muted = Color(red: 0.63, green: 0.71, blue: 0.80)
-  private let background = Color(red: 0.04, green: 0.063, blue: 0.106)
   var body: some View {
     ZStack {
-      background.ignoresSafeArea()
+      KioskColors.background.ignoresSafeArea()
       if !demoMode && connection == nil && externalSetup { setup } else { monitor }
     }
     .preferredColorScheme(.dark)
@@ -146,9 +142,9 @@ struct DisplayView: View {
   private var setup: some View {
     VStack(alignment: .leading, spacing: 20) {
       Text("Connect your TV").font(.system(size: 64, weight: .bold))
-      Text("In the kiosk control panel, open Native TV displays and generate a setup code.").font(
+      Text("In the kiosk's settings, open Phones and displays and add a TV display.").font(
         .system(size: 28)
-      ).foregroundStyle(muted)
+      ).foregroundStyle(KioskColors.muted)
       TextField("HTTPS server address", text: $address).textContentType(.URL)
         .autocorrectionDisabled()
       TextField("Server fingerprint (64 characters)", text: $fingerprint).autocorrectionDisabled()
@@ -161,131 +157,29 @@ struct DisplayView: View {
           snapshot = nil
         }
       }
-      Text(message).font(.system(size: 25)).foregroundStyle(mint)
+      Text(message).font(.system(size: 25)).foregroundStyle(KioskColors.accent)
     }.frame(maxWidth: 1150).padding(60)
   }
   private var monitor: some View {
-    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-      let age = max(0, ProcessInfo.processInfo.systemUptime - received)
-      let fresh = snapshot != nil && (age <= 10 || (connection == nil && !externalSetup))
-      let data = fresh ? snapshot : nil
-      let loaded = data?.active == true
-      let remaining = data?.seconds(age: age) ?? 0
-      let held = data?.hold == true
-      let warning = loaded && remaining <= (data?.warning ?? 60)
-      let timerColor =
-        held || remaining < 0 ? Color(red: 1, green: 0.45, blue: 0.47) : warning ? .yellow : mint
-      VStack(spacing: 18) {
-        if !demoMode && connection == nil && (data == nil || data?.setupRequired == true) {
-          Text("Set up Service Timer").font(.system(size: 60, weight: .bold))
-          if let locator = data?.locator {
-            HostQRView(locator: locator).frame(width: 340, height: 340)
-            Text("Scan kiosk QR in the phone app").font(.system(size: 36)).multilineTextAlignment(
-              .center)
-            Text("App Store · Google Play").font(.system(size: 26)).foregroundStyle(muted)
-          } else {
-            Text("Connect this Apple TV to Wi-Fi or Ethernet").font(.system(size: 38))
-              .foregroundStyle(muted)
-          }
+    // An external kiosk that stops answering must not leave an old countdown up.
+    TimelineView(.periodic(from: .now, by: 1)) { _ in
+      let age = ProcessInfo.processInfo.systemUptime - received
+      let data = age <= 10 || connection == nil ? snapshot : nil
+      VStack(spacing: 12) {
+        KioskScreen(snapshot: data, received: received,
+          startingMessage: snapshot == nil ? "Starting…" : "Connection lost",
+          badge: demoMode ? "Demo · Sample data" : "", showsCode: !demoMode || demoPairing)
+        if demoMode {
+          demoControls(data)
+        } else if connection == nil, data?.content.screen == "setup" {
           Button("Try demo without an account") { startDemo() }
-            .padding(.top, 16)
-        } else {
-          if demoMode {
-            Text("DEMO · SAMPLE DATA").font(.system(size: 24, weight: .bold)).foregroundStyle(mint)
-          }
-          Text(data?.name ?? "SERVICE TIMER").font(.system(size: 32, weight: .semibold))
-            .foregroundStyle(muted).lineLimit(1)
-          Text(
-            data?.title
-              ?? (data != nil
-                ? "Ready for service" : snapshot == nil ? "Waiting for service" : "Connection lost")
-          ).font(
-            .system(size: 64, weight: .semibold)
-          ).lineLimit(2).minimumScaleFactor(0.6)
-          Spacer(minLength: 2)
-          Text(loaded ? data!.countdown(age: age) : "--:--").font(
-            .system(size: demoMode ? 172 : 238, weight: .heavy, design: .monospaced)
-          ).minimumScaleFactor(0.35).lineLimit(1).foregroundStyle(timerColor).accessibilityLabel(
-            "Countdown")
-          Spacer(minLength: 2)
-          Text(
-            held
-              ? "EMERGENCY HOLD · STAND BY"
-              : loaded
-                ? (data?.deadline == nil ? "PAUSED" : remaining < 0 ? "OVERTIME" : data?.mode ?? "")
-                : connection == nil && data?.pcoConnected != true
-                  ? "Sign in to Planning Center on your phone" : "Select a service on your phone"
-          ).font(.system(size: 36, weight: .semibold)).foregroundStyle(held ? timerColor : muted)
-          if let cue = data?.cue {
-            Text(cue).font(.system(size: 42, weight: .bold)).foregroundStyle(mint).lineLimit(3)
-              .minimumScaleFactor(0.5)
-          }
-          if let next = data?.next {
-            Text("Next · \(next)").font(.system(size: 34)).lineLimit(1).minimumScaleFactor(0.6)
-          }
-          HStack(spacing: 24) {
-            if let symbols = data?.symbols {
-              Text("Match on phone  \(symbols)").font(.system(size: 36))
-            }
-            if !demoMode, let locator = data?.locator {
-              HostQRView(locator: locator).frame(width: 150, height: 150)
-            }
-            if let pairing = data?.pairing, let emojis = pairing.emojis,
-              (pairing.ttl ?? 0) > age * 1000
-            {
-              Text("Match on phone  \(emojis)").font(.system(size: 36))
-            }
-            if let qr = data?.qr, qr.ttl > age * 1000 {
-              QRView(rows: qr.rows).frame(width: 150, height: 150).accessibilityLabel(
-                "Scan in Service Timer")
-            }
-            Text(
-              fresh
-                ? (age > 2.5
-                  ? "Reconnecting · \(Int(age))s ago"
-                  : data?.pcoConnected == true
-                    ? "\(data?.organization ?? "Planning Center") · Connected"
-                    : data?.display ?? "Connected")
-                : "Reconnecting…"
-            ).font(.system(size: 24)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.65)
-            Spacer()
-          }
-          if demoMode {
-            demoControls(data)
-          }
         }
-      }.padding(42)
-        .overlay(alignment: .bottomTrailing) {
-          if !demoMode {
-          Button {
-            if settingsRevealed {
-              settingsRevealed = false
-              settings = true
-            } else {
-              settingsRevealed = true
-            }
-          } label: {
-            Text("Settings")
-              .font(.system(size: 26, weight: .semibold))
-              .padding(.horizontal, 22)
-              .padding(.vertical, 14)
-              .foregroundStyle(settingsRevealed ? Color.black : Color.clear)
-              .background(settingsRevealed ? Color.white : Color.clear, in: Capsule())
-          }
-          .buttonStyle(SettingsControlStyle())
-          .modifier(SettingsFocusEffect())
-          .focused($settingsFocused)
-          .accessibilityLabel(settingsRevealed ? "Open Settings" : "Reveal Settings")
-          .padding(.trailing, 42)
-          .padding(.bottom, 44)
-          }
-        }
-        .onAppear { settingsFocused = !demoMode }
-        .onChange(of: loaded) {
-          UIApplication.shared.isIdleTimerDisabled =
-            ($0 || connection == nil) && scenePhase == .active
-        }
+      }
+      .padding(.bottom, demoMode || data?.content.screen == "setup" ? 24 : 0)
     }
+    .ignoresSafeArea()
+    .overlay(alignment: .bottomTrailing) { if !demoMode { settingsButton } }
+    .onAppear { settingsFocused = !demoMode }
     .task(id: settingsRevealed) {
       if settingsRevealed {
         try? await Task.sleep(for: .seconds(6))
@@ -318,6 +212,24 @@ struct DisplayView: View {
       Button("Return", role: .cancel) {}
     }
   }
+  private var settingsButton: some View {
+    Button {
+      if settingsRevealed { settings = true }
+      settingsRevealed.toggle()
+    } label: {
+      Text("Settings")
+        .font(.system(size: 26, weight: .semibold))
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+        .foregroundStyle(settingsRevealed ? KioskColors.background : .clear)
+        .background(settingsRevealed ? KioskColors.text : .clear, in: Capsule())
+    }
+    .buttonStyle(SettingsControlStyle())
+    .modifier(SettingsFocusEffect())
+    .focused($settingsFocused)
+    .accessibilityLabel(settingsRevealed ? "Open Settings" : "Reveal Settings")
+  }
+
   private func startDemo() {
     settings = false
     settingsRevealed = false
@@ -336,16 +248,10 @@ struct DisplayView: View {
   private func demoControls(_ data: DisplaySnapshot?) -> some View {
     VStack(spacing: 12) {
       if demoPairing {
-        if let locator = data?.locator {
-          HStack(spacing: 24) {
-            HostQRView(locator: locator).frame(width: 170, height: 170)
-            Text("Scan in the phone app. Create a temporary demo administrator.")
-              .font(.system(size: 23)).foregroundStyle(muted).frame(maxWidth: 560)
-          }
-        } else {
-          Text("Connect to the same local network or control this demo with the remote.")
-            .font(.system(size: 23)).foregroundStyle(muted)
-        }
+        Text(data?.locator == nil
+          ? "Connect to the same local network, or control this demo with the remote."
+          : "Scan in the phone app and create a temporary demo administrator.")
+          .font(.system(size: 23)).foregroundStyle(KioskColors.muted)
       }
       HStack(spacing: 18) {
         Button(data?.deadline == nil ? "Play" : "Pause") { TVHostRuntime.demonstration.demoAction("toggle") }
@@ -424,42 +330,6 @@ struct DisplayView: View {
         return
       } catch { /* The last snapshot is visibly marked stale, then hidden. */  }
       try? await Task.sleep(for: .milliseconds(750))
-    }
-  }
-}
-
-struct QRView: View {
-  let rows: [String]
-  var body: some View {
-    Canvas { context, size in
-      guard (21...177).contains(rows.count), rows.allSatisfy({ $0.count == rows.count }) else {
-        return
-      }
-      let cell = min(size.width, size.height) / Double(rows.count + 8)
-      context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
-      for (y, row) in rows.enumerated() {
-        for (x, value) in row.enumerated() where value == "1" {
-          context.fill(
-            Path(
-              CGRect(x: Double(x + 4) * cell, y: Double(y + 4) * cell, width: cell, height: cell)),
-            with: .color(.black))
-        }
-      }
-    }
-  }
-}
-
-private struct HostQRView: View {
-  let locator: String
-  var body: some View {
-    if let filter = CIFilter(name: "CIQRCodeGenerator") {
-      let _ = filter.setValue(Data(locator.utf8), forKey: "inputMessage")
-      if let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
-        let image = CIContext().createCGImage(output, from: output.extent)
-      {
-        Image(decorative: image, scale: 1).resizable().interpolation(.none).scaledToFit()
-          .padding(12).background(Color.white).accessibilityLabel("Scan in Service Timer")
-      }
     }
   }
 }

@@ -23,7 +23,8 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   function save(next) { store.save(next); config = next; }
   const api = Object.fromEntries(['get', 'post', 'delete'].map(method => [method, (path, handler) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
   const response = (status, body) => ({ status, body, headers: { 'Cache-Control': 'no-store' } });
-  const setup = createSetup({ now, randomToken, challenge, equal, tokens, storage: credentials,
+  const church = { get: () => config.church || null, set: value => save({ ...config, church: value }) };
+  const setup = createSetup({ now, randomToken, challenge, equal, tokens, church, storage: credentials,
     admin: {
       configured: () => !!config.admin,
       async create(username, password) {
@@ -37,13 +38,16 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     accounts: { admin: () => config.admin, operators: () => config.operators, save: changes => save({ ...config, ...changes }) },
     sessions: {
       current: req => auth.getSession(auth.sessionToken(req), scope),
-      issue: (req, res, account) => auth.setSessionCookie(res, auth.createSession(account.username, { role: account.role, scope }), true),
+      issue: (req, res, account) => auth.setSessionCookie(res, auth.createSession(account.username, { role: account.role, person: account.person, scope }), true),
       end: (req, res) => { auth.destroySession(auth.sessionToken(req)); auth.clearSessionCookie(res); },
       revoke: username => auth.revokeSessions(username, scope),
+      revokePeople: () => auth.revokePeople(scope),
     },
     peer: req => req.peer,
     trusted: req => req.local === true, // Only dispatchLocal sets this.
     setup,
+    church,
+    fingerprint: () => fingerprint,
     // A key saved by an older Windows kiosk works until someone signs in.
     legacyKey: () => config.pco?.apiKey || '',
     credential: demo ? async () => 'synthetic-demo' : async () => await setup.credential() || config.pco?.apiKey || null,
@@ -102,7 +106,8 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     res.json({ ok: true });
   });
 
-  const publicRoutes = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login', 'POST /api/pairing/start', 'POST /api/pairing/finish',
+  const publicRoutes = new Set(['GET /api/auth/status', 'POST /api/auth/setup', 'POST /api/auth/login',
+    'POST /api/auth/planning-center/start', 'POST /api/auth/planning-center/finish', 'POST /api/pairing/start', 'POST /api/pairing/finish',
     'POST /api/tv-display/enroll', 'GET /api/tv-display/snapshot']);
   const dispatch = request => handle(request, false);
   // The kiosk app's own window. It needs no session, like the local screen on

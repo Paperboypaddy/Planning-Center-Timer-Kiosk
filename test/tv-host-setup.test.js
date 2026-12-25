@@ -3,9 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { idToken } = require('../tv-host/qa-pco');
+const sha = value => crypto.createHash('sha256').update(value).digest('base64url');
 const { createSetup, CLIENT_ID, CALLBACK } = require('../server/kiosk-setup');
 
-function fixture() {
+function fixture({ person = {} } = {}) {
   let now = 1700000000000;
   let record;
   let account;
@@ -21,7 +23,7 @@ function fixture() {
   };
   let exchange;
   const tokens = {
-    async exchange(data) { exchange = data; calls.push('exchange'); return { access_token: 'first-access', refresh_token: 'first-refresh', expires_in: 7200 }; },
+    async exchange(data) { exchange = data; calls.push('exchange'); return { access_token: 'first-access', refresh_token: 'first-refresh', expires_in: 7200, id_token: idToken(data.code_verifier, sha, person) }; },
     async refresh(data) {
       assert.equal(data.refresh_token, 'first-refresh');
       calls.push('refresh');
@@ -29,11 +31,13 @@ function fixture() {
     },
     async revoke(data) { assert.equal(data.token, 'second-refresh'); calls.push('revoked'); },
   };
-  const flow = createSetup({ now: () => now, randomToken: () => crypto.randomBytes(32).toString('base64url'),
+  let tied = null;
+  const church = { get: () => tied, set: value => { tied = value; } };
+  const flow = createSetup({ church, now: () => now, randomToken: () => crypto.randomBytes(32).toString('base64url'),
     challenge: value => crypto.createHash('sha256').update(value).digest('base64url'),
     equal: (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b)), storage, tokens, admin });
   const qr = () => new URL(flow.setupQr(['https://tv.local:8443'], 'synthetic-fingerprint').locator);
-  return { flow, qr, advance(ms) { now += ms; }, calls, storage, tokens, exchange: () => exchange };
+  return { flow, qr, church, person, advance(ms) { now += ms; }, calls, storage, tokens, exchange: () => exchange };
 }
 const actor = { username: 'Admin', role: 'admin' };
 
@@ -68,7 +72,7 @@ test('TV owns PKCE verifier, authorizes admin, rotates refresh once, and revokes
   assert.equal(authorization.searchParams.has('code_verifier'), false);
   await assert.rejects(flow.finish({ ...actor, username: 'Other' }, { state, code: 'synthetic' }), { status: 400 });
   await assert.rejects(flow.finish(actor, { state: 'incorrect', code: 'synthetic' }), { status: 400 });
-  assert.deepEqual(await flow.finish(actor, { state, code: 'synthetic' }), { connected: true });
+  assert.deepEqual(await flow.finish(actor, { state, code: 'synthetic' }), { connected: true, organization: 'Synthetic church' });
   assert.equal(crypto.createHash('sha256').update(exchange().code_verifier).digest('base64url'), challenge);
   assert.equal(exchange().client_secret, undefined);
   await assert.rejects(flow.finish(actor, { state, code: 'synthetic' }), { status: 400 });

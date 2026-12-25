@@ -1,0 +1,401 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXFileReference section */
+		D1000000000000000000000C /* Service Timer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Service Timer.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D10000000000000000000015 /* Service Timer Remote.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Service Timer Remote.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D1000000000000000000001E /* ServiceTimerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "ServiceTimerTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D10000000000000000000103 /* ServiceTimerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ServiceTimerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		D10000000000000000000001 /* Host */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Host; path = ../apple/Host; sourceTree = "<group>"; };
+		D10000000000000000000002 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Shared; path = ../apple/Shared; sourceTree = "<group>"; };
+		D10000000000000000000003 /* Controls */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Controls; path = Controls; sourceTree = "<group>"; };
+		D10000000000000000000004 /* Kiosk */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Kiosk; path = Kiosk; sourceTree = "<group>"; };
+		D10000000000000000000005 /* Remote */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Remote; path = Remote; sourceTree = "<group>"; };
+		D10000000000000000000006 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; name = Tests; path = Tests; sourceTree = "<group>"; };
+		D10000000000000000000101 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; name = UITests; path = UITests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D1000000000000000000000E /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000017 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000020 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000105 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		D10000000000000000000007 = {
+			isa = PBXGroup;
+			children = (
+				D10000000000000000000001 /* Host */,
+				D10000000000000000000002 /* Shared */,
+				D10000000000000000000003 /* Controls */,
+				D10000000000000000000004 /* Kiosk */,
+				D10000000000000000000005 /* Remote */,
+				D10000000000000000000006 /* Tests */,
+				D10000000000000000000101 /* UITests */,
+				D10000000000000000000008 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D10000000000000000000008 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D1000000000000000000000C /* Service Timer.app */,
+				D10000000000000000000015 /* Service Timer Remote.app */,
+				D1000000000000000000001E /* ServiceTimerTests.xctest */,
+				D10000000000000000000103 /* ServiceTimerUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		D1000000000000000000000B /* ServiceTimer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D10000000000000000000013;
+			buildPhases = (
+				D1000000000000000000000D /* Sources */,
+				D1000000000000000000000E /* Frameworks */,
+				D1000000000000000000000F /* Resources */,
+				D10000000000000000000010 /* Icon and host */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D10000000000000000000001 /* Host */,
+				D10000000000000000000002 /* Shared */,
+				D10000000000000000000003 /* Controls */,
+				D10000000000000000000004 /* Kiosk */,
+			);
+			name = ServiceTimer;
+			productName = ServiceTimer;
+			productReference = D1000000000000000000000C;
+			productType = "com.apple.product-type.application";
+		};
+		D10000000000000000000014 /* ServiceTimerRemote */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D1000000000000000000001C;
+			buildPhases = (
+				D10000000000000000000016 /* Sources */,
+				D10000000000000000000017 /* Frameworks */,
+				D10000000000000000000018 /* Resources */,
+				D10000000000000000000019 /* Icon and host */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D10000000000000000000002 /* Shared */,
+				D10000000000000000000003 /* Controls */,
+				D10000000000000000000005 /* Remote */,
+			);
+			name = ServiceTimerRemote;
+			productName = ServiceTimerRemote;
+			productReference = D10000000000000000000015;
+			productType = "com.apple.product-type.application";
+		};
+		D1000000000000000000001D /* ServiceTimerTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D10000000000000000000024;
+			buildPhases = (
+				D1000000000000000000001F /* Sources */,
+				D10000000000000000000020 /* Frameworks */,
+				D10000000000000000000021 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D10000000000000000000002 /* Shared */,
+				D10000000000000000000003 /* Controls */,
+				D10000000000000000000006 /* Tests */,
+			);
+			name = ServiceTimerTests;
+			productName = ServiceTimerTests;
+			productReference = D1000000000000000000001E;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		D10000000000000000000102 /* ServiceTimerUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D10000000000000000000109;
+			buildPhases = (
+				D10000000000000000000104 /* Sources */,
+				D10000000000000000000105 /* Frameworks */,
+				D10000000000000000000106 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D1000000000000000000010A,
+				D1000000000000000000010B,
+			);
+			fileSystemSynchronizedGroups = (
+				D10000000000000000000101 /* UITests */,
+			);
+			name = ServiceTimerUITests;
+			productName = ServiceTimerUITests;
+			productReference = D10000000000000000000103;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D10000000000000000000009 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2700;
+			};
+			buildConfigurationList = D10000000000000000000027;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = D10000000000000000000007;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = D10000000000000000000008 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D1000000000000000000000B /* ServiceTimer */,
+				D10000000000000000000014 /* ServiceTimerRemote */,
+				D1000000000000000000001D /* ServiceTimerTests */,
+				D10000000000000000000102 /* ServiceTimerUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		D1000000000000000000000F /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000018 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000021 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000106 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		D10000000000000000000010 /* Icon and host */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Icon and host"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "set -e\nexport PATH=/opt/homebrew/bin:/usr/local/bin:$PATH\ncd \"$SRCROOT/..\"\nresources=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nmkdir -p \"$resources\"\nnode design/icons.js \"$DERIVED_FILE_DIR/icons\" kiosk\ncp \"$DERIVED_FILE_DIR/icons/AppIcon.icns\" \"$resources/\"\nnode tv-host/build.js \"$resources/service-timer-host.js\"\n"; };
+		D10000000000000000000019 /* Icon and host */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputPaths = (); name = "Icon and host"; outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "set -e\nexport PATH=/opt/homebrew/bin:/usr/local/bin:$PATH\ncd \"$SRCROOT/..\"\nresources=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nmkdir -p \"$resources\"\nnode design/icons.js \"$DERIVED_FILE_DIR/icons\" remote\ncp \"$DERIVED_FILE_DIR/icons/AppIcon.icns\" \"$resources/\"\n"; };
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D1000000000000000000000D /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000016 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D1000000000000000000001F /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D10000000000000000000104 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		D1000000000000000000010C = {isa = PBXContainerItemProxy; containerPortal = D10000000000000000000009; proxyType = 1; remoteGlobalIDString = D1000000000000000000000B; remoteInfo = ServiceTimer; };
+		D1000000000000000000010D = {isa = PBXContainerItemProxy; containerPortal = D10000000000000000000009; proxyType = 1; remoteGlobalIDString = D10000000000000000000014; remoteInfo = ServiceTimerRemote; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		D1000000000000000000010A = {isa = PBXTargetDependency; target = D1000000000000000000000B; targetProxy = D1000000000000000000010C; };
+		D1000000000000000000010B = {isa = PBXTargetDependency; target = D10000000000000000000014; targetProxy = D1000000000000000000010D; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		D10000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Kiosk-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac;
+				PRODUCT_NAME = "Service Timer";
+			};
+			name = Debug;
+		};
+		D10000000000000000000012 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Kiosk-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac;
+				PRODUCT_NAME = "Service Timer";
+			};
+			name = Release;
+		};
+		D1000000000000000000001A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Remote-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer Remote";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.remote;
+				PRODUCT_NAME = "Service Timer Remote";
+			};
+			name = Debug;
+		};
+		D1000000000000000000001B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Remote-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer Remote";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.remote;
+				PRODUCT_NAME = "Service Timer Remote";
+			};
+			name = Release;
+		};
+		D10000000000000000000022 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac.tests;
+				PRODUCT_NAME = "ServiceTimerTests";
+			};
+			name = Debug;
+		};
+		D10000000000000000000023 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac.tests;
+				PRODUCT_NAME = "ServiceTimerTests";
+			};
+			name = Release;
+		};
+		D10000000000000000000025 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 2026.8.5;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		D10000000000000000000026 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 2026.8.5;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		D10000000000000000000107 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac.uitests;
+				PRODUCT_NAME = ServiceTimerUITests;
+				TEST_TARGET_NAME = ServiceTimer;
+			};
+			name = Debug;
+		};
+		D10000000000000000000108 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac.uitests;
+				PRODUCT_NAME = ServiceTimerUITests;
+				TEST_TARGET_NAME = ServiceTimer;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		D10000000000000000000013 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D10000000000000000000011 /* Debug */,
+				D10000000000000000000012 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D1000000000000000000001C = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D1000000000000000000001A /* Debug */,
+				D1000000000000000000001B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D10000000000000000000024 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D10000000000000000000022 /* Debug */,
+				D10000000000000000000023 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D10000000000000000000027 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D10000000000000000000025 /* Debug */,
+				D10000000000000000000026 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D10000000000000000000109 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D10000000000000000000107 /* Debug */,
+				D10000000000000000000108 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = D10000000000000000000009 /* Project object */;
+}

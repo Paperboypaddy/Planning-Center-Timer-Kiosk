@@ -6,12 +6,12 @@ Android TV and Apple TV can host a Service Timer kiosk directly. Existing displa
 
 1. Connect the TV and phone to the same local network. Launch the TV app, open Service Timer on the phone, and scan the TV's setup QR in the app.
 2. The phone checks the QR certificate fingerprint against the TV's TLS certificate. The rotating, one-use setup token is submitted only to that pinned TV when creating its administrator. No emoji confirmation is needed for this first claim. Subsequent pairing uses the existing emoji flow.
-3. Sign in to Planning Center through the system browser session on the phone. The TV generates and retains PKCE state and verifier. The phone's temporary IPv4 loopback listener handles the registered callback and relays the code/state to the authenticated TV. The TV alone exchanges and refreshes tokens. An administrator can disconnect the Planning Center account from Production tools.
+3. Planning Center sign-in opens in the phone's system browser by itself. The TV generates and retains PKCE state and verifier. The phone's temporary IPv4 loopback listener handles the registered callback and relays the code/state to the authenticated TV. The TV alone exchanges and refreshes tokens. An administrator can disconnect the Planning Center account from Production tools.
 4. Choose an upcoming plan on the phone, preview and load it. Local timer playback, duration mode, schedule deadlines, hold, cues, history and operator sessions use the same timer and Planning Center modules as the computer kiosk. No cloud account is involved.
 
 ## Native implementation
 
-- `tv-host/` bundles the shared JavaScript host and platform bridge. Android uses QuickJS and a foreground TLS service with NSD discovery. tvOS uses JavaScriptCore and a Network.framework TLS/Bonjour listener while the app is on screen. Both bind an available port and advertise that port in the QR and mDNS.
+- `tv-host/` bundles the shared JavaScript host and platform bridge. The Windows and macOS kiosks use the same bundle. Android uses QuickJS and a foreground TLS service with NSD discovery. tvOS uses JavaScriptCore and a Network.framework TLS/Bonjour listener while the app is on screen. Both bind an available port and advertise that port in the QR and mDNS.
 - Android keys and credential encryption use Android Keystore. Apple TV uses Keychain for the generated TLS identity, administrator data and OAuth tokens. The TV keeps the tokens separate from the timer state. On Apple TV, timer files are stored in app caches, which tvOS can evict under storage pressure. The TV clock continues using its latest received local snapshot during transient delays. Leave the Apple TV app on-screen during services.
 - The shared host only exposes local HTTPS control APIs. The QR, setup verifier, and provider credentials are never returned as timer state or exposed through a LAN display endpoint. The TV view accesses its own display state directly.
 

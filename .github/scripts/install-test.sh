@@ -3,7 +3,7 @@
 #
 # Verifies the whole chain the way it happens on a real kiosk: run the
 # installer, then confirm lightdm autologin reaches an X session and the kiosk
-# software (control server + Chromium over CDP) comes up -- WITHOUT a reboot.
+# software (control server + kiosk screen in Chromium) comes up -- WITHOUT a reboot.
 #
 # A virtual Xorg (dummy driver) stands in for the TV so lightdm autologin and
 # Chromium can run on a headless GitHub runner.
@@ -73,31 +73,24 @@ curl -fsS --max-time 5 --cacert /etc/caddy/kiosk-cert.pem \
   '
 
 echo "==> Verifying the first-run QR matches the installed TLS identity"
-curl -fsS --max-time 5 http://127.0.0.1:3001/api/pairing/qr | node -e '
+curl -fsS --max-time 5 http://127.0.0.1:3001/api/display | node -e '
   const fs = require("node:fs"), crypto = require("node:crypto");
-  const qr = JSON.parse(fs.readFileSync(0, "utf8"));
+  const screen = JSON.parse(fs.readFileSync(0, "utf8"));
   const cert = new crypto.X509Certificate(fs.readFileSync("/etc/caddy/kiosk-cert.pem"));
-  if (!qr.visible || !qr.setupRequired || !qr.locator) process.exit(1);
-  const params = new URL(qr.locator).searchParams;
+  if (screen.view.screen !== "setup" || screen.view.qr !== "large" || !screen.locator) process.exit(1);
+  const params = new URL(screen.locator).searchParams;
   if (!params.has("setupToken") || !params.has("address") ||
       params.get("id") !== crypto.createHash("sha256").update(cert.raw).digest("base64")) process.exit(1);
 '
 
-echo "==> Waiting for Chromium on CDP :9222"
-PAGES=0
+echo "==> Waiting for the kiosk screen to connect"
+CONNECTED=false
 for _ in $(seq 1 45); do
-  if curl -s --max-time 3 http://127.0.0.1:9222/json/list >/dev/null 2>&1; then
-    PAGES="$(curl -s --max-time 3 http://127.0.0.1:9222/json/list \
-      | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).filter(x=>x.type==='page').length)}catch{console.log(0)}})")"
-    [ "${PAGES:-0}" -ge 1 ] && break
-  fi
+  CONNECTED="$(curl -s --max-time 5 http://127.0.0.1:3001/api/health \
+    | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).kiosk.connected)}catch{console.log('false')}})" || echo false)"
+  [ "$CONNECTED" = "true" ] && break
   sleep 2
 done
-[ "${PAGES:-0}" -ge 1 ] || { echo "FAIL: no browser page target on CDP :9222"; exit 1; }
+[ "$CONNECTED" = "true" ] || { echo "FAIL: Chromium did not open the kiosk screen"; exit 1; }
 
-echo "==> Verifying the control server sees the kiosk connected"
-CONNECTED="$(curl -s --max-time 5 http://127.0.0.1:3001/api/health \
-  | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).kiosk.connected)}catch{console.log('false')}})" || echo false)"
-[ "$CONNECTED" = "true" ] || { echo "FAIL: control server does not see the kiosk connected"; exit 1; }
-
-echo "==> PASS: install.sh got the kiosk fully running without a reboot (version=$VERSION, browser tabs=$PAGES)"
+echo "==> PASS: install.sh got the kiosk fully running without a reboot (version=$VERSION)"

@@ -23,7 +23,7 @@ body.idle { cursor: none; }
 
 #codes { display: flex; gap: calc(8 * var(--u)); }
 figure img, #small-code { background: #fff; border-radius: calc(1.4 * var(--u)); image-rendering: pixelated; display: block; }
-figure img { width: calc(36 * var(--u)); height: calc(36 * var(--u)); }
+figure img { width: calc(44 * var(--u)); height: calc(44 * var(--u)); }
 figcaption { margin-top: calc(1.2 * var(--u)); font-size: calc(2.6 * var(--u)); color: var(--kiosk-muted); }
 #codes:has(#wifi-code:not([hidden])) img { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 
