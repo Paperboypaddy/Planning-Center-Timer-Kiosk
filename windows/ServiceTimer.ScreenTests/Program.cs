@@ -105,7 +105,7 @@ try
     kiosk.Click("Browse plans From Planning Center");
     kiosk.Named(plan, ControlType.CheckBox);
     kiosk.Picture($"{theme}-15-settings-browse-plans", Settings);
-    kiosk.Click("Close");
+    kiosk.Window(Settings).Patterns.Window.Pattern.Close();
 
     // --- The remote control ---
     using var remote = Driver.Start(automation, remoteExe, data, output);

@@ -20,7 +20,8 @@ public static class AppWindows
         window.SetTitleBar(bar);
         window.AppWindow.SetIcon(Icon);
         window.AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
-        window.AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        // The control is taller when it holds a button, and the system buttons must match.
+        window.AppWindow.TitleBar.PreferredHeightOption = bar.RightHeader == null ? TitleBarHeightOption.Standard : TitleBarHeightOption.Tall;
 
         var scale = Native.GetDpiForWindow(Win32Interop.GetWindowFromWindowId(window.AppWindow.Id)) / 96d;
         var area = DisplayArea.GetFromWindowId(window.AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;

@@ -57,20 +57,21 @@ public sealed partial class ServicesPage : CardPage
 
         var boxes = plans.Select(plan =>
         {
-            var box = new CheckBox { MinWidth = 0, IsEnabled = !plan.Added, Tag = plan.Id };
+            var box = new CheckBox { MinWidth = 0, IsEnabled = !plan.Added, IsChecked = plan.Added, Tag = plan.Id };
             AutomationProperties.SetName(box, plan.Name);
             return box;
         }).ToList();
         var add = new Button { Content = "Add selected", Style = Ui.Resource<Style>("AccentButtonStyle"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         add.Click += Session.Click(async () =>
         {
-            var ids = boxes.Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToList();
+            var ids = boxes.Where(box => box.IsEnabled && box.IsChecked == true).Select(box => (string)box.Tag).ToList();
             if (ids.Count == 0) throw new KioskException(400, "Choose at least one plan.");
             var added = await Plans.ImportAsync(Session.Kiosk, ids);
             Session.Notify(added == 1 ? "1 service added." : $"{added} services added.");
             upcoming.Children.Clear();
             await Session.RefreshStateAsync();
         });
+        add.Visibility = Ui.Visible(plans.Any(plan => !plan.Added));
         upcoming.Show([.. plans.Select((plan, at) => Ui.Card(plan.Name, plan.When + (plan.Added ? " · already added" : ""), boxes[at])), add]);
     }
 }
