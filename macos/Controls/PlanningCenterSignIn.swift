@@ -156,27 +156,44 @@ private final class LoopbackListener: @unchecked Sendable {
 
   init(state: String) { self.state = state }
 
+  /// The port can stay in use for a moment after the sign-in before this one.
   func start() async throws {
+    for attempt in 1... {
+      do { try await open(); break } catch let error as KioskError {
+        if queue.sync(execute: { result != nil }) { throw CancellationError() }
+        if attempt == 15 { throw error }
+        try await Task.sleep(for: .milliseconds(200))
+      }
+    }
+    queue.asyncAfter(deadline: .now() + 600) { [weak self] in
+      self?.finish(.failure(KioskError(status: 0, message: "Sign-in timed out. Try again.")))
+    }
+  }
+
+  private func open() async throws {
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 3001)
     parameters.allowLocalEndpointReuse = true
     let busy = KioskError(status: 409, message: "Another sign-in is open on this Mac. Close it and try again.")
     guard let listener = try? NWListener(using: parameters) else { throw busy }
-    self.listener = listener
     listener.newConnectionHandler = { [weak self] in self?.accept($0) }
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      queue.async { [self] in opening = continuation }
-      listener.stateUpdateHandler = { [weak self] state in
-        switch state {
-        case .ready: self?.opening?.resume(); self?.opening = nil
-        case .failed, .waiting, .cancelled: self?.opening?.resume(throwing: busy); self?.opening = nil
-        default: break
+      queue.async { [self, listener] in
+        opening = continuation
+        self.listener = listener
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+          switch state {
+          case .ready: self?.opening?.resume(); self?.opening = nil
+          case .failed, .waiting, .cancelled:
+            listener?.stateUpdateHandler = nil
+            listener?.cancel()
+            self?.opening?.resume(throwing: busy)
+            self?.opening = nil
+          default: break
+          }
         }
+        listener.start(queue: queue)
       }
-      listener.start(queue: queue)
-    }
-    queue.asyncAfter(deadline: .now() + 600) { [weak self] in
-      self?.finish(.failure(KioskError(status: 0, message: "Sign-in timed out. Try again.")))
     }
   }
 
@@ -188,10 +205,10 @@ private final class LoopbackListener: @unchecked Sendable {
     }
   }
   func stop() {
-    // Let the last page reach the browser first.
+    // Connections that are already open still deliver their page.
     queue.async { [self] in
       finish(.failure(CancellationError()))
-      queue.asyncAfter(deadline: .now() + 1) { [listener] in listener?.cancel() }
+      listener?.cancel()
     }
   }
   private func finish(_ value: Result<String, Error>) {

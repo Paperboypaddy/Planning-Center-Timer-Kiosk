@@ -62,6 +62,10 @@ final class ControlsTests: XCTestCase {
     let honest = FakeKiosk(id: "own certificate")
     try await signIn.signIn(to: honest, kioskID: "own certificate")
     XCTAssertEqual(honest.finished?["code"] as? String, "real")
+    // One sign-in right after another, as when someone has just signed in to the app.
+    let next = FakeKiosk(id: "own certificate")
+    try await signIn.signIn(to: next, kioskID: "own certificate")
+    XCTAssertEqual(next.finished?["code"] as? String, "real")
 
     let relay = FakeKiosk(id: "another kiosk's certificate")
     do { try await signIn.signIn(to: relay, kioskID: "own certificate"); XCTFail("The relayed sign-in was accepted") } catch {}
