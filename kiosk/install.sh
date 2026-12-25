@@ -246,11 +246,17 @@ systemctl restart kiosk-browser.service
 
 if ! command -v caddy >/dev/null 2>&1; then
   echo "==> Installing Caddy"
-  curl -fsSL -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg \
-    https://dl.cloudsmith.io/public/caddy/stable/gpg.key
-  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
-    > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -qq
+  # Prefer the distribution's signed package. Older releases may need
+  # upstream Caddy. APT requires a binary keyring for the .gpg suffix.
+  if ! apt-cache show caddy >/dev/null 2>&1; then
+    keyring=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key \
+      | gpg --batch --yes --dearmor -o "$keyring"
+    chmod 0644 "$keyring"
+    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
+      > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -qq
+  fi
   apt-get install -y -qq caddy
 fi
 
@@ -261,7 +267,7 @@ fi
 PANEL_HOST="$(hostname).local"
 "$NODE_BIN" "$DEST_DIR/kiosk/gen-cert.js" /etc/caddy "$PANEL_HOST" \
   || { echo "error: failed to generate the panel certificate" >&2; exit 1; }
-# Caddy runs as its own unprivileged user — make the certs readable by it.
+# Caddy runs as its own unprivileged user â€” make the certs readable by it.
 chown caddy:caddy /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem
 chmod 644 /etc/caddy/kiosk-cert.pem
 chmod 600 /etc/caddy/kiosk-key.pem
