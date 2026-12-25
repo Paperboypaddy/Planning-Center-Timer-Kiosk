@@ -41,7 +41,17 @@ EOF
 
 # --- Run the real installer on the fresh image ------------------------------
 echo "==> Running kiosk/install.sh"
-KIOSK_TAILSCALE=no bash ./kiosk/install.sh
+# Hosted runners may already use 443.
+panel_port=18443
+KIOSK_TAILSCALE=no KIOSK_PANEL_PORT="$panel_port" bash ./kiosk/install.sh
+
+echo "==> Verifying the panel through Caddy"
+curl -fsS --max-time 5 --cacert /etc/caddy/kiosk-cert.pem \
+  "https://127.0.0.1:$panel_port/api/auth/status" | node -e '
+    const status = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (!status.setupRequired) process.exit(1);
+  '
+
 
 # --- Let the graphical session come up --------------------------------------
 sleep 20
