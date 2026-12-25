@@ -143,7 +143,7 @@ public sealed partial class KioskWindow : Window
         if (focus) (MenuItems.Children.FirstOrDefault() as Control)?.Focus(FocusState.Keyboard);
         if (timer == null) return;
         try { await timer.RefreshAsync(); }
-        catch (KioskException error) { AppLog.Write("The timer could not be read", error); }
+        catch (Exception error) { AppLog.Write("The timer could not be read", error); }
     }
 
     private void KeepMenu()
@@ -242,9 +242,9 @@ public sealed partial class KioskWindow : Window
             await action();
             await PollAsync();
         }
-        catch (KioskException error)
+        catch (Exception error)
         {
-            await WithDialog(() => Dialogs.ShowAsync(new ContentDialog { Title = "Something went wrong", Content = error.Message, CloseButtonText = "Close" }, Root));
+            await WithDialog(() => Dialogs.ShowAsync(new ContentDialog { Title = "Something went wrong", Content = KioskException.Explain(error).Message, CloseButtonText = "Close" }, Root));
         }
     }
 }

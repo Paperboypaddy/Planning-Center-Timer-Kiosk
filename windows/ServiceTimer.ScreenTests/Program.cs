@@ -64,10 +64,9 @@ try
     kiosk.Until("a running countdown", () => kiosk.ById("Clock").Name is not "01:00");
     Screen.MoveMouse(1900, 20);
     kiosk.Until("the menu to hide", () => !kiosk.Has("All settings"), TimeSpan.FromSeconds(12));
-    Console.WriteLine("  pointer: " + Screen.Cursor);
+    // Windows changes the pointer a moment later.
+    Thread.Sleep(500);
     Check("the mouse pointer hides with the menu", !Screen.CursorVisible);
-    Screen.MoveMouse(1899, 20);
-    Console.WriteLine("  pointer after a tiny move: " + Screen.Cursor);
     kiosk.Picture($"{theme}-07-kiosk-running");
 
     Driver.Press(VirtualKeyShort.ESCAPE);

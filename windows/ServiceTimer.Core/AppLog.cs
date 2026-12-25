@@ -38,7 +38,13 @@ public static class AppLog
     /// <summary>Adds where it happened. Messages stay out, because they can quote data.</summary>
     public static void WriteCrash(Exception error)
     {
-        for (var reason = error; reason != null; reason = reason.InnerException) Write("Unexpected error", reason);
+        for (var reason = error; reason != null; reason = reason.InnerException)
+        {
+            Write("Unexpected error", reason);
+#if QA
+            Write(reason.Message);
+#endif
+        }
         Write(error.StackTrace ?? "");
     }
 }

@@ -47,9 +47,9 @@ public sealed partial class SignInPage : UserControl
             if (setup && Password.Password != Confirm.Password) throw new KioskException(400, "The passwords do not match.");
             await submit(Username.Text, Password.Password);
         }
-        catch (KioskException error)
+        catch (Exception error)
         {
-            Error.Message = error.Message;
+            Error.Message = KioskException.Explain(error).Message;
             Error.IsOpen = true;
         }
         finally { Submit.IsEnabled = true; }

@@ -62,10 +62,10 @@ internal sealed partial class PairDialog : ContentDialog
             symbols.Text = prompt.Symbols;
             Tick();
         }
-        catch (KioskException reason)
+        catch (Exception reason)
         {
             time.Text = "";
-            Fail(reason.Message);
+            Fail(KioskException.Explain(reason).Message);
         }
         IsPrimaryButtonEnabled = true;
     }
@@ -102,12 +102,13 @@ internal sealed partial class PairDialog : ContentDialog
             await Pairing.FinishAsync(current, true);
             paired = true;
         }
-        catch (KioskException reason)
+        catch (Exception error)
         {
+            var reason = KioskException.Explain(error);
             args.Cancel = true;
             // The kiosk answers 409 until its own screen has shown the symbols.
-            error.Message = reason.Status == 409 ? "The kiosk screen has not shown the symbols yet. Wait a moment and try again." : reason.Message;
-            error.IsOpen = true;
+            this.error.Message = reason.Status == 409 ? "The kiosk screen has not shown the symbols yet. Wait a moment and try again." : reason.Message;
+            this.error.IsOpen = true;
         }
         finally
         {

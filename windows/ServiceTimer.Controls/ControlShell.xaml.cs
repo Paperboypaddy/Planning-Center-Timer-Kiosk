@@ -103,8 +103,9 @@ public sealed partial class ControlShell : UserControl
             failures = 0;
             ConnectionBar.IsOpen = false;
         }
-        catch (KioskException error)
+        catch (Exception reason)
         {
+            var error = KioskException.Explain(reason);
             // One lost answer is normal on Wi-Fi.
             if (++failures >= 2)
             {

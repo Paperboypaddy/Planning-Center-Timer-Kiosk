@@ -64,12 +64,12 @@ public sealed partial class SetupDialog : ContentDialog
         busy = true;
         error.IsOpen = false;
         try { await step(); }
-        catch (KioskException reason)
+        catch (OperationCanceledException) { }
+        catch (Exception reason)
         {
-            error.Message = reason.Message;
+            error.Message = KioskException.Explain(reason).Message;
             error.IsOpen = true;
         }
-        catch (OperationCanceledException) { }
         finally { busy = false; }
     }
 

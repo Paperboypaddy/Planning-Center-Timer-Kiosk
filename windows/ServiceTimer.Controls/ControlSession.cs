@@ -49,8 +49,8 @@ public sealed class ControlSession(IKioskConnection kiosk, AuthStatus account)
     public async void Attempt(Func<Task> action)
     {
         try { await action(); }
-        catch (KioskException error) { Fail(error); }
         catch (OperationCanceledException) { }
+        catch (Exception error) { Fail(KioskException.Explain(error)); }
     }
 
     public void Fail(KioskException error)

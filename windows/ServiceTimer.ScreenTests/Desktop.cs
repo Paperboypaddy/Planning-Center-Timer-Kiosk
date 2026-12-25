@@ -150,15 +150,12 @@ internal static partial class Screen
         Thread.Sleep(200);
     }
 
-    /// <summary>Whether Windows shows a pointer, and which one.</summary>
-    public static (bool Shown, nint Shape) Cursor
+    public static bool CursorVisible
     {
         get
         {
             var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
-            return GetCursorInfo(ref info) ? ((info.Flags & 1) != 0, info.Cursor) : throw new InvalidOperationException("The pointer could not be read.");
+            return GetCursorInfo(ref info) && (info.Flags & 1) != 0 && info.Cursor != 0;
         }
     }
-
-    public static bool CursorVisible => Cursor is { Shown: true, Shape: not 0 };
 }

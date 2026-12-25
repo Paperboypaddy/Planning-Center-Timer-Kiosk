@@ -135,7 +135,7 @@ public sealed partial class KiosksPage : UserControl
         Error.IsOpen = false;
         Busy.Visibility = Visibility.Visible;
         try { await action(); }
-        catch (KioskException error) { Fail(error.Message); }
+        catch (Exception error) { Fail(KioskException.Explain(error).Message); }
         finally { Busy.Visibility = Visibility.Collapsed; }
     }
 

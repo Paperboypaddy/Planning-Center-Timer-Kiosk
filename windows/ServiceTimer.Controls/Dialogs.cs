@@ -52,10 +52,10 @@ public static class Dialogs
             var deferral = args.GetDeferral();
             error.IsOpen = false;
             try { await submit(); }
-            catch (KioskException reason)
+            catch (Exception reason)
             {
                 args.Cancel = true;
-                error.Message = reason.Message;
+                error.Message = KioskException.Explain(reason).Message;
                 error.IsOpen = true;
             }
             finally
