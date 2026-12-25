@@ -41,6 +41,8 @@ jobs:
         if: always()
         run: |
           sudo journalctl --boot --no-pager --lines=200 -u service-timer-kiosk
+          # The app writes from the login session, which is not part of the unit.
+          sudo journalctl --boot --no-pager --lines=200 "_UID=$(id -u kiosk)"
           sudo chown -R "$USER" pictures || true
       - uses: actions/upload-artifact@v4
         if: always()

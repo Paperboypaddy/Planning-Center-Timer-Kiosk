@@ -6,7 +6,7 @@
 # The runner has no display, so Cage draws on a virtual one.
 set -euo pipefail
 
-fail() { echo "FAIL: $1"; journalctl --no-pager --lines=60 -u service-timer-kiosk || true; exit 1; }
+fail() { echo "FAIL: $1"; exit 1; }
 node="${NODE:-node}"
 mkdir -p pictures
 
@@ -51,9 +51,13 @@ grep -qx 'SERVICE_TIMER_SETUP=auto' /etc/default/service-timer || fail "an old c
 grep -q '"setupRequired":false' /tmp/status.json || fail "the old account was lost: $(cat /tmp/status.json)"
 
 echo "==> Both ports use the old certificate"
-for port in 8443 443; do
-  new_print="$(openssl s_client -connect "127.0.0.1:$port" < /dev/null 2> /dev/null | openssl x509 -noout -fingerprint -sha256)"
-  [[ "$new_print" == "$old_print" ]] || fail "port $port shows another certificate"
+# Many times, because a kiosk must not drop a connection now and then either.
+for round in {1..20}; do
+  for port in 8443 443; do
+    openssl s_client -connect "127.0.0.1:$port" < /dev/null > /tmp/connection.txt 2>&1 || true
+    new_print="$(openssl x509 -noout -fingerprint -sha256 < /tmp/connection.txt 2> /dev/null || true)"
+    [[ "$new_print" == "$old_print" ]] || fail "port $port shows '$new_print' in round $round: $(cat /tmp/connection.txt; ss -Hltnp)"
+  done
 done
 "$node" linux/qa/listener.js 8443
 
