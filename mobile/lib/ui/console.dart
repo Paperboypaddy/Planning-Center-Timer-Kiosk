@@ -25,12 +25,6 @@ class _Console extends StatelessWidget {
           const SizedBox(height: 24),
           if (context.restricted || c.reconnecting)
             _Restriction(c)
-          else if (c.setupHotspot && c.canAdminister && !c.demoMode)
-            FilledButton.icon(
-              onPressed: c.busy ? null : () => _setupWifi(context, c),
-              icon: const Icon(Icons.wifi_rounded),
-              label: Text(context.tr('Connect kiosk to Wi-Fi')),
-            )
           else if (c.supportsPcoSignIn && !c.pcoConnected && c.canAdminister)
             FilledButton.icon(
               onPressed: c.busy
@@ -925,29 +919,8 @@ class _Timeline extends StatelessWidget {
   }
 }
 
-Future<void> _setupWifi(BuildContext context, app.TimerController c) async {
-  final id = c.selected?.id;
-  if (id == null) return;
-  final details = await _sheet<(String, String)>(
-    context,
-    'Connect kiosk to Wi-Fi',
-    const _VenueNetwork(),
-  );
-  if (details == null || !context.mounted) return;
-  final accepted = await c.joinVenueWifi(id, details.$1, details.$2);
-  if (accepted && context.mounted) {
-    _feedbackNotice(
-      context,
-      'Join the same Wi-Fi on your phone, then reopen the kiosk.',
-    );
-  }
-}
-
 class _VenueNetwork extends StatefulWidget {
-  const _VenueNetwork({
-    this.ssid,
-    this.detail = 'The setup network will disconnect. Join the new Wi-Fi on your phone, then reopen the kiosk.',
-  });
+  const _VenueNetwork({this.ssid, required this.detail});
 
   /// A network that the kiosk found, or null to type its name.
   final String? ssid;

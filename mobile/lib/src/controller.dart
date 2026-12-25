@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io' show IOException;
 
 import 'package:flutter/foundation.dart';
 
@@ -67,7 +68,6 @@ class TimerController extends ChangeNotifier {
 
   /// Whether the open kiosk accepts Planning Center accounts from its church.
   bool kioskPlanningCenter = false;
-  bool setupHotspot = false;
   bool supportsPcoSignIn = false, pcoConnected = false, demoKiosk = false;
   final bool demoMode;
   final bool rehearsalMode;
@@ -578,7 +578,6 @@ class TimerController extends ChangeNotifier {
     timer = null;
     role = 'admin';
     supportsProduction = false;
-    setupHotspot = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
     kioskPlanningCenter = false;
@@ -854,7 +853,6 @@ class TimerController extends ChangeNotifier {
     _setupToken = null;
     role = 'admin';
     supportsProduction = false;
-    setupHotspot = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
     kioskPlanningCenter = false;
@@ -984,15 +982,21 @@ class TimerController extends ChangeNotifier {
     final Json response;
     if (setupRequired && kiosk != null && (token != null || _claiming)) {
       final stamp = _generation;
-      final result = await api.request(
-        kiosk,
-        'auth/setup',
-        body: {
-          'username': username.trim(),
-          'password': password,
-          'setupToken': ?token,
-        },
-      );
+      final ApiResult result;
+      try {
+        result = await api.request(
+          kiosk,
+          'auth/setup',
+          body: {
+            'username': username.trim(),
+            'password': password,
+            'setupToken': ?token,
+          },
+        );
+      } on ApiException catch (error) {
+        if (!_claiming || error.status != 403) rethrow;
+        throw const ApiException(403, _windowOver);
+      }
       if (stamp != _generation || _disposed) throw const _Superseded();
       if (result.json['authenticated'] != true || result.cookie == null) {
         throw const ApiException(
@@ -1036,8 +1040,6 @@ class TimerController extends ChangeNotifier {
     supportsProduction =
         response['capabilities'] is Map &&
         response['capabilities']['productionSuite'] == 1;
-    setupHotspot =
-        response['wifi'] is Map && response['wifi']['setupHotspot'] == true;
     supportsPcoSignIn =
         canAdminister &&
         response['capabilities'] is Map &&
@@ -1053,8 +1055,7 @@ class TimerController extends ChangeNotifier {
     final data = await _request('timer');
     page = Page.timer;
     _acceptTimer(data, latency: elapsed.elapsed);
-    // A setup hotspot has no internet, so that scan waits for the venue Wi-Fi.
-    if (_scannedId == selected?.id && !setupHotspot) {
+    if (_scannedId == selected?.id) {
       _scannedId = null;
       _pcoSignInDue =
           supportsPcoSignIn && canAdminister && !pcoConnected && !demoKiosk;
@@ -1131,12 +1132,7 @@ class TimerController extends ChangeNotifier {
       await action();
     } catch (error) {
       if (stamp == _generation) {
-        message = _error(
-          error,
-          _link == null
-              ? 'Connection interrupted. Check the timer before retrying.'
-              : bluetoothLost,
-        );
+        message = _error(error, _interrupted);
       }
     } finally {
       if (stamp == _generation) {
@@ -1333,10 +1329,7 @@ class TimerController extends ChangeNotifier {
       final result = await api.request(kiosk, 'auth/status');
       if (stamp != _generation || _disposed || !_available) return;
       if (_claiming && result.json['nearbySetup'] != true) {
-        throw const ApiException(
-          409,
-          'The time to set up this kiosk without a code is over. Turn the kiosk off and on, then start again.',
-        );
+        throw const ApiException(409, _windowOver);
       }
       if (result.json['setupRequired'] != true ||
           !_claiming && result.json['setupTokenRequired'] != true) {
@@ -1468,36 +1461,6 @@ class TimerController extends ChangeNotifier {
     companionEnabled: operatorSettings.companionEnabled,
     liveActivityEnabled: operatorSettings.liveActivityEnabled,
   );
-
-  Future<bool> joinVenueWifi(
-    String kioskId,
-    String ssid,
-    String password,
-  ) async {
-    if (!setupHotspot ||
-        selected?.id != kioskId ||
-        !canAdminister ||
-        _restricted ||
-        demoMode ||
-        page != Page.timer ||
-        reconnecting ||
-        ssid.trim().isEmpty) {
-      return false;
-    }
-    var accepted = false;
-    await _action(() async {
-      final result = await _request(
-        'wifi/handover',
-        body: {'ssid': ssid, 'password': password},
-      );
-      accepted = result['accepted'] == true;
-    });
-    if (accepted && !_disposed && selected?.id == kioskId) {
-      message = 'Join the same Wi-Fi on your phone, then reopen the kiosk.';
-      await findKiosks(keepMessage: true);
-    }
-    return accepted;
-  }
 
   Future<bool> connectPlanningCenter() async {
     if (!supportsPcoSignIn ||

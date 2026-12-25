@@ -79,13 +79,12 @@ class ScanApi implements KioskApi {
     this.connected = false,
     this.demo = false,
     this.needsSetup = false,
-    this.hotspot = false,
     this.signedIn = true,
     this.planningCenter = false,
   });
   final String role;
   final bool demo;
-  bool connected, needsSetup, hotspot, signedIn;
+  bool connected, needsSetup, signedIn;
 
   /// The kiosk belongs to a church and accepts its Planning Center accounts.
   bool planningCenter;
@@ -185,7 +184,6 @@ class ScanApi implements KioskApi {
             'pcoOAuth': demo ? 0 : 1,
             if (demo) 'demoHost': 1,
           },
-          if (hotspot) 'wifi': {'setupHotspot': true},
         }, null);
       case 'pco/status':
         return ApiResult({'connected': connected}, null);
@@ -197,9 +195,6 @@ class ScanApi implements KioskApi {
       case 'pco/oauth/disconnect':
         connected = false;
         return const ApiResult({'connected': false}, null);
-      case 'wifi/handover':
-        hotspot = false;
-        return const ApiResult({'accepted': true}, null);
       case 'timer':
         if (!signedIn) throw const ApiException(401, 'Sign in again.');
         return ApiResult({
@@ -409,26 +404,6 @@ void main() {
       expect(await phone.controller.disconnectPlanningCenter(), isTrue);
       await phone.settle();
       expect(phone.signIn.urls, isEmpty);
-    },
-  );
-
-  scenario(
-    'a setup hotspot waits until the kiosk is on the venue Wi-Fi',
-    ScanApi(needsSetup: true, hotspot: true),
-    paired: false,
-    (phone) async {
-      await phone.scan(phone.api.code(setup: true));
-      await phone.submitAccount('Create account');
-      expect(phone.controller.page, Page.timer);
-      expect(phone.signIn.urls, isEmpty);
-      expect(
-        await phone.controller.joinVenueWifi(phone.api.kiosk.id, 'Hall', ''),
-        isTrue,
-      );
-      await phone.settle();
-      await phone.controller.select(phone.api.kiosk);
-      await phone.settle();
-      expect(phone.signIn.urls, hasLength(1));
     },
   );
 

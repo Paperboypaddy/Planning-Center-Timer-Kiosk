@@ -38,7 +38,8 @@ extension NetworkSetup on TimerController {
       }
       _networkToken = locator.networkToken;
       _scanned = locator;
-      final status = await api.request(kiosk, 'auth/status');
+      final target = kiosk;
+      final status = await _again(() => api.request(target, 'auth/status'));
       _still(stamp);
       if (_networkToken != null && status.json['networkSetup'] == true) {
         final state = await _readNetwork(kiosk);
@@ -127,10 +128,8 @@ extension NetworkSetup on TimerController {
           ? await api.inspect(choice.address!, name)
           : await _openLink(device, name);
       final known = saved[kiosk.id];
-      final status = (await api.request(
-        kiosk,
-        'auth/status',
-        cookie: known?.cookie,
+      final status = (await _again(
+        () => api.request(kiosk, 'auth/status', cookie: known?.cookie),
       )).json;
       _still(stamp);
       final setup = status['setupRequired'] == true;
@@ -175,6 +174,9 @@ extension NetworkSetup on TimerController {
     if (page != Page.network || networkStep != NetworkStep.choose) return;
     await _action(() async {
       final kiosk = selected!;
+      // The kiosk closes its setup Wi-Fi now and then to look for the networks
+      // it knows. Then the password must wait.
+      if (_link == null) await _readNetwork(kiosk);
       joining = ssid;
       Json answer;
       try {
@@ -233,6 +235,9 @@ extension NetworkSetup on TimerController {
         state = status.json['networkSetup'] == true
             ? await _readNetwork(kiosk)
             : KioskNetwork({'online': true, 'ssid': joining});
+      } on ApiException catch (error) {
+        if (error.status != 401) return;
+        rethrow;
       } catch (_) {
         // It is between two networks. The search goes on.
         return;
@@ -305,19 +310,54 @@ extension NetworkSetup on TimerController {
     Json? body,
   ]) async {
     final stamp = _generation;
-    final result = await api.request(
-      kiosk,
-      path,
-      body: body,
-      cookie: saved[kiosk.id]?.cookie,
-      networkToken: _networkToken,
-    );
-    _still(stamp);
-    return result;
+    try {
+      final result = await api.request(
+        kiosk,
+        path,
+        body: body,
+        cookie: saved[kiosk.id]?.cookie,
+        networkToken: _networkToken,
+      );
+      _still(stamp);
+      return result;
+    } on ApiException catch (error) {
+      if (error.status != 401) rethrow;
+      if (_claiming) throw const ApiException(401, _windowOver);
+      if (_networkToken == null) rethrow;
+      throw const ApiException(
+        401,
+        'This code is too old. Go back and scan the newest code on the kiosk screen.',
+      );
+    }
   }
 
-  Future<KioskNetwork> _readNetwork(Kiosk kiosk) async =>
-      KioskNetwork((await _networkRequest(kiosk, 'network')).json);
+  Future<KioskNetwork> _readNetwork(Kiosk kiosk) async => KioskNetwork(
+    (await _again(() => _networkRequest(kiosk, 'network'))).json,
+  );
+
+  /// Reads once more when Bluetooth drops. The computer of the kiosk can make a
+  /// phone ask to pair, and refusing that may end the first connection.
+  Future<T> _again<T>(Future<T> Function() read) async {
+    final stamp = _generation;
+    try {
+      return await read();
+    } on IOException {
+      if (_link == null) rethrow;
+      _still(stamp);
+      return read();
+    }
+  }
+
+  /// What to say when a request got no answer.
+  String get _interrupted {
+    if (_link != null) return bluetoothLost;
+    final onSetupWifi =
+        _networkAfterLogin ||
+        page == Page.network && networkStep == NetworkStep.choose;
+    return onSetupWifi
+        ? 'The setup Wi-Fi of the kiosk closed for a moment. Join it again on this phone, then try again.'
+        : 'Connection interrupted. Check the timer before retrying.';
+  }
 
   void _still(int stamp) {
     if (stamp != _generation || _disposed) throw const _Superseded();
@@ -416,7 +456,7 @@ extension NetworkSetup on TimerController {
       throw const _Superseded();
     }
     _link = link;
-    final kiosk = await api.inspect(link.address, name);
+    final kiosk = await _again(() => api.inspect(link.address, name));
     _still(stamp);
     return kiosk;
   }
@@ -453,6 +493,9 @@ extension NetworkSetup on TimerController {
     _networkAfterLogin = false;
   }
 }
+
+const _windowOver =
+    'The time to set up this kiosk without a code is over. Turn the kiosk off and on, then start again.';
 
 /// Where NetworkManager puts a computer that shares its own Wi-Fi.
 final _hotspotAddress = Uri.parse('https://10.42.0.1:8443');
