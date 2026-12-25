@@ -12,9 +12,9 @@
                 <ImageIconSource ImageSource="ms-appx:///Assets/icon.ico" />
             </TitleBar.IconSource>
             <TitleBar.RightHeader>
-                <ToggleButton x:Name="CompactButton" AutomationProperties.Name="Keep a small timer on top" ToolTipService.ToolTip="Keep a small timer on top" Visibility="Collapsed">
+                <Button x:Name="CompactButton" AutomationProperties.Name="Keep a small timer on top" ToolTipService.ToolTip="Keep a small timer on top" Visibility="Collapsed">
                     <FontIcon FontSize="14" Glyph="&#xE8A7;" />
-                </ToggleButton>
+                </Button>
             </TitleBar.RightHeader>
         </TitleBar>
         <ContentPresenter x:Name="Pages" Grid.Row="1" />

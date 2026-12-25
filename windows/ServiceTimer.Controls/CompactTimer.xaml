@@ -9,7 +9,10 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <TextBlock x:Name="TitleText" HorizontalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+        <TextBlock x:Name="TitleText" Margin="40,0" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+        <Button x:Name="FullButton" HorizontalAlignment="Right" AutomationProperties.Name="Show the full window" ToolTipService.ToolTip="Show the full window">
+            <FontIcon FontSize="14" Glyph="&#xE740;" />
+        </Button>
         <Viewbox Grid.Row="1">
             <TextBlock x:Name="ClockText" AutomationProperties.Name="Countdown" FontSize="96" Style="{StaticResource ClockStyle}" Text="--:--" />
         </Viewbox>

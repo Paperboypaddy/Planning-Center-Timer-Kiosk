@@ -16,13 +16,15 @@ public sealed partial class MainWindow : Window
     private RemoteConnection? connection;
     private ControlSession? session;
     private ControlShell? shell;
+    private bool compact;
+    private RectInt32 fullArea;
 
     public MainWindow()
     {
         InitializeComponent();
         this.Prepare(Bar, 1160, 820);
         Bar.PaneToggleRequested += (_, _) => shell?.TogglePane();
-        CompactButton.Click += (_, _) => ShowCompact(CompactButton.IsChecked == true);
+        CompactButton.Click += (_, _) => ShowCompact(true);
         Closed += (_, _) =>
         {
             Disconnect();
@@ -59,7 +61,7 @@ public sealed partial class MainWindow : Window
 
     private void Disconnect()
     {
-        if (CompactButton.IsChecked == true) ShowCompact(false);
+        if (compact) ShowCompact(false);
         shell?.Close();
         shell = null;
         session = null;
@@ -104,7 +106,7 @@ public sealed partial class MainWindow : Window
     /// <param name="offered">The kiosk accepts Planning Center accounts. If that has changed, it says so.</param>
     private void ShowSignIn(SavedKiosk kiosk, RemoteConnection link, bool offered, string? setupToken, string message)
     {
-        if (CompactButton.IsChecked == true) ShowCompact(false);
+        if (compact) ShowCompact(false);
         shell?.Close();
         shell = null;
         CompactButton.Visibility = Visibility.Collapsed;
@@ -160,21 +162,25 @@ public sealed partial class MainWindow : Window
         if (connection == link) ShowKiosks();
     }
 
-    private void ShowCompact(bool compact)
+    private void ShowCompact(bool wanted)
     {
-        CompactButton.IsChecked = compact;
-        if (compact && shell != null && session != null)
+        compact = wanted && shell != null && session != null;
+        // Windows puts its own close button there in a compact window.
+        CompactButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (compact)
         {
             var scale = Root.XamlRoot.RasterizationScale;
+            fullArea = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
             var presenter = CompactOverlayPresenter.Create();
             presenter.InitialSize = CompactOverlaySize.Medium;
             AppWindow.SetPresenter(presenter);
             AppWindow.Resize(new SizeInt32((int)(400 * scale), (int)(260 * scale)));
             Bar.IsPaneToggleButtonVisible = false;
-            Pages.Content = new CompactTimer(session, shell.Timer);
+            Pages.Content = new CompactTimer(session!, shell!.Timer, () => ShowCompact(false));
             return;
         }
         AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+        AppWindow.MoveAndResize(fullArea);
         if (shell == null) return;
         Bar.IsPaneToggleButtonVisible = true;
         Pages.Content = shell;

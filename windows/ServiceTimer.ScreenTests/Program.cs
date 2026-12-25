@@ -165,8 +165,9 @@ try
     remote.Click("Keep a small timer on top");
     remote.Until("the compact window", () => remote.Window(Remote).BoundingRectangle.Width < 700);
     remote.Picture($"{theme}-27-remote-compact");
-    remote.Click("Keep a small timer on top");
+    remote.Click("Show the full window");
     remote.Named("Send", ControlType.Button);
+    Check("the full window has its size back", remote.Window(Remote).BoundingRectangle.Width > 1000);
 
     // --- Narrow window ---
     remote.Window(Remote).Patterns.Transform.Pattern.Resize(560, 820);

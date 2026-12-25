@@ -12,11 +12,13 @@ public sealed partial class CompactTimer : UserControl
     private long nextPoll;
     private bool failed;
 
-    public CompactTimer(ControlSession session, TimerSession live)
+    /// <param name="full">Goes back to the full window.</param>
+    public CompactTimer(ControlSession session, TimerSession live, Action full)
     {
         this.session = session;
         this.live = live;
         InitializeComponent();
+        FullButton.Click += (_, _) => full();
         BackButton.Click += session.Click(() => live.MoveAsync(-1));
         PlayButton.Click += session.Click(live.ToggleAsync);
         NextButton.Click += session.Click(() => live.MoveAsync(1));
