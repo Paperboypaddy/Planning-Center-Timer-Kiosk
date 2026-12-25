@@ -1,0 +1,104 @@
+name: Windows
+
+on:
+  push:
+    paths:
+      - design/**
+      - windows/**
+      - installer/windows/**
+      - tv-host/**
+      - server/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/windows.yml
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # The kiosk host, network listener, pairing and sign-in, on synthetic data.
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        run: dotnet test windows/ServiceTimer.Core.Tests -c Release --logger "console;verbosity=normal"
+
+  # Uses both apps like a person would, with sample plans, in light and dark.
+  screens:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The Qa build can use sample plans. Release builds do not contain that code.
+      - name: Build the test apps
+        run: |
+          foreach ($app in 'Kiosk', 'Remote') {
+            dotnet publish "windows/ServiceTimer.$app" -c Qa -r win-x64 -o "windows/artifacts/qa/$app"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          dotnet build windows/ServiceTimer.ScreenTests -c Release -o windows/artifacts/screen-tests
+      - name: Use the apps and take pictures
+        run: |
+          $failed = $false
+          foreach ($theme in 'light', 'dark') {
+            & windows/artifacts/screen-tests/ServiceTimer.ScreenTests.exe "windows/artifacts/qa/Kiosk/Service Timer.exe" "windows/artifacts/qa/Remote/Service Timer Remote.exe" windows/artifacts/screens $theme
+            if ($LASTEXITCODE) { $failed = $true }
+          }
+          if ($failed) {
+            Get-ChildItem windows/artifacts/qa/Kiosk -File | Where-Object Extension -notin '.dll', '.winmd' | Format-Table Name, Length | Out-String
+            Get-WinEvent -LogName Application -MaxEvents 200 | Where-Object ProviderName -in '.NET Runtime', 'Application Error' | Select-Object -First 4 -ExpandProperty Message
+            exit 1
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-screenshots
+          path: windows/artifacts/screens
+
+  installers:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build the apps and installers
+        run: |
+          ./installer/windows/build-windows.ps1
+          ./installer/windows/build-windows.ps1 -Arch arm64
+      - name: Upgrade, start and uninstall
+        run: ./installer/windows/test-installers.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installers
+          path: installer/windows/output/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-apps-x64
+          path: windows/artifacts/x64

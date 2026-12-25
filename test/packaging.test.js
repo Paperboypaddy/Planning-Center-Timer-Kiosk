@@ -18,7 +18,8 @@ function scratch(t) {
 test('versions and packaged JS agree', t => {
   const dir = scratch(t);
   const version = require('../package.json').version;
-  assert.ok(read('installer/windows/kiosk.iss').includes('#define MyAppVersion "' + version + '"'));
+  for (const file of ['kiosk.iss', 'remote.iss']) assert.ok(read('installer/windows/' + file).includes('#define MyAppVersion "' + version + '"'), file);
+  assert.ok(read('windows/Directory.Build.props').includes('<Version>' + version + '</Version>'));
   assert.ok(read('nix/package.nix').includes('version = "' + version + '"'));
   // Apple versions are numbers only, so a beta shares the number of its release.
   assert.ok(read('macos/ServiceTimerMac.xcodeproj/project.pbxproj').includes('MARKETING_VERSION = ' + version.split('-')[0] + ';'));
@@ -28,6 +29,18 @@ test('versions and packaged JS agree', t => {
   assert.deepEqual(lock.packages[''].dependencies, require('../package.json').dependencies);
   assert.ok(!lock.packages['node_modules/esbuild']);
   assert.ok(!read('server/computer-setup.js').includes('../tv-host'));
+});
+
+test('the Windows kiosk upgrades the older app and the remote is separate', () => {
+  const kiosk = read('installer/windows/kiosk.iss');
+  const remote = read('installer/windows/remote.iss');
+  const id = '{A4F90B3D-06E3-4F21-B383-B6DB22ED16C4}';
+  assert.ok(kiosk.includes('AppId={' + id));
+  assert.match(kiosk, /^OutputBaseFilename=KioskSetup\r?$/m);
+  assert.match(remote, /^OutputBaseFilename=ServiceTimerRemoteSetup\r?$/m);
+  assert.ok(!remote.includes(id));
+  // Setup may run as administrator, so it never starts either app.
+  for (const script of [kiosk, remote]) assert.doesNotMatch(script, /postinstall|Filename: "\{app\}[^\n]*Flags:/);
 });
 
 test('installer retains the paired identity and refuses to replace a partial pair', t => {
