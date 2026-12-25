@@ -6,17 +6,23 @@ import Observation
   struct Found: Identifiable { let name: String; let endpoint: NWEndpoint; var id: String { name } }
   enum Step: Identifiable {
     case match(KioskAddress, symbols: String, request: String)
-    case signIn(KioskAddress)
+    /// `planningCenter` is false when only a kiosk account can be used.
+    case signIn(KioskAddress, planningCenter: Bool)
     case setUp(KioskAddress, KioskSession, token: String)
     var id: String {
       switch self {
       case .match(_, _, let request): "match " + request
-      case .signIn(let kiosk): "sign in " + kiosk.id
+      case .signIn(let kiosk, _): "sign in " + kiosk.id
       case .setUp(let kiosk, _, _): "set up " + kiosk.id
       }
     }
   }
 
+  /// How this person signs in to kiosks. Nil until they choose.
+  enum Account: Codable, Equatable { case local, planningCenter(Person) }
+
+  private(set) var account: Account?
+  private(set) var ready = false
   private(set) var saved: [KioskAddress] = []
   private(set) var found: [Found] = []
   private(set) var current: KioskAddress?
@@ -27,6 +33,7 @@ import Observation
   var errorMessage: String?
 
   private let store = SecretStore(service: "servicetimer.remote")
+  private let planningCenter = PlanningCenterSignIn()
   private var browser: NWBrowser?
   private var keys: Any?
 
@@ -35,9 +42,12 @@ import Observation
     keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in self?.handle(event) == true ? nil : event }
     do {
       if let data = try store.read("kiosks") { saved = try JSONDecoder().decode([KioskAddress].self, from: data) }
+      if let data = try store.read("account") { account = try JSONDecoder().decode(Account.self, from: data) }
     } catch { errorMessage = "Saved kiosks could not be read from the keychain." }
+    ready = true
     if SecretStore.testFolder == nil { browse() }
-    if let last = saved.first, last.cookie != nil { open(last) }
+    // Opens the last kiosk while its session lasts, but never a browser.
+    if account != nil, let last = saved.first, last.cookie != nil { open(last, byHand: false) }
   }
 
   private func browse() {
@@ -72,7 +82,7 @@ import Observation
     busy = true
     Task {
       defer { busy = false }
-      do { try await body() } catch {
+      do { try await body() } catch is CancellationError {} catch {
         if step == nil { errorMessage = error.localizedDescription } else { stepMessage = error.localizedDescription }
       }
     }
@@ -87,6 +97,28 @@ import Observation
     do { try store.save("kiosks", JSONEncoder().encode(saved)) }
     catch { errorMessage = "The keychain did not save this kiosk. You will need to pair it again next time." }
   }
+
+  // MARK: This person
+
+  func signInToApp() {
+    work { [self] in try choose(.planningCenter(await planningCenter.person())) }
+  }
+  func continueLocalOnly() {
+    do { try choose(.local) } catch { errorMessage = "The keychain did not save your choice." }
+  }
+  private func choose(_ account: Account) throws {
+    try store.save("account", JSONEncoder().encode(account))
+    self.account = account
+  }
+  /// Back to the first question. Kiosks stay in the list but need a new sign-in.
+  func changeAccount() {
+    leave()
+    account = nil
+    for index in saved.indices { saved[index].cookie = nil }
+    save()
+    do { try store.remove("account") } catch { errorMessage = "The keychain did not remove your sign-in." }
+  }
+  func cancelBrowser() { planningCenter.cancel() }
 
   // MARK: Pairing
 
@@ -149,7 +181,7 @@ import Observation
 
   // MARK: Sessions
 
-  func open(_ kiosk: KioskAddress) {
+  func open(_ kiosk: KioskAddress, byHand: Bool = true) {
     work { [self] in
       guard let host = kiosk.url.host, let port = NWEndpoint.Port(rawValue: UInt16(kiosk.url.port ?? 443)) else { return }
       var kiosk = kiosk
@@ -157,32 +189,52 @@ import Observation
       for endpoint in [NWEndpoint.hostPort(host: .init(host), port: port)] + found.map(\.endpoint) {
         guard let (certificate, url) = try? await inspect(endpoint), certificateID(certificate) == kiosk.id else { continue }
         kiosk.url = url
-        return try await connect(kiosk)
+        return try await connect(kiosk, byHand: byHand)
       }
       throw KioskError(status: 0, message: "\(kiosk.name) is not answering. Check that it is on and uses the same network.")
     }
   }
-  private func connect(_ kiosk: KioskAddress) async throws {
+  private func connect(_ kiosk: KioskAddress, byHand: Bool = true) async throws {
     let connection = try NetworkConnection(kiosk)
     let status = try await connection.get("auth/status")
     if status["setupRequired"] as? Bool == true {
       throw KioskError(status: 409, message: "\(kiosk.name) was reset. Set it up again with the code on its screen.")
     }
     remember(kiosk)
-    guard status["authenticated"] as? Bool == true else { step = .signIn(kiosk); return }
+    guard status["authenticated"] as? Bool == true else {
+      var offered = false
+      if case .planningCenter = account { offered = status["planningCenter"] as? Bool == true }
+      step = .signIn(kiosk, planningCenter: offered)
+      if offered, byHand { try await useBrowser(kiosk) }
+      return
+    }
     current = kiosk
     session = KioskSession(connection: connection, isLocal: false)
+  }
+  func signInWithPlanningCenter(_ kiosk: KioskAddress) { work { [self] in try await useBrowser(kiosk) } }
+  private func useBrowser(_ kiosk: KioskAddress) async throws {
+    let connection = try NetworkConnection(kiosk)
+    do { try await planningCenter.signIn(to: connection, kioskID: kiosk.id) }
+    catch let error as KioskError where error.code == "not_connected" {
+      step = .signIn(kiosk, planningCenter: false)
+      throw error
+    }
+    entered(kiosk, connection)
+  }
+  private func entered(_ kiosk: KioskAddress, _ connection: NetworkConnection) {
+    var kiosk = kiosk
+    kiosk.cookie = connection.cookie
+    step = nil
+    remember(kiosk)
+    current = kiosk
+    session = KioskSession(connection: connection, isLocal: false)
+    NSApp.activate()
   }
   func signIn(_ kiosk: KioskAddress, _ username: String, _ password: String) {
     work { [self] in
       let connection = try NetworkConnection(kiosk)
       try await connection.post("auth/login", ["username": username.trimmingCharacters(in: .whitespaces), "password": password])
-      var kiosk = kiosk
-      kiosk.cookie = connection.cookie
-      step = nil
-      remember(kiosk)
-      current = kiosk
-      session = KioskSession(connection: connection, isLocal: false)
+      entered(kiosk, connection)
     }
   }
   func leave() { session = nil; current = nil }
@@ -191,7 +243,8 @@ import Observation
     leave()
     kiosk.cookie = nil
     remember(kiosk)
-    step = .signIn(kiosk)
+    let ended = kiosk
+    work { [self] in try await connect(ended, byHand: false) }
   }
   func signOut() {
     guard var kiosk = current, let connection = session?.connection else { return }

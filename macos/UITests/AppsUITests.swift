@@ -11,12 +11,12 @@ final class AppsUITests: XCTestCase {
   override func setUp() { continueAfterFailure = false }
   override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
-  private func launch(_ name: String, _ arguments: [String] = []) -> XCUIApplication {
+  private func launch(_ name: String, _ arguments: [String] = [], data: String? = nil) -> XCUIApplication {
     let products = Bundle(for: Self.self).bundleURL.pathComponents.prefix { !$0.hasSuffix("-Runner.app") }
     let app = XCUIApplication(url: URL(fileURLWithPath: NSString.path(withComponents: Array(products))).appendingPathComponent(name + ".app"))
     app.launchArguments = arguments
     app.launchEnvironment = [
-      "SERVICE_TIMER_QA_DATA": folder.appendingPathComponent(name).path, "SERVICE_TIMER_QA_SYNTHETIC_PCO": "1",
+      "SERVICE_TIMER_QA_DATA": folder.appendingPathComponent(data ?? name).path, "SERVICE_TIMER_QA_SYNTHETIC_PCO": "1",
     ]
     app.launch()
     return app
@@ -67,11 +67,30 @@ final class AppsUITests: XCTestCase {
     // The network never lets a stranger in, not even from this Mac.
     let certificate = try Data(contentsOf: folder.appendingPathComponent("Service Timer/certificate"))
     let id = Data(SHA256.hash(data: certificate)).base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+    let link = "servicetimer://pair?address=https%3A%2F%2F127.0.0.1%3A8443&id=\(id)"
+
+    // With a Planning Center account, the kiosk asks for nothing else.
+    let member = launch("Service Timer Remote", data: "member")
+    XCTAssert(member.buttons["Sign In with Planning Center"].waitForExistence(timeout: 20))
+    picture("remote-0-welcome", member)
+    member.buttons["Sign In with Planning Center"].click()
+    XCTAssert(member.staticTexts["Synthetic church"].waitForExistence(timeout: 20))
+    picture("remote-0-signed-in", member)
+    member.buttons["Enter Link…"].click()
+    fill(member.textFields.firstMatch, link)
+    member.buttons["Connect"].firstMatch.click()
+    XCTAssert(member.buttons["Start"].waitForExistence(timeout: 20))
+    member.terminate()
+
+    // Local only: the kiosk's own username and password.
     let remote = launch("Service Timer Remote", ["-AppleInterfaceStyle", "Dark"])
+    XCTAssert(remote.buttons["Continue Local Only"].waitForExistence(timeout: 20))
+    picture("remote-0-welcome-dark", remote)
+    remote.buttons["Continue Local Only"].click()
     XCTAssert(remote.buttons["Enter Link…"].waitForExistence(timeout: 20))
     picture("remote-1-kiosks", remote)
     remote.buttons["Enter Link…"].click()
-    fill(remote.textFields.firstMatch, "servicetimer://pair?address=https%3A%2F%2F127.0.0.1%3A8443&id=\(id)")
+    fill(remote.textFields.firstMatch, link)
     remote.buttons["Connect"].firstMatch.click()
     XCTAssert(remote.secureTextFields.firstMatch.waitForExistence(timeout: 20))
     fill(remote.textFields.firstMatch, username)

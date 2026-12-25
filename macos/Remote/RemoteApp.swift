@@ -12,7 +12,9 @@ import SwiftUI
             .navigationSubtitle(model.current?.name ?? "")
             .onChange(of: session.signedOut) { _, out in if out { model.sessionEnded() } }
             .id(ObjectIdentifier(session))
-        } else { KiosksView(model: model) }
+        } else if model.account != nil {
+          KiosksView(model: model)
+        } else if model.ready { WelcomeView(model: model) } else { Color.clear }
       }
       .frame(minWidth: 820, minHeight: 540)
       .errorAlert($model.errorMessage)
@@ -57,11 +59,36 @@ private struct KioskMenu: View {
   }
 }
 
+/// The first question: whose account opens kiosks.
+struct WelcomeView: View {
+  let model: RemoteModel
+
+  var body: some View {
+    VStack(spacing: 14) {
+      Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96).accessibilityHidden(true)
+      Text("Control your service timer").font(.largeTitle.bold())
+      Text("Sign in with Planning Center to use every kiosk in your church. Without it, you need the username and password of each kiosk.")
+        .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420).padding(.bottom, 10)
+      Button { model.signInToApp() } label: { Text("Sign In with Planning Center").frame(width: 260) }
+        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy)
+      if model.busy {
+        Text("Continue in your browser.").foregroundStyle(.secondary)
+        Button("Cancel") { model.cancelBrowser() }.keyboardShortcut(.cancelAction)
+      } else {
+        Button { model.continueLocalOnly() } label: { Text("Continue Local Only").frame(width: 260) }
+      }
+    }
+    .controlSize(.large).padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+    .navigationTitle("Service Timer Remote")
+  }
+}
+
 struct KiosksView: View {
   @Bindable var model: RemoteModel
   @State private var pasting = false
   @State private var link = ""
   @State private var forgetting: KioskAddress?
+  private var person: Person? { if case .planningCenter(let person) = model.account { person } else { nil } }
 
   var body: some View {
     Form {
@@ -99,6 +126,14 @@ struct KiosksView: View {
           Text("The link inside a kiosk's code. It starts with servicetimer://pair")
         }
       }
+      Section("Your account") {
+        LabeledContent {
+          Button(person == nil ? "Change…" : "Sign Out") { model.changeAccount() }
+        } label: {
+          Text(person?.name ?? "Local only")
+          Text(person?.organization ?? "Each kiosk asks for its own username and password.")
+        }
+      }
     }
     .formStyle(.grouped)
     .disabled(model.busy)
@@ -111,7 +146,7 @@ struct KiosksView: View {
     }
     .confirmationDialog("Forget this kiosk?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { kiosk in
       Button("Forget", role: .destructive) { model.forget(kiosk) }
-    } message: { Text("You need to match symbols and sign in again to control \($0.name).") }
+    } message: { Text("You need to sign in again to control \($0.name).") }
   }
 }
 
@@ -121,6 +156,7 @@ struct StepView: View {
   let step: RemoteModel.Step
   @State private var username = ""
   @State private var password = ""
+  @State private var usesKioskAccount = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -134,9 +170,20 @@ struct StepView: View {
           Button("They Differ", role: .cancel) { model.answer(step, matches: false) }.keyboardShortcut(.cancelAction)
           Button("They Match") { model.answer(step, matches: true) }.buttonStyle(.borderedProminent)
         }
-      case .signIn(let kiosk):
+      case .signIn(let kiosk, let planningCenter) where planningCenter && !usesKioskAccount:
         Text("Sign in to \(kiosk.name)").font(.title2.bold())
-        Text("Use the kiosk account, not your Planning Center account.").foregroundStyle(.secondary)
+        Text(model.busy ? "Continue in your browser." : "Use your Planning Center account. It must belong to this kiosk's church.").foregroundStyle(.secondary)
+        if let message = model.stepMessage { Text(message).foregroundStyle(.red) }
+        HStack {
+          Button("Use a Kiosk Account") { model.cancelBrowser(); usesKioskAccount = true }
+          Spacer()
+          Button("Cancel", role: .cancel) { model.cancelBrowser(); model.step = nil }.keyboardShortcut(.cancelAction)
+          Button("Sign In") { model.signInWithPlanningCenter(kiosk) }
+            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy)
+        }
+      case .signIn(let kiosk, _):
+        Text("Sign in to \(kiosk.name)").font(.title2.bold())
+        Text("Use a kiosk account, not your Planning Center account.").foregroundStyle(.secondary)
         TextField("Username", text: $username).textContentType(.username)
         SecureField("Password", text: $password).textContentType(.password)
         if let message = model.stepMessage { Text(message).foregroundStyle(.red) }
