@@ -43,7 +43,7 @@ test('first-run setup creates the admin account and logs in', async () => {
   const ctx = await startApp({});
   try {
     let r = await ctx.send('/api/auth/status', 'GET');
-    assert.deepEqual(r.body, { authenticated: false, setupRequired: true });
+    assert.deepEqual(r.body, { authenticated: false, planningCenter: false, setupRequired: true });
 
     r = await ctx.send('/api/auth/setup', 'POST', { username: 'admin', password: 'short' });
     assert.equal(r.status, 400, 'password too short');
@@ -67,7 +67,7 @@ test('login/logout round-trip with a session cookie', async () => {
   const ctx = await startApp({ admin: { username: 'admin', passwordHash: hash } });
   try {
     let r = await ctx.send('/api/auth/status', 'GET');
-    assert.deepEqual(r.body, { authenticated: false, setupRequired: false });
+    assert.deepEqual(r.body, { authenticated: false, planningCenter: false, setupRequired: false });
 
     r = await ctx.send('/api/auth/login', 'POST', { username: 'admin', password: 'wrong' });
     assert.equal(r.status, 401);

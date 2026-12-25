@@ -18,7 +18,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 
 const SESSION_COOKIE = 'kiosk_session';
-const sessions = new Map(); // token -> { username, role, scope, createdAt }
+const sessions = new Map(); // token -> { username, role, scope, person, createdAt }
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const ROLES = Object.freeze(['admin', 'operator', 'viewer']);
 
@@ -126,10 +126,10 @@ function sessionToken(req) {
   return parseCookies(req)[SESSION_COOKIE];
 }
 
-function createSession(username, { role = 'admin', scope = null } = {}) {
+function createSession(username, { role = 'admin', scope = null, person = null } = {}) {
   if (!ROLES.includes(role)) throw new TypeError('Unknown account role');
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { username, role, scope, createdAt: Date.now() });
+  sessions.set(token, { username, role, scope, person, createdAt: Date.now() });
   return token;
 }
 
@@ -145,8 +145,12 @@ function getSession(token, scope) {
 
 function revokeSessions(username, scope) {
   for (const [token, session] of sessions) {
-    if (session.username === username && session.scope === scope) sessions.delete(token);
+    if (session.username === username && session.scope === scope && !session.person) sessions.delete(token);
   }
+}
+// `person` is the Planning Center user id of someone who signed in with it.
+function revokePeople(scope) {
+  for (const [token, session] of sessions) if (session.person && session.scope === scope) sessions.delete(token);
 }
 
 
@@ -232,6 +236,7 @@ module.exports = {
   requestIsSecure,
   requireAuth,
   requireRole,
+  revokePeople,
   revokeSessions,
   sessionToken,
   setSessionCookie,

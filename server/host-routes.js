@@ -5,17 +5,20 @@
 // platform arrives through `host`:
 //
 //   accounts   admin(), operators(), save({ admin?, operators? }) (throws)
-//   sessions   current(req), issue(req, res, account), end(req, res), revoke(name)
+//   sessions   current(req), issue(req, res, account), end(req, res), revoke(name),
+//              revokePeople() ends every Planning Center session
 //   peer(req)  address used for login throttling; trusted(req) is this machine
 //   setup      createSetup() instance; credential() resolves an API credential
 //   services   list(), save(list) (throws)
 //   organization  get(), set(name)
+//   church     get(), set({ id, admins } or null); also given to createSetup()
+//   fingerprint()  base64 SHA-256 of the kiosk certificate, or null
 //   signal(req, res), newId(), onConnected()
 const pco = require('./pco');
 const auth = require('./auth');
 const { SetupError, validPassword } = require('./kiosk-setup');
 
-const publicAccount = ({ username, role }) => ({ username, role });
+const publicAccount = ({ username, role, person }) => ({ username, role, ...(person && { planningCenter: true }) });
 
 // Turn thrown setup and Planning Center errors into the same responses on
 // every host. Credentials and upstream bodies never reach the client.
@@ -58,6 +61,7 @@ function mountAuth(api, host) {
     const setupRequired = !accounts.admin();
     res.json({ authenticated: !!session, setupRequired,
       ...(setupRequired && !host.trusted(req) && { setupTokenRequired: true }),
+      planningCenter: !setupRequired && !!host.church.get(),
       ...(session && { account: publicAccount(session) }) });
   }));
 
@@ -82,6 +86,23 @@ function mountAuth(api, host) {
     if (!valid || current?.passwordHash !== account.passwordHash || current?.role !== account.role) {
       if (!host.trusted(req)) auth.recordLoginFailure(host.peer(req));
       return res.status(401).json({ error: 'Invalid username or password.' });
+    }
+    auth.clearLoginFailures(host.peer(req));
+    sessions.issue(req, res, account);
+    res.json({ ok: true, authenticated: true, account: publicAccount(account) });
+  }));
+
+  api.post('/api/auth/planning-center/start', guard(async (req, res) => {
+    if (throttled(req, res)) return;
+    res.json(await setup.memberStart(host.peer(req), host.fingerprint()));
+  }));
+  api.post('/api/auth/planning-center/finish', guard(async (req, res) => {
+    if (throttled(req, res)) return;
+    let account;
+    try { account = await setup.memberFinish(req.body); }
+    catch (error) {
+      if (!host.trusted(req) && [400, 403].includes(error.status)) auth.recordLoginFailure(host.peer(req));
+      throw error;
     }
     auth.clearLoginFailures(host.peer(req));
     sessions.issue(req, res, account);
@@ -147,10 +168,7 @@ function mountPlanningCenter(api, host) {
     return { ...current, organization: current.connected ? organization.get() || null : null,
       ...(host.legacyKey?.() && !current.connected && { configured: true, legacyKey: true }) };
   }
-  async function connected() {
-    let name = null;
-    try { name = await pco.organizationName({ apiKey: await setup.credential(), signal: AbortSignal.timeout(8000) }); }
-    catch { /* Some Services accounts cannot read the organization name. */ }
+  async function connected(name) {
     organization.set(name);
     host.onConnected?.();
     return status();
@@ -165,12 +183,13 @@ function mountPlanningCenter(api, host) {
   api.get('/api/pco/status', guard(async (req, res) => res.json(await status())));
   api.post('/api/pco/oauth/start', guard(async (req, res) => res.json(await setup.start(req.actor, { local: host.trusted(req) }))));
   api.post('/api/pco/oauth/finish', guard(async (req, res) => {
-    await setup.finish(req.actor, req.body);
-    res.json(await connected());
+    const { organization: name } = await setup.finish(req.actor, req.body);
+    res.json(await connected(name));
   }));
   const disconnect = guard(async (req, res) => {
     await setup.disconnect(req.actor);
     organization.set(null);
+    host.sessions.revokePeople();
     res.json(await status());
   });
   api.delete('/api/pco/oauth', disconnect);
@@ -207,7 +226,7 @@ function mountPlanningCenter(api, host) {
 
   return { status,
     // The kiosk computer's own browser callback.
-    async finishLocal(query) { await setup.finishLocal(query); return connected(); } };
+    async finishLocal(query) { return connected((await setup.finishLocal(query)).organization); } };
 }
 
 // unload(service, actor) takes the service off the screens first. It returns

@@ -205,10 +205,4 @@ async function listItems(plan, type, opts) {
     }));
 }
 
-async function organizationName(opts = {}) {
-  const payload = await pcoFetch('', opts);
-  const row = Array.isArray(payload.data) ? payload.data[0] : payload.data;
-  return typeof row?.attributes?.name === 'string' ? row.attributes.name.slice(0, 120) : null;
-}
-
-module.exports = { organizationName, listItems, PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };
+module.exports = { listItems, PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };

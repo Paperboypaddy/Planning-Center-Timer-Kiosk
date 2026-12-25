@@ -46,12 +46,12 @@ async function form(path, values) {
   return result;
 }
 
-function computerSetup({ configPath, admin, now = Date.now, tokens = {
+function computerSetup({ configPath, admin, church, now = Date.now, tokens = {
   exchange: values => form('token', values), refresh: values => form('token', values),
   revoke: values => form('revoke', values),
 } }) {
   const storage = credentialFile(configPath);
-  const setup = createSetup({ storage, admin, tokens, now,
+  const setup = createSetup({ storage, admin, church, tokens, now,
     randomToken: () => crypto.randomBytes(32).toString('base64url'),
     challenge: value => crypto.createHash('sha256').update(value).digest('base64url'),
     equal(a, b) {

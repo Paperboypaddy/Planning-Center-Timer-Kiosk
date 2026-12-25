@@ -3,11 +3,19 @@
 // Shared setup state for computer and native TV hosts. Platform adapters supply secure
 // randomness, credential storage and the HTTPS transport. Only the trusted
 // TV view calls setupQr; the LAN controller exposes the other operations.
+//
+// The first Planning Center connection ties the kiosk to that church. `church`
+// keeps { id, admins } for it. Afterwards anyone in the same church can sign in
+// with their own Planning Center account; everyone else is refused.
+const { readIdentity } = require('./identity');
+
 const CLIENT_ID = 'fffbf6568b9cac11b5d9dbc3fc725cef7c1fa1ba87768375da62c739728bf079';
 const CALLBACK = 'http://127.0.0.1:3001/api/pco/oauth/callback';
 const OAUTH_BASE = 'https://api.planningcenteronline.com/oauth';
 const SETUP_TTL = 3 * 60 * 1000;
 const SIGN_IN_TTL = 10 * 60 * 1000;
+const MEMBER_ATTEMPTS = 60;
+const MEMBER_ATTEMPTS_PER_PEER = 3;
 const REFRESH_WINDOW = 5 * 60 * 1000;
 const MAX_REFRESH_AGE = 90 * 24 * 60 * 60 * 1000;
 
@@ -37,11 +45,12 @@ function pairLocator(addresses, fingerprint, setupToken) {
   return `servicetimer://pair?${params.join('&')}`;
 }
 
-function createSetup({ now = Date.now, randomToken, challenge, equal, storage, tokens, admin }) {
+function createSetup({ now = Date.now, randomToken, challenge, equal, storage, tokens, admin, church }) {
   let setup;
   let pending;
   let claiming;
   let oauthOperation;
+  const members = new Map(); // state -> attempt, oldest first
 
   function setupQr(addresses, fingerprint) {
     if (admin.configured()) return null;
@@ -94,12 +103,28 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     pending = attempt;
     const codeChallenge = await challenge(verifier);
     if (pending !== attempt) throw new SetupError(409, 'This sign-in was replaced. Start again.');
+    return { url: await authorizeUrl('openid services', state, verifier, codeChallenge), expiresAt: attempt.expiresAt };
+  }
+
+  const nonceFor = verifier => challenge(`nonce.${verifier}`);
+  async function authorizeUrl(scope, state, verifier, codeChallenge) {
     const params = {
-      client_id: CLIENT_ID, redirect_uri: CALLBACK, response_type: 'code', scope: 'services',
-      state, code_challenge: codeChallenge, code_challenge_method: 'S256',
+      client_id: CLIENT_ID, redirect_uri: CALLBACK, response_type: 'code', scope,
+      state, nonce: await nonceFor(verifier), code_challenge: codeChallenge, code_challenge_method: 'S256',
     };
-    const url = Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
-    return { url: `${OAUTH_BASE}/authorize?${url}`, expiresAt: attempt.expiresAt };
+    return `${OAUTH_BASE}/authorize?` + Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+  }
+  async function redeem(code, verifier) {
+    const result = await tokens.exchange({ client_id: CLIENT_ID, grant_type: 'authorization_code',
+      redirect_uri: CALLBACK, code, code_verifier: verifier });
+    const person = typeof result?.id_token === 'string' &&
+      readIdentity(result.id_token, { clientId: CLIENT_ID, nonce: await nonceFor(verifier), now: now() });
+    return { result, person };
+  }
+  // A sign-in this kiosk does not keep must not stay valid either.
+  async function discard(result) {
+    const token = result?.refresh_token || result?.access_token;
+    if (token) try { await tokens.revoke({ client_id: CLIENT_ID, token }); } catch { /* It expires by itself. */ }
   }
 
   function record(result) {
@@ -130,13 +155,59 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     pending = undefined;
     oauthOperation = 'exchange';
     try {
-      const result = await tokens.exchange({ client_id: CLIENT_ID, grant_type: 'authorization_code',
-        redirect_uri: CALLBACK, code, code_verifier: attempt.verifier });
-      await storage.save(record(result));
-      return { connected: true };
+      const { result, person } = await redeem(code, attempt.verifier);
+      const saved = record(result);
+      const current = church.get();
+      if (!person || (current && current.id !== person.organizationId)) {
+        await discard(result);
+        throw person
+          ? new SetupError(409, 'This kiosk belongs to another church. Disconnect Planning Center first to change it.', 'other_church')
+          : new SetupError(502, 'Planning Center did not say who signed in. Try again.');
+      }
+      await storage.save(saved);
+      church.set({ id: person.organizationId, admins: [...new Set([...(current?.admins || []), person.id])].slice(-100) });
+      return { connected: true, organization: person.organizationName };
     } finally {
       oauthOperation = undefined;
     }
+  }
+
+  // Someone signs in to the kiosk itself with their Planning Center account.
+  // The state is made from `binding` and this kiosk's certificate. The app
+  // checks that, so another device cannot pass off this kiosk's sign-in as its own.
+  async function memberStart(peer, fingerprint) {
+    if (!church.get()) {
+      throw new SetupError(409, admin.configured()
+        ? 'An administrator must connect this kiosk to Planning Center first. Use a kiosk account for now.'
+        : 'Set up this kiosk first.', 'not_connected');
+    }
+    if (!fingerprint) throw new SetupError(503, 'The kiosk is starting. Try again in a moment.');
+    for (const [key, attempt] of members) if (now() >= attempt.expiresAt) members.delete(key);
+    const own = [...members].filter(([, attempt]) => attempt.peer === peer);
+    if (own.length >= MEMBER_ATTEMPTS_PER_PEER) members.delete(own[0][0]);
+    if (members.size >= MEMBER_ATTEMPTS) members.delete(members.keys().next().value);
+    const verifier = randomToken(), binding = randomToken();
+    const state = await challenge(`${binding}.${fingerprint}`);
+    const attempt = { verifier, peer, expiresAt: now() + SIGN_IN_TTL };
+    members.set(state, attempt);
+    return { url: await authorizeUrl('openid', state, verifier, await challenge(verifier)), binding, expiresAt: attempt.expiresAt };
+  }
+
+  async function memberFinish({ code, state } = {}) {
+    const attempt = typeof state === 'string' ? members.get(state) : undefined;
+    if (!attempt || now() >= attempt.expiresAt || typeof code !== 'string' || !code || code.length > 2048) {
+      throw new SetupError(400, 'This Planning Center sign-in has expired or is invalid. Start again.');
+    }
+    members.delete(state);
+    const { result, person } = await redeem(code, attempt.verifier);
+    await discard(result);
+    if (!person) throw new SetupError(502, 'Planning Center did not say who signed in. Try again.');
+    const current = church.get();
+    if (!current || current.id !== person.organizationId) {
+      throw new SetupError(403, 'This kiosk belongs to another church. Use a Planning Center account from that church, or a kiosk account.', 'other_church');
+    }
+    // View-only and other permissions will be decided here.
+    return { username: person.name, person: person.id, role: current.admins.includes(person.id) ? 'admin' : 'operator' };
   }
 
   let refreshPromise;
@@ -176,6 +247,8 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
         await tokens.revoke({ client_id: CLIENT_ID, token: saved.refreshToken });
         await storage.clear();
       }
+      church.set(null);
+      members.clear();
       return { connected: false };
     } finally {
       oauthOperation = undefined;
@@ -190,7 +263,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     return { configured: connected, connected, oauthSupported: true, signInRequired: !connected };
   }
 
-  return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, finishLocal, credential, disconnect, status };
+  return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, finishLocal, memberStart, memberFinish, credential, disconnect, status };
 }
 
 module.exports = { createSetup, pairLocator, SetupError, validPassword, CLIENT_ID, CALLBACK, OAUTH_BASE };

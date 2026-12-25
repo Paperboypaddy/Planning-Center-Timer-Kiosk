@@ -4,6 +4,7 @@
 // leaves this computer. Run it to work on the screens by hand:
 //   node tools/fixture-kiosk.js [port] [httpsPort]
 // The HTTPS port lets a TV or phone simulator connect as it would on a network.
+const crypto = require('node:crypto');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const https = require('node:https');
@@ -12,6 +13,7 @@ const path = require('node:path');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
 const { startMockPco } = require('../test/helpers/mock-pco');
+const { idToken } = require('../tv-host/qa-pco');
 
 async function startFixtureKiosk({ port = 0, httpsPort, hotspot = false } = {}) {
   if (httpsPort) process.env.KIOSK_PANEL_PORT = String(httpsPort);
@@ -27,7 +29,8 @@ async function startFixtureKiosk({ port = 0, httpsPort, hotspot = false } = {}) 
     piOptions: { enabled: hotspot }, cec: { isAvailable: () => false },
     wifi: { isAvailable: () => hotspot, nmcli: async () => ({ ok: true, out: 'wifi:disconnected:' }) },
     setupOptions: { tokens: {
-      exchange: () => ({ access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_in: 3600 }),
+      exchange: ({ code_verifier: verifier }) => ({ access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_in: 3600,
+        id_token: idToken(verifier, text => crypto.createHash('sha256').update(text).digest('base64url'), { organization_name: 'Example Church' }) }),
       refresh() { throw new Error('unexpected refresh'); }, revoke() {},
     } } });
   await pi.start();
