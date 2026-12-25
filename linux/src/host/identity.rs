@@ -1,7 +1,7 @@
 //! The kiosk's certificate. Phones and TVs pin it when they pair, so it is made
 //! once and never replaced.
 use super::{Result, storage::write_private};
-use aws_lc_rs::digest::{SHA256, digest};
+use ::aws_lc_rs::digest::{SHA256, digest};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use rustls::{
     NamedGroup, ServerConfig,

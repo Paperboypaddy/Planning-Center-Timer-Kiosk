@@ -168,10 +168,7 @@ impl Kiosk {
             self.app.set_accels_for_action(&format!("app.{name}"), &[keys]);
         }
         for signal in [2, 15] {
-            glib::unix_signal_add_local(signal, clone!(#[weak(rename_to = app)] self.app, #[upgrade_or] glib::ControlFlow::Break, move || {
-                app.quit();
-                glib::ControlFlow::Break
-            }));
+            glib_unix::unix_signal_add_local_once(signal, clone!(#[weak(rename_to = app)] self.app, move || app.quit()));
         }
         self.app.inhibit(Some(&self.window), gtk::ApplicationInhibitFlags::IDLE, Some("Showing the service timer"));
 

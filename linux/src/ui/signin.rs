@@ -1,7 +1,7 @@
 //! Signs in to Planning Center with a browser on this computer. docs/ACCOUNTS.md
 //! describes the exchange. The host keeps the PKCE verifier and the tokens; this
 //! only passes on the one-time code that the browser brings back.
-use gtk::{glib, prelude::*};
+use gtk::glib;
 use std::{
     cell::RefCell,
     fs,

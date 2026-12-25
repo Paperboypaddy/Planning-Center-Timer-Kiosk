@@ -153,7 +153,9 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
 
   function snapshot({ local }) {
     return displaySnapshot({ timer, setup, pairing, location: { addresses, fingerprint }, wifi: device?.screen() || null, setupRequired: !config.admin,
-      pcoConnected, organization: demo ? 'Demo auditorium' : config.organization, localSignIn: local && desktop, prompts: local });
+      pcoConnected, organization: demo ? 'Demo auditorium' : config.organization, localSignIn: local && desktop,
+      // TVs that follow a Linux kiosk may be its only screens, so they show the pairing symbols too.
+      prompts: local || !!linux });
   }
   function display(current) {
     addresses = current;
