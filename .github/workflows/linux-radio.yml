@@ -48,6 +48,8 @@ jobs:
           sudo install -m 0644 linux/data/kiosk.rules /etc/polkit-1/rules.d/49-service-timer.rules
           sudo install -m 0755 linux/target/debug/service-timer /usr/local/bin/service-timer
           printf '[main]\nautoconnect-retries-default=0\n' | sudo tee /etc/NetworkManager/conf.d/50-service-timer.conf
+          # Some runners have a kernel whose extra drivers are in another package.
+          modinfo hci_vhci mac80211_hwsim > /dev/null || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"
           sudo modprobe hci_vhci
           sudo modprobe mac80211_hwsim radios=3
           sudo systemctl restart polkit NetworkManager

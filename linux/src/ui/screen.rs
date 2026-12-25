@@ -277,8 +277,8 @@ mod imp {
             let room = f64::max(middle.1 - middle.0, 0.0);
             if !shown.codes.is_empty() {
                 let count = shown.codes.len() as f64;
-                let side = f64::min(if count > 1.0 { 30.0 * u } else { 44.0 * u }, room);
                 let between = 6.0 * u;
+                let side = (44.0 * u).min(room).min((full - between * (count - 1.0)) / count);
                 let mut left = center - (side * count + between * (count - 1.0)) / 2.0;
                 for text in &shown.codes {
                     self.code(snapshot, text, left, middle.0 + (room - side) / 2.0, side);
