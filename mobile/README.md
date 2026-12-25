@@ -23,7 +23,7 @@ Use the signed Play testing release on devices. Because its application ID match
 ## Test on the local network
 
 1. Start the matching kiosk branch with HTTPS and an accessible public certificate. Enable Avahi `_servicetimer._tcp` on port 443 for automatic discovery. On iOS grant Local Network permission when prompted.
-2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR**, create the administrator and sign in to Planning Center. A Pi with setup hotspot enabled may first need [Wi-Fi handover](../docs/SETUP.md).
+2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR** and create the administrator. Planning Center sign-in then opens by itself, followed by choosing a service. A Pi with setup hotspot enabled may first need [Wi-Fi handover](../docs/SETUP.md).
 3. For a configured kiosk choose a discovered device or enter its HTTPS address. Compare the five pairing symbols with the TV and sign in.
 4. Choose or import a Planning Center service. Confirm loading. Verify start/pause, reset, back/next, arbitrary item selection, ±1 minute, schedule following, display preferences, idle and TV identification.
 5. Test loss of Wi-Fi, background/resume, multiple phones, a changed kiosk IP and certificate replacement. Confirm that playback stays on the kiosk and a changed leaf requires a new pairing.
@@ -36,6 +36,12 @@ Use the signed Play testing release on devices. Because its application ID match
 Android uses NsdManager and Android Keystore-backed AES-GCM storage. iOS uses Bonjour and device-only Keychain storage. Both use a narrow Flutter platform bridge. Sessions never leave the device except as the intended HTTPS session cookie. Pairing verifies the server identity and does not perform authentication. Certificate rotation requires fresh verification.
 
 The app uses the existing `/api/pairing/start`, `/api/pairing/finish`, `/api/auth/*`, `/api/state`, `/api/timer`, `/api/pco/plans`, `/api/pco/import` and `/api/deselect` endpoints. It extrapolates the countdown using monotonic time and sends the current revision and item index with commands. It does not retry an unconfirmed mutation automatically.
+
+On first launch the app asks how to sign in: **Sign in with Planning Center** or **Continue local only**. **App preferences > Account** shows the choice and changes it. An install that already has kiosks stays local only until the person chooses. With a Planning Center account, opening a kiosk that belongs to a church signs in through the browser. The kiosk username and password always work too. If a session ends, the browser opens again only after a tap. The app keeps the person's name, their church and both ids in secure storage, and no Planning Center token. Signing out also removes the kiosk sessions that the account opened on this phone. The rules are in [Accounts and sign-in](../docs/ACCOUNTS.md).
+
+Scanning any kiosk's QR code starts the real Planning Center sign-in once the person has an administrator session on a kiosk that is not connected. It runs once for each scan. It does not run for operators, viewers, demo kiosks, connected kiosks or kiosks opened without a scan. After a cancel, **Sign in to Planning Center** stays on the main screen. A kiosk on its setup hotspot waits until it joins the venue Wi-Fi.
+
+The app does not register `servicetimer://pair` as a system link. A first-run code skips the symbol check and leads to a sign-in that is relayed to the kiosk it names, so it must come from the in-app scanner. A web page or another app could otherwise open such a link, and another app could claim the same scheme and receive the setup token.
 
 The automated suite uses fake controllers, plus loopback TLS tests with synthetic self-signed fixtures. The fixture keys are deliberately public test data and must never be used for a kiosk.
 
@@ -57,6 +63,8 @@ Stop the synthetic kiosk with Ctrl-C when finished. The fixture creates an admin
 To exercise migration on a disposable Android emulator, install a debug Service Timer APK first and run `python3 tool/seed_legacy_test.py <emulator-id>`. With the synthetic kiosk running and `adb reverse` configured, run `flutter test integration_test/simulator_test.dart -d <emulator-id> --dart-define=VERIFY_LEGACY_MIGRATION=true`. The seed uses only synthetic values and refuses to overwrite an existing nonempty Java store. The Flutter integration runner may uninstall its test app during teardown.
 
 For release compilation without publishing, run `flutter build appbundle --release` and `flutter build ios --release --no-codesign`. Use the normal Flutter build commands so the Android generated plugin registry is regenerated for each build mode. Physical-device installation requires the owner's signing setup.
+
+The [Mobile workflow](../.github/workflows/mobile.yml) runs the analyzer and tests, builds the phone, Wear OS, Android TV and unsigned iOS apps, and opens the debug TV app on an Android TV emulator. `tool/tv_screens.js` walks that app through setup, sign-in, ready, timer and external-kiosk screens. Download the `tv-screens` and `android-apps` artifacts from the workflow run.
 
 ## Operator tools (v0.6.0)
 

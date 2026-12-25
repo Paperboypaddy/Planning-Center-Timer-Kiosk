@@ -16,6 +16,11 @@ abstract interface class DevicePlatform {
   Future<List<SavedKiosk>> load();
   Future<void> save(List<SavedKiosk> kiosks);
   Future<void> recover(List<SavedKiosk> kiosks);
+
+  /// Who uses this app: null until the person chooses, empty for local only,
+  /// otherwise their Planning Center name and church.
+  Future<Json?> loadAccount();
+  Future<void> saveAccount(Json account);
   Future<void> keepAwake(bool enabled);
 }
 
@@ -55,6 +60,17 @@ class NativeDevicePlatform implements DevicePlatform {
     return recovered;
   }
 
+  @override
+  Future<Json?> loadAccount() async {
+    final raw = await _methods.invokeMethod<String>('loadAccount');
+    return raw == null
+        ? null
+        : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  }
+
+  @override
+  Future<void> saveAccount(Json account) =>
+      _methods.invokeMethod<void>('saveAccount', jsonEncode(account));
   @override
   Future<void> recover(List<SavedKiosk> kiosks) => _methods.invokeMethod<void>(
     'recover',

@@ -1,10 +1,19 @@
 package com.paperboypaddy.servicetimer.tv;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.text.Layout;
+import android.text.TextUtils;
+import android.util.TypedValue;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Bundle;
@@ -15,29 +24,33 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+import com.google.zxing.qrcode.encoder.ByteMatrix;
+import com.google.zxing.qrcode.encoder.Encoder;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
+/** Draws the kiosk screen that server/display-view.js describes. public/kiosk.css is the reference look. */
 public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final int background = Color.rgb(10, 16, 27), white = Color.rgb(246, 248, 251),
-                      mint = Color.rgb(97, 231, 191), muted = Color.rgb(159, 180, 202);
     private Connection connection;
     private JSONObject snapshot;
     private long received, generation;
     private boolean active, busy;
-    private TextView plan, clock, title, mode, cue, next, status, symbols;
-    private ImageView qr;
+    private float unit;
+    private TextView eyebrow, title, clock, message, cue, next, symbolsLabel, symbols, detail, status;
+    private ImageView largeCode, smallCode;
     private LinearLayout root;
     private FrameLayout frame;
     private Button settingsButton;
     private boolean settingsOpen, hostMode;
-    private String hostQr;
     private EditText address, pin, code;
     private NsdManager nsd;
     private NsdManager.DiscoveryListener discovery;
@@ -75,25 +88,49 @@ public class MainActivity extends Activity {
         io.shutdownNow();
         super.onDestroy();
     }
-    private int dp(float n) {
-        return Math.round(n * getResources().getDisplayMetrics().density);
+    // Sizes follow the screen like the --u unit in kiosk.css, so 720p, 1080p and 4K look alike.
+    private int px(float units) {
+        return Math.round(units * unit);
     }
-    private TextView label(String value, float size, int color) {
+    private TextView label(String value, float size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(value);
-        t.setTextSize(size);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
         t.setTextColor(color);
+        t.setTypeface(bold ? Typeface.create("sans-serif", Typeface.BOLD)
+                           : Typeface.create("sans-serif-medium", Typeface.NORMAL));
         t.setGravity(Gravity.CENTER);
+        t.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
         return t;
     }
+    private GradientDrawable shape(int fill, float radius, int stroke, float strokeWidth) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(px(radius));
+        if (strokeWidth > 0)
+            shape.setStroke(px(strokeWidth), stroke);
+        return shape;
+    }
+    private StateListDrawable focusable(int fill, float radius, int stroke) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] {android.R.attr.state_focused}, shape(fill, radius, KioskColors.ACCENT, .6f));
+        states.addState(new int[0], shape(fill, radius, stroke, .2f));
+        return states;
+    }
     private void base() {
+        android.util.DisplayMetrics display = getResources().getDisplayMetrics();
+        unit = Math.min(display.heightPixels * .01f, display.widthPixels * .005625f);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(dp(36), dp(24), dp(36), dp(24));
-        root.setBackgroundColor(background);
+        // Five percent on every side keeps text inside the TV-safe area.
+        root.setPadding(px(9), px(5), px(9), px(5));
+        root.setBackgroundColor(KioskColors.BACKGROUND);
         frame = new FrameLayout(this);
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        // The keyboard from the setup form would otherwise stay over the kiosk.
+        ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE))
+            .hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
         setContentView(frame);
         settingsButton = null;
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -101,26 +138,55 @@ public class MainActivity extends Activity {
             | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
     private void add(View v) {
-        root.addView(v, new LinearLayout.LayoutParams(-1, -2));
+        add(v, -2, 0);
+    }
+    private void add(View v, int height, float weight) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, height, weight);
+        if (root.getChildCount() > 0)
+            params.topMargin = px(1.7f);
+        root.addView(v, params);
     }
     private EditText input(String hint) {
         EditText e = new EditText(this);
         e.setHint(hint);
         e.setSingleLine(true);
-        e.setTextSize(17);
-        e.setTextColor(white);
-        e.setHintTextColor(muted);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(3));
+        e.setTextColor(KioskColors.TEXT);
+        e.setHintTextColor(KioskColors.MUTED);
+        e.setBackground(focusable(KioskColors.SURFACE, 1.2f, KioskColors.STROKE));
+        e.setPadding(px(2.4f), px(1.6f), px(2.4f), px(1.6f));
         e.setInputType(android.text.InputType.TYPE_CLASS_TEXT
             | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         return e;
     }
-    private Button button(String label, View.OnClickListener action) {
+    private Button button(String label, boolean primary, View.OnClickListener action) {
         Button b = new Button(this);
+        int fill = primary ? KioskColors.TEXT : KioskColors.SURFACE_RAISED;
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextSize(16);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(2.5f));
+        b.setTextColor(primary ? KioskColors.BACKGROUND : KioskColors.TEXT);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setBackground(focusable(fill, 10, fill));
+        b.setStateListAnimator(null);
+        b.setMinimumHeight(0);
+        b.setMinHeight(0);
+        b.setMinimumWidth(0);
+        b.setMinWidth(0);
+        b.setPadding(px(3.8f), px(1.9f), px(3.8f), px(1.9f));
         b.setOnClickListener(action);
         return b;
+    }
+    private LinearLayout row(View... views) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        // A divider, unlike a margin, takes no room beside a hidden view.
+        GradientDrawable gap = new GradientDrawable();
+        gap.setSize(px(2), 1);
+        row.setDividerDrawable(gap);
+        row.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        for (View view : views) row.addView(view, new LinearLayout.LayoutParams(-2, -2));
+        return row;
     }
     private void startLocalHost() {
         hostMode = true;
@@ -128,7 +194,6 @@ public class MainActivity extends Activity {
         busy = false;
         connection = null;
         snapshot = null;
-        hostQr = null;
         screen();
         android.content.Intent hostIntent = new android.content.Intent(this, HostService.class);
         if (BuildConfig.DEBUG && getIntent().getBooleanExtra("qaSyntheticPco", false)) hostIntent.putExtra("qaSyntheticPco", true);
@@ -144,23 +209,20 @@ public class MainActivity extends Activity {
         connection = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         base();
-        add(label("Connect your TV", 32, white));
+        add(label("Connect your TV", 6, KioskColors.TEXT, true));
         add(label("In the kiosk control panel, open Native TV displays and generate a setup code.",
-            16, muted));
+            3, KioskColors.MUTED, false));
         address = input("HTTPS server address");
         pin = input("Server fingerprint (64 characters)");
         code = input("One-time setup code");
         add(address);
         add(pin);
         add(code);
-        status = label(message, 15, mint);
+        status = label(message, 3, KioskColors.ACCENT, false);
         add(status);
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER);
-        actions.addView(button("Find servers", v -> discover()));
-        actions.addView(button("Connect", v -> enroll()));
-        actions.addView(button("Use TV as kiosk", v -> startLocalHost()));
-        add(actions);
+        add(row(button("Find servers", false, v -> discover()),
+            button("Connect", true, v -> enroll()),
+            button("Use TV as kiosk", false, v -> startLocalHost())));
         address.requestFocus();
     }
     private void discover() {
@@ -258,38 +320,63 @@ public class MainActivity extends Activity {
     }
     private void screen() {
         base();
-        plan = label("SERVICE TIMER", 22, muted);
-        title = label("Waiting for service", 32, white);
-        clock = label("--:--", 100, mint);
+        eyebrow = label("Service Timer", 3, KioskColors.MUTED, false);
+        eyebrow.setSingleLine(true);
+        eyebrow.setEllipsize(TextUtils.TruncateAt.END);
+        title = label("", 6, KioskColors.TEXT, true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        clock = label("--:--", 26, KioskColors.STROKE, true);
         clock.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        mode = label("", 17, muted);
-        cue = label("", 27, mint);
-        next = label("", 21, white);
-        status = label("Connecting…", 16, muted);
-        symbols = label("", 30, white);
-        qr = new ImageView(this);
-        qr.setVisibility(View.GONE);
-        symbols.setVisibility(View.GONE);
-        add(plan);
+        clock.setLetterSpacing(-.04f);
+        clock.setIncludeFontPadding(false);
+        clock.setMaxLines(1);
+        message = label("", 3.3f, KioskColors.MUTED, false);
+        cue = label("", 4.2f, KioskColors.ACCENT, true);
+        cue.setMaxLines(3);
+        cue.setEllipsize(TextUtils.TruncateAt.END);
+        next = label("", 3.2f, KioskColors.TEXT, false);
+        next.setSingleLine(true);
+        next.setEllipsize(TextUtils.TruncateAt.END);
+        symbolsLabel = label("Match on your phone", 3, KioskColors.TEXT, false);
+        symbols = label("", 5, KioskColors.TEXT, false);
+        detail = label(hostMode ? "Starting…" : "Connecting…", 2.3f, KioskColors.MUTED, false);
+        largeCode = codeView();
+        smallCode = codeView();
+
+        FrameLayout stage = new FrameLayout(this);
+        stage.addView(clock, new FrameLayout.LayoutParams(-1, -1));
+        stage.addView(largeCode, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        LinearLayout footer = row(symbolsLabel, symbols, smallCode, detail);
+        footer.setMinimumHeight(px(5));
+
+        add(eyebrow);
         add(title);
-        root.addView(clock, new LinearLayout.LayoutParams(-1, 0, 1));
-        add(mode);
+        add(stage, 0, 1);
+        add(message);
         add(cue);
         add(next);
-        LinearLayout foot = new LinearLayout(this);
-        foot.setGravity(Gravity.CENTER);
-        foot.addView(symbols);
-        foot.addView(qr, new LinearLayout.LayoutParams(dp(94), dp(94)));
-        add(foot);
-        add(status);
+        add(footer);
+        for (View view : new View[] {title, clock, message, cue, next, symbolsLabel, symbols})
+            view.setVisibility(View.GONE);
         root.setFocusableInTouchMode(true);
         root.requestFocus();
-        settingsButton = button("Settings", v -> openSettings());
+        settingsButton = button("Settings", true, v -> openSettings());
         FrameLayout.LayoutParams corner =
             new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-        corner.setMargins(dp(24), dp(24), dp(38), dp(36));
+        corner.setMargins(0, 0, px(9), px(5));
         frame.addView(settingsButton, corner);
         settingsButton.setVisibility(View.GONE);
+    }
+    private ImageView codeView() {
+        ImageView view = new ImageView(this);
+        view.setBackground(shape(Color.WHITE, 1.4f, 0, 0));
+        view.setClipToOutline(true);
+        // Keeps the code square when the space is smaller than the code.
+        view.setAdjustViewBounds(true);
+        view.setContentDescription("Scan in Service Timer");
+        view.setVisibility(View.GONE);
+        return view;
     }
     private final Runnable hideSettings = () -> {
         if (settingsButton != null) {
@@ -324,31 +411,46 @@ public class MainActivity extends Activity {
     private void openSettings() {
         handler.removeCallbacks(hideSettings);
         hideSettings.run();
-        settingsOpen = true;
-        if (hostMode) {
-            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                .setTitle("Kiosk settings")
-                .setMessage("This TV hosts Service Timer on your local network. Use the phone app to manage your service.")
-                .setNegativeButton("Return", null)
-                .setPositiveButton("Connect external kiosk", (d, w) -> setup(""))
-                .create();
-            dialog.setOnDismissListener(d -> settingsOpen = false);
-            dialog.show();
-            return;
-        }
-        android.app.AlertDialog dialog =
-            new android.app.AlertDialog.Builder(this)
-                .setTitle("Display settings")
-                .setMessage("This TV is paired to " + connection.address)
-                .setNegativeButton("Return", null)
-                .setPositiveButton("Forget display",
-                    (d, which) -> {
-                        Connection.forget(this);
-                        setup("Display disconnected.");
-                    })
-                .create();
+        if (hostMode)
+            sheet("Kiosk settings",
+                "This TV hosts Service Timer on your local network. Use the phone app to manage your service.",
+                "Connect external kiosk", () -> setup(""));
+        else
+            sheet("Display settings", "This TV is paired to " + connection.address, "Forget display", () -> {
+                Connection.forget(this);
+                setup("Display disconnected.");
+            });
+    }
+    private void sheet(String heading, String text, String action, Runnable run) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(px(4), px(4), px(4), px(4));
+        panel.setBackground(shape(KioskColors.SURFACE, 2.6f, KioskColors.STROKE, .1f));
+        TextView title = label(heading, 4, KioskColors.TEXT, true);
+        TextView body = label(text, 2.5f, KioskColors.MUTED, false);
+        title.setGravity(Gravity.START);
+        body.setGravity(Gravity.START);
+        body.setPadding(0, px(1.2f), 0, px(3));
+        // Return has the focus, so a second press never leaves this kiosk by accident.
+        Button back = button("Return", true, v -> dialog.dismiss());
+        LinearLayout actions = row(button(action, false, v -> {
+            dialog.dismiss();
+            run.run();
+        }), back);
+        actions.setGravity(Gravity.START);
+        panel.addView(title);
+        panel.addView(body);
+        panel.addView(actions);
+        dialog.setContentView(panel);
+        dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        dialog.getWindow().setDimAmount(.72f);
+        dialog.getWindow().setLayout(px(76), -2);
         dialog.setOnDismissListener(d -> settingsOpen = false);
+        settingsOpen = true;
         dialog.show();
+        back.requestFocus();
     }
     private final Runnable poller = new Runnable() {
         public void run() {
@@ -368,6 +470,8 @@ public class MainActivity extends Activity {
             try {
                 long sent = SystemClock.elapsedRealtime();
                 JSONObject result = local ? HostRuntime.display() : current.request("snapshot", null);
+                if (result.optJSONObject("view") == null)
+                    result.put("view", legacyView(result));
                 long stamp = sent + (SystemClock.elapsedRealtime() - sent) / 2;
                 runOnUiThread(() -> {
                     if (attempt != generation || !active)
@@ -385,8 +489,8 @@ public class MainActivity extends Activity {
                     if (e instanceof Connection.Unauthorized) {
                         Connection.forget(this);
                         setup("Display access expired or was revoked.");
-                    } else if (status != null)
-                        status.setText("Reconnecting…");
+                    } else if (snapshot == null)
+                        detail.setText(local ? "Starting…" : "Reconnecting…");
                 });
             }
         });
@@ -404,113 +508,124 @@ public class MainActivity extends Activity {
         if (snapshot == null || clock == null)
             return;
         long age = Math.max(0, SystemClock.elapsedRealtime() - received);
-        if (age > 10000 && !hostMode) {
-            clock.setText("--:--");
-            title.setText("Connection lost");
-            cue.setText("");
-            next.setText("");
-            mode.setText("");
-            symbols.setVisibility(View.GONE);
-            qr.setVisibility(View.GONE);
-            status.setText("Reconnecting to kiosk…");
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            return;
-        }
-        status.setText(age > 2500 ? (hostMode ? "Local update delayed · " : "Reconnecting · Last update ") + (age / 1000) + "s ago"
-                                  : snapshot.optString("display", "Connected"));
-        boolean loaded = snapshot.optBoolean("active"), running = !snapshot.isNull("deadline"),
-                held = snapshot.optBoolean("hold");
-        if (loaded || hostMode)
+        JSONObject view = snapshot.optJSONObject("view");
+        boolean lost = age > 10000 && !hostMode;
+        boolean timing = !lost && "timer".equals(view.optString("screen"));
+        boolean running = !snapshot.isNull("deadline");
+        long remaining = !timing ? 0
+            : running        ? snapshot.optLong("deadline") - snapshot.optLong("now") - age
+                             : snapshot.optLong("remaining");
+        boolean over = timing && remaining < 0;
+        boolean danger = timing && (over || snapshot.optBoolean("hold"));
+        boolean warning = timing && remaining <= snapshot.optLong("warning", 60) * 1000;
+        if (!lost && (timing || hostMode))
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        plan.setText(snapshot.optString("name", "SERVICE TIMER"));
-        title.setText(snapshot.optString("title", "Waiting for service"));
-        long remaining = running ? snapshot.optLong("deadline") - snapshot.optLong("now") - age
-                                 : snapshot.optLong("remaining");
-        long seconds = (long) Math.ceil(remaining / 1000.0);
-        long n = Math.abs(seconds);
-        String value = (seconds < 0 ? "+" : "")
+
+        show(eyebrow, lost ? "Service Timer" : view.optString("eyebrow"));
+        show(title, lost ? "Connection lost" : view.optString("title"));
+        String overtime = over ? view.optString("overtime") : "";
+        show(message, lost ? "Reconnecting to kiosk…" : overtime.isEmpty() ? view.optString("message") : overtime);
+        message.setTextColor(danger ? KioskColors.DANGER : KioskColors.MUTED);
+        show(cue, lost ? "" : view.optString("cue"));
+        show(next, lost ? "" : view.optString("next"));
+        show(detail, lost ? ""
+                : age > 2500 ? (hostMode ? "Local update delayed · " : "Reconnecting · ") + age / 1000 + "s ago"
+                             : view.optString("detail"));
+
+        String value = timing ? countdown(remaining)
+            : lost || "ready".equals(view.optString("screen")) ? "--:--" : "";
+        if (!value.contentEquals(clock.getText()))
+            // Long countdowns start smaller, and any countdown shrinks when cues need the room.
+            clock.setAutoSizeTextTypeUniformWithConfiguration(
+                px(8), px(value.length() > 6 ? 21 : 26), 2, TypedValue.COMPLEX_UNIT_PX);
+        show(clock, value);
+        clock.setTextColor(danger ? KioskColors.DANGER : warning ? KioskColors.WARNING
+                : timing ? KioskColors.ACCENT : KioskColors.STROKE);
+
+        String size = lost ? "" : view.optString("qr"), source = size.isEmpty() ? "" : codeSource(age);
+        showCode(largeCode, 44, "large".equals(size) ? source : "");
+        showCode(smallCode, 14, "small".equals(size) ? source : "");
+        JSONObject pairing = snapshot.optJSONObject("pairing");
+        String emojis = hostMode ? string(snapshot, "symbols") : pairing == null ? "" : string(pairing, "emojis");
+        long ttl = hostMode ? snapshot.optLong("symbolsTtl") : pairing == null ? 0 : pairing.optLong("ttl");
+        show(symbols, !lost && ttl > age ? emojis : "");
+        symbolsLabel.setVisibility(symbols.getVisibility());
+    }
+    private static void show(TextView view, String text) {
+        // Setting unchanged text would lay the screen out again on every tick.
+        if (!text.contentEquals(view.getText()))
+            view.setText(text);
+        view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+    private static String string(JSONObject data, String key) {
+        return data.isNull(key) ? "" : data.optString(key);
+    }
+    private static String countdown(long remaining) {
+        long seconds = (long) Math.ceil(remaining / 1000.0), n = Math.abs(seconds);
+        return (seconds < 0 ? "+" : "")
             + (n >= 3600 ? String.format(Locale.ROOT, "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60)
                          : String.format(Locale.ROOT, "%02d:%02d", n / 60, n % 60));
-        clock.setText(loaded ? value : "--:--");
-        clock.setTextColor(held || remaining < 0 ? Color.rgb(255, 117, 120)
-                : loaded && remaining <= snapshot.optLong("warning", 60) * 1000
-                ? Color.rgb(255, 208, 109)
-                : mint);
-        mode.setText(loaded ? (held                   ? "EMERGENCY HOLD · STAND BY"
-                                      : !running      ? "PAUSED"
-                                      : remaining < 0 ? "OVERTIME"
-                                                      : snapshot.optString("mode"))
-                            : "Select a service on your phone");
-        cue.setText(snapshot.isNull("cue") ? "" : snapshot.optString("cue"));
-        next.setText(snapshot.isNull("next") ? "" : "Next · " + snapshot.optString("next"));
-        if (hostMode) {
-            renderHostSetup(loaded);
-            return;
-        }
-        JSONObject pairing = snapshot.optJSONObject("pairing");
-        boolean showSymbols =
-            pairing != null && pairing.optLong("ttl") > age && pairing.has("emojis");
-        symbols.setVisibility(showSymbols ? View.VISIBLE : View.GONE);
-        if (showSymbols)
-            symbols.setText("Match on phone  " + pairing.optString("emojis"));
-        JSONObject qrData = snapshot.optJSONObject("qr");
-        boolean showQr = qrData != null && qrData.optLong("ttl") > age;
-        qr.setVisibility(showQr ? View.VISIBLE : View.GONE);
-        if (showQr && qr.getTag() != qrData) {
-            qr.setTag(qrData);
-            displayQr(qrData.optJSONArray("rows"));
-        }
     }
-    private void renderHostSetup(boolean loaded) {
-        boolean setup = snapshot.optBoolean("setupRequired");
-        String locator = snapshot.isNull("locator") ? "" : snapshot.optString("locator", "");
-        String pairing = snapshot.isNull("symbols") ? "" : snapshot.optString("symbols", "");
-        symbols.setVisibility(pairing.isEmpty() ? View.GONE : View.VISIBLE);
-        symbols.setText("Match on phone  " + pairing);
-        qr.setVisibility(locator.isEmpty() ? View.GONE : View.VISIBLE);
-        qr.getLayoutParams().width = dp(setup ? 210 : 94);
-        qr.getLayoutParams().height = dp(setup ? 210 : 94);
-        qr.requestLayout();
-        if (!locator.isEmpty() && !locator.equals(hostQr)) {
-            try {
-                com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter()
-                    .encode(locator, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512);
-                Bitmap bitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888);
-                int[] pixels = new int[512 * 512];
-                for (int y=0;y<512;y++) for(int x=0;x<512;x++) pixels[y*512+x] = matrix.get(x,y) ? Color.BLACK : Color.WHITE;
-                bitmap.setPixels(pixels,0,512,0,0,512,512);
-                qr.setImageBitmap(bitmap); hostQr = locator;
-            } catch (Exception ignored) { qr.setVisibility(View.GONE); }
-        }
-        clock.setVisibility(setup ? View.GONE : View.VISIBLE);
-        if (setup) {
-            title.setText(locator.isEmpty() ? "Connect this TV to Wi-Fi" : "Scan with Service Timer");
-            mode.setText("Open the phone app and choose Scan kiosk QR");
-            status.setText("Get Service Timer on the App Store or Google Play");
-        } else if (!loaded) {
-            title.setText("Ready for service");
-            mode.setText(snapshot.optBoolean("pcoConnected") ? "Choose a service on your phone" : "Sign in to Planning Center on your phone");
-            status.setText(snapshot.optBoolean("pcoConnected") ? snapshot.optString("organization", "Planning Center") + " · Connected" : "Local TV kiosk · connected");
-        }
+    /** The same screen for an external kiosk that predates the shared view. */
+    private static JSONObject legacyView(JSONObject s) throws JSONException {
+        JSONObject view = new JSONObject().put("qr", "small");
+        if (!s.optBoolean("active"))
+            return view.put("screen", "ready").put("eyebrow", "Service Timer")
+                .put("title", "Ready for service").put("message", "Choose a service on your phone");
+        boolean held = s.optBoolean("hold"), paused = s.isNull("deadline");
+        String next = string(s, "next");
+        return view.put("screen", "timer").put("eyebrow", string(s, "name")).put("title", string(s, "title"))
+            .put("message", held ? "Emergency hold · Stand by" : paused ? "Paused" : string(s, "mode"))
+            .put("overtime", held || paused ? "" : "Overtime").put("cue", string(s, "cue"))
+            .put("next", next.isEmpty() ? "" : "Next · " + next);
     }
-    private void displayQr(JSONArray rows) {
-        if (rows == null || rows.length() < 21 || rows.length() > 177)
-            return;
-        int size = rows.length(), scale = 4, width = (size + 8) * scale;
-        Bitmap image = Bitmap.createBitmap(width, width, Bitmap.Config.ARGB_8888);
-        image.eraseColor(Color.WHITE);
-        for (int y = 0; y < size; y++) {
-            String row = rows.optString(y);
-            if (row.length() != size)
-                return;
-            for (int x = 0; x < size; x++)
-                if (row.charAt(x) == '1')
-                    for (int dy = 0; dy < scale; dy++)
-                        for (int dx = 0; dx < scale; dx++)
-                            image.setPixel((x + 4) * scale + dx, (y + 4) * scale + dy, Color.BLACK);
+
+    // This TV's own code is text to encode. An external kiosk sends finished rows of 0 and 1.
+    private String codeSource(long age) {
+        if (hostMode)
+            return string(snapshot, "locator");
+        JSONObject data = snapshot.optJSONObject("qr");
+        JSONArray rows = data == null || data.optLong("ttl") <= age ? null : data.optJSONArray("rows");
+        if (rows == null)
+            return "";
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < rows.length(); i++) text.append(i == 0 ? "" : "\n").append(rows.optString(i));
+        return text.toString();
+    }
+    private void showCode(ImageView view, float size, String source) {
+        if (!source.isEmpty() && !source.equals(view.getTag())) {
+            view.setTag(source);
+            view.setImageBitmap(draw(source, px(size)));
         }
-        qr.setImageBitmap(image);
+        view.setVisibility(source.isEmpty() || view.getDrawable() == null ? View.GONE : View.VISIBLE);
+    }
+    private Bitmap draw(String source, int side) {
+        try {
+            String[] rows = source.split("\n");
+            ByteMatrix code = hostMode ? Encoder.encode(source, ErrorCorrectionLevel.M).getMatrix() : null;
+            int count = code == null ? rows.length : code.getWidth();
+            if (count < 21 || count > 177)
+                return null;
+            // Whole pixels per module and a four-module quiet zone keep the code easy to scan.
+            int cell = Math.max(1, Math.round(side / (count + 8f))), start = cell * 4;
+            side = cell * (count + 8);
+            Bitmap image = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(image);
+            canvas.drawColor(Color.WHITE);
+            Paint black = new Paint();
+            for (int y = 0; y < count; y++) {
+                if (code == null && rows[y].length() != count)
+                    return null;
+                for (int x = 0; x < count; x++)
+                    if (code == null ? rows[y].charAt(x) == '1' : code.get(x, y) == 1)
+                        canvas.drawRect(start + x * cell, start + y * cell,
+                            start + (x + 1) * cell, start + (y + 1) * cell, black);
+            }
+            return image;
+        } catch (Exception error) {
+            return null;
+        }
     }
 }

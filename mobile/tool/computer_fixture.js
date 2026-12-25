@@ -2,15 +2,25 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const crypto = require('node:crypto');
 const https = require('node:https');
-const { once, EventEmitter } = require('node:events');
+const { once } = require('node:events');
 const { createApp } = require('../../server/app');
 const { loadConfig } = require('../../server/config');
 const { startMockPco } = require('../../test/helpers/mock-pco');
+const { idToken } = require('../../tv-host/qa-pco');
+
+const sha = text => crypto.createHash('sha256').update(text).digest('base64url');
+// Who signs in with each synthetic code. The first one connects the kiosk.
+const people = {
+  'synthetic-code': {},
+  'member-code': { sub: '502', name: 'Robin Example' },
+  'stranger-code': { sub: '503', organization_id: 78 },
+};
 
 function tvAdapter(dir, cert) {
   const { tvFixture } = require('../../test/helpers/tv-fixture');
-  const runtime = tvFixture(dir, new (require('node:crypto').X509Certificate)(cert).raw).boot();
+  const runtime = tvFixture(dir, new crypto.X509Certificate(cert).raw).boot();
   const app = require('express')();
   app.use(require('express').json());
   app.use(async (req, res) => {
@@ -22,7 +32,7 @@ function tvAdapter(dir, cert) {
     } catch { res.sendStatus(500); }
   });
   const screen = require('express')();
-  screen.get('/api/pairing/qr', (_, res) =>
+  screen.get('/api/display', (_, res) =>
     res.json(JSON.parse(runtime.serviceTimerDisplay(JSON.stringify(['https://tv.local:8443'])))));
   return { app, screen };
 }
@@ -37,7 +47,6 @@ async function run() {
   process.env.KIOSK_CERT = fixture('cert');
   const hotspot = process.argv.includes("--hotspot");
   const { app, pi } = createApp({ configPath, config: loadConfig(configPath),
-    kiosk: Object.assign(new EventEmitter(), { connected: true, navigate: async () => {} }),
     piOptions: { enabled: hotspot, delay: fn => setImmediate(fn) },
     wifi: {
       isAvailable: () => hotspot,
@@ -47,8 +56,9 @@ async function run() {
       }),
     }, cec: { isAvailable: () => false },
     setupOptions: { tokens: {
-      exchange: values => values.code === 'synthetic-code' ? {
+      exchange: ({ code, code_verifier: verifier }) => people[code] ? {
         access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_in: 3600,
+        id_token: idToken(verifier, sha, people[code]),
       } : null,
       revoke() {},
     } },

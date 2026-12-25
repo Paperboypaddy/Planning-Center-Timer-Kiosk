@@ -317,6 +317,7 @@ class _PreferencesState extends State<_Preferences> {
           icon: Icons.dashboard_outlined,
           onTap: () => _productionHub(context, c),
         ),
+        if (!c.demoMode) ...[section('Account'), _Account(c)],
         section('Timer controls'),
         toggle(
           'Observer mode',
@@ -434,4 +435,78 @@ class _PreferencesState extends State<_Preferences> {
       ],
     );
   }
+}
+
+/// Who uses this app, and the way to change it.
+class _Account extends StatelessWidget {
+  const _Account(this.c);
+  final app.TimerController c;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: c,
+    builder: (context, _) {
+      final person = c.person;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            leading: Icon(
+              person == null
+                  ? Icons.phonelink_lock_rounded
+                  : Icons.person_outline_rounded,
+              color: context.accent,
+            ),
+            title: Text(
+              person?.name ?? context.tr('Local only'),
+              style: _type(16, weight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              person == null
+                  ? context.tr(
+                      'Each kiosk asks for its own username and password.',
+                    )
+                  : person.organizationName ??
+                        context.tr('Signed in with Planning Center'),
+              style: _type(14, color: context.muted),
+            ),
+          ),
+          if (c.message != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  context.tr(c.message!),
+                  style: _type(14, color: context.amber),
+                ),
+              ),
+            ),
+          if (person == null)
+            _Option(
+              title: context.tr('Sign in with Planning Center'),
+              icon: Icons.login_rounded,
+              onTap: c.busy ? null : c.signInToApp,
+            )
+          else
+            _Option(
+              title: context.tr('Sign out and use local only'),
+              icon: Icons.logout_rounded,
+              onTap: c.busy
+                  ? null
+                  : () async {
+                      if (await _confirm(
+                        context,
+                        'Sign out of Planning Center?',
+                        'Kiosks that you opened with this account will ask you to sign in again.',
+                        action: 'Sign out',
+                      )) {
+                        await c.continueLocal();
+                      }
+                    },
+            ),
+        ],
+      );
+    },
+  );
 }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:servicetimer/src/api.dart';
 import 'package:servicetimer/src/pco_sign_in.dart';
 
 String get state => List.filled(43, 'a').join();
@@ -11,8 +12,9 @@ Uri get authorization =>
       'client_id': pcoClientId,
       'redirect_uri': pcoCallback,
       'response_type': 'code',
-      'scope': 'services',
+      'scope': pcoConnectScope,
       'state': state,
+      'nonce': List.filled(43, 'c').join(),
       'code_challenge': challenge,
       'code_challenge_method': 'S256',
     });
@@ -49,10 +51,10 @@ void main() {
           return result.$2!;
         },
       );
-      expect(await flow.authorize(authorization.toString()), {
-        'code': 'synthetic-code',
-        'state': state,
-      });
+      expect(
+        await flow.authorize(authorization.toString(), scope: pcoConnectScope),
+        {'code': 'synthetic-code', 'state': state},
+      );
       final reopened = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
         3001,
@@ -70,16 +72,108 @@ void main() {
       },
     );
     await expectLater(
-      flow.authorize(authorization.replace(host: 'example.invalid').toString()),
+      flow.authorize(
+        authorization.replace(host: 'example.invalid').toString(),
+        scope: pcoConnectScope,
+      ),
       throwsException,
     );
     expect(opened, 0);
     await expectLater(
-      flow.authorize(authorization.toString()),
+      flow.authorize(authorization.toString(), scope: pcoConnectScope),
       throwsException,
     );
     expect(opened, 1);
     final reopened = await HttpServer.bind(InternetAddress.loopbackIPv4, 3001);
     await reopened.close();
+  });
+
+  group('address check', () {
+    var opened = 0;
+    final flow = PcoSignIn(
+      openSession: (_) async {
+        opened++;
+        return '';
+      },
+    );
+    Future<void> refused(
+      Map<String, Object> changes, {
+      String scope = pcoConnectScope,
+      ({String binding, String kioskId})? proof,
+    }) async {
+      final params = <String, Object>{
+        ...authorization.queryParameters,
+        ...changes,
+      }..removeWhere((_, value) => value == '');
+      opened = 0;
+      await expectLater(
+        flow.authorize(
+          authorization.replace(queryParameters: params).toString(),
+          scope: scope,
+          proof: proof,
+        ),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 502)),
+      );
+      expect(opened, 0);
+    }
+
+    test('needs a nonce of the right form', () async {
+      await refused({'nonce': ''});
+      await refused({'nonce': 'short'});
+      await refused({
+        'nonce': ['c' * 43, 'c' * 43],
+      });
+    });
+    test('needs exactly the scope of its purpose', () async {
+      await refused({'scope': 'services'});
+      await refused({'scope': 'openid'});
+      await refused({'scope': 'openid services people'});
+      await refused({}, scope: pcoIdentityScope);
+    });
+    test('takes no other parameter, state or challenge', () async {
+      await refused({'prompt': 'none'});
+      await refused({'state': 'short'});
+      await refused({'code_challenge_method': 'plain'});
+      await refused({'client_id': 'another-app'});
+    });
+    test('needs the state to name the pinned kiosk', () async {
+      const kioskId = 'AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=';
+      final binding = 'd' * 43;
+      final own = {
+        'scope': pcoIdentityScope,
+        'state': pcoChallenge('$binding.$kioskId'),
+      };
+      await refused(
+        own,
+        scope: pcoIdentityScope,
+        proof: (binding: binding, kioskId: 'another-certificate'),
+      );
+      await refused(
+        own,
+        scope: pcoIdentityScope,
+        proof: (binding: 'e' * 43, kioskId: kioskId),
+      );
+      await expectLater(
+        flow.authorize(
+          authorization
+              .replace(
+                queryParameters: {...authorization.queryParameters, ...own},
+              )
+              .toString(),
+          scope: pcoIdentityScope,
+          proof: (binding: binding, kioskId: kioskId),
+        ),
+        throwsException,
+      );
+      expect(opened, 1, reason: 'the right kiosk reaches the browser');
+    });
+  });
+
+  test('the state uses SHA-256 as base64url without padding', () {
+    // RFC 7636, appendix B.
+    expect(
+      pcoChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),
+      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+    );
   });
 }

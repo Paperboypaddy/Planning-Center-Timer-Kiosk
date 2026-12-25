@@ -51,25 +51,37 @@ class SavedKiosk {
     required this.name,
     required this.address,
     this.cookie,
+    this.planningCenter = false,
   });
   final String id;
   final String name;
   final Uri address;
   final String? cookie;
+
+  /// The session belongs to a Planning Center account, not a kiosk account.
+  final bool planningCenter;
   factory SavedKiosk.fromJson(Json data) => SavedKiosk(
     id: data['id'] as String,
     name: data['name'] as String,
     address: kioskAddress(data['address'] as String),
     cookie: data['cookie'] as String?,
+    planningCenter: data['planningCenter'] == true,
   );
   Json toJson() => {
     'id': id,
     'name': name,
     'address': address.toString(),
     'cookie': cookie,
+    if (planningCenter) 'planningCenter': true,
   };
-  SavedKiosk withCookie(String? value) =>
-      SavedKiosk(id: id, name: name, address: address, cookie: value);
+  SavedKiosk withCookie(String? value, {bool planningCenter = false}) =>
+      SavedKiosk(
+        id: id,
+        name: name,
+        address: address,
+        cookie: value,
+        planningCenter: planningCenter,
+      );
 }
 
 class TimerSnapshot {

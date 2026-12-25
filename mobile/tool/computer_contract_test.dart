@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:servicetimer/src/api.dart';
 import 'package:servicetimer/src/controller.dart';
+import 'package:servicetimer/src/models.dart';
 import 'package:servicetimer/src/operator.dart';
+import 'package:servicetimer/src/pco_account.dart';
 import 'package:servicetimer/src/pco_sign_in.dart';
 import 'package:servicetimer/src/production.dart';
 
@@ -41,7 +43,7 @@ void main() {
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
       final response = await (await http.getUrl(
-        Uri.http('127.0.0.1:${ports['display']}', '/api/pairing/qr'),
+        Uri.http('127.0.0.1:${ports['display']}', '/api/display'),
       )).close();
       final data =
           jsonDecode(await response.transform(utf8.decoder).join()) as Map;
@@ -54,19 +56,15 @@ void main() {
       final api = HttpsKioskApi();
       final device = TestDevice(await api.inspect(address, 'Fixture'))
         ..records.clear();
+      PcoSignIn browser(String code) => PcoSignIn(
+        openSession: (uri) async =>
+            (await callback(uri.queryParameters['state']!, code)).$2!,
+      );
       final c = TimerController(
         api,
         device,
         operatorSettings: OperatorSettings(platform: FakeOperatorPlatform()),
-        pcoSignIn: PcoSignIn(
-          openSession: (uri) async {
-            final result = await callback(
-              uri.queryParameters['state']!,
-              'synthetic-code',
-            );
-            return result.$2!;
-          },
-        ),
+        pcoSignIn: browser('synthetic-code'),
       );
       addTearDown(c.dispose);
       await c.initialize();
@@ -76,6 +74,8 @@ void main() {
       expect(c.page, Page.timer, reason: c.message);
       expect(c.setupHotspot, hotspot);
       if (hotspot) {
+        // There is no internet to sign in with until the kiosk changes networks.
+        expect(c.takePcoSignIn(), isFalse);
         final kiosk = c.selected!;
         expect(
           await c.joinVenueWifi(
@@ -92,7 +92,47 @@ void main() {
         expect(c.setupHotspot, isFalse);
       }
       expect(c.supportsPcoSignIn, isTrue);
+      // The scan makes sign-in due, once, on every kind of kiosk.
+      expect(c.takePcoSignIn(), isTrue);
+      expect(c.takePcoSignIn(), isFalse);
       expect(await c.connectPlanningCenter(), isTrue, reason: c.message);
+
+      // Another phone opens the kiosk with only a Planning Center account.
+      Future<TimerController> second(String code) async {
+        final paired = await api.inspect(address, 'Fixture');
+        final member = TimerController(
+          api,
+          TestDevice(paired)
+            ..records = [
+              SavedKiosk(id: paired.id, name: 'Fixture', address: address),
+            ]
+            ..account = const PcoPerson(
+              id: '502',
+              name: 'Robin Example',
+              organizationId: '77',
+            ).toJson(),
+          operatorSettings: OperatorSettings(platform: FakeOperatorPlatform()),
+          pcoSignIn: browser(code),
+        );
+        addTearDown(member.dispose);
+        await member.initialize();
+        await member.select(paired);
+        return member;
+      }
+
+      if (tv) {
+        // The TV fixture knows one person: whoever connected the kiosk.
+        final connector = await second('synthetic-code');
+        expect(connector.page, Page.timer, reason: connector.message);
+        expect(connector.canAdminister, isTrue);
+      } else {
+        final member = await second('member-code');
+        expect(member.page, Page.timer, reason: member.message);
+        expect(member.role, 'operator');
+        final stranger = await second('stranger-code');
+        expect(stranger.page, Page.login);
+        expect(stranger.message, contains('another church'));
+      }
       final plans = await c.importablePlans();
       expect(plans, isNotEmpty, reason: c.message);
       await c.importPlan(tv ? '12' : '90197325');

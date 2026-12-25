@@ -53,6 +53,24 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     _navigator.currentState?.popUntil((route) => route.isFirst);
   }
 
+  /// A scanned kiosk that still needs Planning Center goes straight to the
+  /// real sign-in, then to choosing a service. This runs once for each scan.
+  void _signInAfterScan() {
+    final c = controller;
+    if (!c.takePcoSignIn()) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || c != controller || !await c.connectPlanningCenter()) {
+        return;
+      }
+      // Unlocking the app rebuilds the navigator, so look it up afterwards.
+      await WidgetsBinding.instance.endOfFrame;
+      final context = _navigator.currentContext;
+      if (context != null && context.mounted && c == controller) {
+        await _services(context, c);
+      }
+    });
+  }
+
   void _setFocus(bool value) => setState(() => _focused = value);
 
   void _toggleDemo() => _swapPractice();
@@ -81,6 +99,8 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     WidgetsBinding.instance.addObserver(this);
     _page = controller.page;
     controller.addListener(_dismissStaleRoutes);
+    // Practice kiosks never sign in, so only the real controller matters.
+    widget.controller.addListener(_signInAfterScan);
     settings.productionPlatform.setCommandHandler(
       (data) => controller.companionCommand(data),
     );
@@ -104,6 +124,7 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     WidgetsBinding.instance.removeObserver(this);
     settings.productionPlatform.setCommandHandler(null);
     controller.removeListener(_dismissStaleRoutes);
+    widget.controller.removeListener(_signInAfterScan);
     _demo?.dispose();
     widget.controller.dispose();
     super.dispose();
@@ -263,7 +284,7 @@ class _Home extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final timer = c.page == app.Page.timer;
-    final kiosks = c.page == app.Page.kiosks;
+    final kiosks = c.page == app.Page.kiosks || c.page == app.Page.welcome;
     final size = MediaQuery.sizeOf(context);
     final mountedPhone = size.width > size.height && size.height < 540;
     final hasPlan = timer && c.timer?.items.isNotEmpty == true;
@@ -333,6 +354,7 @@ class _Home extends StatelessWidget {
                                     _Notice(c, storage: true),
                                   if (c.message != null) _Notice(c),
                                   switch (c.page) {
+                                    app.Page.welcome => _Welcome(c),
                                     app.Page.kiosks => _Discovery(c),
                                     app.Page.login => _Login(
                                       c,
@@ -404,7 +426,7 @@ class _Header extends StatelessWidget {
               icon: const Icon(Icons.close_rounded),
               onPressed: c.busy ? null : context.session.toggleDemo,
             )
-          else if (c.page == app.Page.kiosks)
+          else if (c.page == app.Page.kiosks || c.page == app.Page.welcome)
             const Padding(
               padding: EdgeInsets.fromLTRB(8, 10, 10, 10),
               child: TimerMark(size: 32),
@@ -491,7 +513,7 @@ class _Header extends StatelessWidget {
               ),
             ),
           ],
-          if (!focused)
+          if (!focused && c.page != app.Page.welcome)
             IconButton(
               tooltip: context.tr(timer ? 'Settings' : 'App preferences'),
               onPressed: c.busy
