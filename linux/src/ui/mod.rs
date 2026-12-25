@@ -57,12 +57,17 @@ pub fn run(options: Options) -> ExitCode {
 fn style(dedicated: bool) {
     if dedicated {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::PreferDark);
+        // A kiosk has no desktop settings that would name a font.
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_font_name(Some("Inter 11"));
+        }
     }
     let css = gtk::CssProvider::new();
     let color = |value: u32| format!("#{value:06x}");
     css.load_from_string(&format!(
-        ".kiosk {{ background: {background}; }}
-         .kiosk .controls button {{ color: {text}; background: {raised}; border: 1px solid {stroke}; min-height: 44px; padding: 4px 24px; border-radius: 12px; font-weight: 600; }}
+        ".kiosk, window.screen {{ background: {background}; }}
+         window.screen:fullscreen {{ padding: 0; border: none; box-shadow: none; }}
+         .kiosk .controls button {{ color: {text}; background: {raised}; border: 1px solid {stroke}; min-height: 44px; padding: 4px 24px; border-radius: 12px; font-size: 16px; font-weight: 600; }}
          .kiosk .controls button:hover {{ background: {stroke}; }}
          .kiosk .controls button:focus-visible {{ outline: 3px solid {accent}; outline-offset: 2px; }}
          .kiosk .controls button.sign-in {{ color: {on_accent}; background: {accent}; border-color: {accent}; }}
@@ -108,7 +113,7 @@ impl Kiosk {
         controls.append(&more);
         let overlay = gtk::Overlay::builder().child(&screen).css_classes(["kiosk"]).build();
         overlay.add_overlay(&controls);
-        let window = adw::ApplicationWindow::builder().application(app).title("Service Timer").default_width(1280).default_height(720).content(&overlay).build();
+        let window = adw::ApplicationWindow::builder().application(app).title("Service Timer").default_width(1280).default_height(720).content(&overlay).css_classes(["screen"]).build();
         window.set_size_request(320, 240);
 
         let kiosk = Rc::new(Self {

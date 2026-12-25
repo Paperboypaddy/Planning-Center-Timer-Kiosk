@@ -174,7 +174,9 @@ rm -f /etc/sudoers.d/kiosk-reboot /etc/avahi/services/service-timer.service /usr
   /usr/share/xsessions/kiosk.desktop /etc/lightdm/lightdm.conf.d/50-kiosk-autologin.conf
 if [[ -f /opt/kiosk/server/index.js ]]; then rm -rf /opt/kiosk; fi
 rm -rf "$DATA/chromium-profile"
+rm -f "$DATA/.install-env" "$DATA/update-state.json"
 chown -hR kiosk:kiosk "$DATA"
+chmod -R go= "$DATA"
 
 # --- Start ---------------------------------------------------------------------
 for manager in gdm gdm3 lightdm sddm; do

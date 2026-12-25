@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use std::{
     fs::File,
     net::{Ipv4Addr, SocketAddr, TcpListener},
+    os::unix::fs::OpenOptionsExt,
     sync::{Arc, Mutex, Weak, mpsc},
     thread,
     time::{Duration, Instant},
@@ -50,7 +51,7 @@ fn device(options: &Options) -> Value {
 impl Host {
     pub fn start(options: &Options) -> Result<Arc<Self>> {
         let storage = storage::Storage::open(&options.data)?;
-        let lock = File::create(options.data.join(".lock"))?;
+        let lock = File::options().write(true).create(true).truncate(false).mode(0o600).open(options.data.join(".lock"))?;
         lock.try_lock().map_err(|_| "Service Timer is already running.")?;
         let identity = Arc::new(identity::Identity::load(&options.data)?);
         let bridge = Arc::new(Bridge {

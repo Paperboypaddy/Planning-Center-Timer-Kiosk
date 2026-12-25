@@ -12,7 +12,8 @@ mkdir -p pictures
 
 echo "==> An older kiosk"
 useradd --create-home --shell /usr/sbin/nologin kiosk
-install -d -o kiosk -g kiosk /var/lib/kiosk /opt/kiosk/server /etc/caddy /etc/sudoers.d
+install -d -o kiosk -g kiosk /var/lib/kiosk
+install -d /opt/kiosk/server /etc/caddy
 touch /opt/kiosk/server/index.js
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=kiosk.local \
   -keyout /etc/caddy/kiosk-key.pem -out /etc/caddy/kiosk-cert.pem 2> /dev/null

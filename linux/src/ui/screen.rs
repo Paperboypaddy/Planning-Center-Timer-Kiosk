@@ -162,9 +162,7 @@ mod imp {
             layout.set_wrap(pango::WrapMode::WordChar);
             layout.set_width((width * f64::from(pango::SCALE)) as i32);
             let mut font = pango::FontDescription::new();
-            if let Some(family) = family {
-                font.set_family(family);
-            }
+            font.set_family(family.unwrap_or("Adwaita Sans, Inter, Cantarell, Ubuntu, sans-serif"));
             font.set_weight(weight);
             let mut scale = 1.0;
             loop {

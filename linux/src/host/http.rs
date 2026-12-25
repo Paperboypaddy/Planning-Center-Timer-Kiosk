@@ -1,5 +1,5 @@
 //! Requests to Planning Center, and to GitHub for new versions. Nothing else.
-use rustls::crypto::aws_lc_rs::{self, kx_group};
+use super::identity;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use ureq::{
@@ -18,8 +18,6 @@ pub struct Client {
 /// TLS that starts with the post-quantum key exchange and still accepts the
 /// classical ones.
 fn agent(roots: RootCerts) -> Agent {
-    let mut provider = aws_lc_rs::default_provider();
-    provider.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
     Agent::config_builder()
         .https_only(true)
         .http_status_as_error(false)
@@ -27,7 +25,7 @@ fn agent(roots: RootCerts) -> Agent {
         .max_redirects_will_error(false)
         .proxy(None)
         .timeout_global(Some(Duration::from_secs(20)))
-        .tls_config(TlsConfig::builder().root_certs(roots).unversioned_rustls_crypto_provider(Arc::new(provider)).build())
+        .tls_config(TlsConfig::builder().root_certs(roots).unversioned_rustls_crypto_provider(Arc::new(identity::provider())).build())
         .build()
         .new_agent()
 }
@@ -74,7 +72,6 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::identity::server_config;
     use rustls::{NamedGroup, pki_types::PrivateKeyDer};
     use std::{
         io::{Read, Write},
@@ -117,9 +114,9 @@ mod tests {
         let key = PrivateKeyDer::try_from(made.signing_key.serialize_der()).unwrap();
         let certificate = ureq::tls::Certificate::from_der(made.cert.der()).to_owned();
         for (offers, expected) in [(true, NamedGroup::X25519MLKEM768), (false, NamedGroup::X25519)] {
-            let mut provider = aws_lc_rs::default_provider();
+            let mut provider = identity::provider();
             provider.kx_groups.retain(|group| offers || group.name() != NamedGroup::X25519MLKEM768);
-            let config = server_config(made.cert.der(), &key, provider).unwrap();
+            let config = identity::server_config(made.cert.der(), &key, provider).unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
             let server = thread::spawn(move || {

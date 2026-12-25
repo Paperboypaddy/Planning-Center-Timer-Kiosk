@@ -58,12 +58,18 @@ def look(name, roles=(), seconds=25, exact=True):
     raise SystemExit(1)
 
 
-def press(name, exact=True):
-    node = look(name, BUTTONS, exact=exact)
-    if not (node.get_action_iface() and node.do_action(0)):
-        node.grab_focus()
-        keys("space")
+def click(node):
+    """Clicks the middle of something in the active window."""
+    window = subprocess.run(["xdotool", "getactivewindow", "getwindowgeometry", "--shell"], check=True, capture_output=True, text=True).stdout
+    place = dict(line.split("=") for line in window.split())
+    area = node.get_component_iface().get_extents(Atspi.CoordType.WINDOW)
+    x, y = int(place["X"]) + area.x + area.width // 2, int(place["Y"]) + area.y + area.height // 2
+    subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"], check=True)
     time.sleep(0.5)
+
+
+def press(name, exact=True):
+    click(look(name, BUTTONS, exact=exact))
 
 
 BUTTONS = ("button", "push button", "toggle button")
@@ -75,9 +81,7 @@ def keys(*names):
 
 
 def write(field, text):
-    node = look(field, ("text", "entry", "password text"))
-    node.grab_focus()
-    time.sleep(0.3)
+    click(look(field, ("text", "entry", "password text")))
     subprocess.run(["xdotool", "type", "--delay", "15", text], check=True)
     time.sleep(0.2)
 
@@ -99,9 +103,7 @@ def stop(process):
 
 
 def page(name):
-    row = look(name, ("list item",))
-    row.grab_focus()
-    keys("space")
+    click(look(name, ("list item",)))
     time.sleep(0.8)
 
 
@@ -125,8 +127,7 @@ try:
     look("Choose a service")
     look("Synthetic service", exact=False)
     picture("04-plans")
-    look("Synthetic service", ("list item", "button"), exact=False).grab_focus()
-    keys("Return")
+    click(look("Synthetic service", exact=False))
     look("Welcome", exact=False)
     picture("05-kiosk-loaded")
 

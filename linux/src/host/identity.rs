@@ -5,7 +5,7 @@ use ::aws_lc_rs::digest::{SHA256, digest};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use rustls::{
     NamedGroup, ServerConfig,
-    crypto::{CryptoProvider, aws_lc_rs},
+    crypto::{CryptoProvider, aws_lc_rs::{self, kx_group}},
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
     server::{ClientHello, NoServerSessionStorage},
 };
@@ -26,6 +26,12 @@ pub fn symbols(certificate: &[u8], nonce: &[u8]) -> String {
     let mut pool: Vec<char> = SYMBOLS.chars().collect();
     let hash = sha256(&[certificate, nonce].concat());
     hash[..5].iter().map(|byte| pool.remove(usize::from(*byte) % pool.len()).to_string()).collect::<Vec<_>>().join(" ")
+}
+
+/// The post-quantum key exchange first, then the two that every phone sends a
+/// key for. With a larger one, rustls would ask for a second round trip.
+pub fn provider() -> CryptoProvider {
+    CryptoProvider { kx_groups: vec![kx_group::X25519MLKEM768, kx_group::X25519, kx_group::SECP256R1], ..aws_lc_rs::default_provider() }
 }
 
 pub fn server_config(certificate: &CertificateDer<'static>, key: &PrivateKeyDer<'static>, provider: CryptoProvider) -> Result<Arc<ServerConfig>> {
@@ -68,9 +74,9 @@ impl Identity {
     }
 
     fn new(certificate: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> Result<Self> {
-        let mut only = aws_lc_rs::default_provider();
+        let mut only = provider();
         only.kx_groups.retain(|group| group.name() == NamedGroup::X25519MLKEM768);
-        let any = server_config(&certificate, &key, aws_lc_rs::default_provider())?;
+        let any = server_config(&certificate, &key, provider())?;
         let post_quantum = server_config(&certificate, &key, only)?;
         Ok(Self { certificate, any, post_quantum })
     }
