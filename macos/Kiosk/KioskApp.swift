@@ -200,16 +200,19 @@ struct KioskView: View {
     ZStack(alignment: .bottomTrailing) {
       KioskScreen(snapshot: model.snapshot, received: model.received,
         startingMessage: model.failed ? "Could not open the keychain. Unlock it and open Service Timer again." : "Starting…")
-      HStack(spacing: 12) {
+      // One column beside the text. Sign In stays last, so it never moves away
+      // from the pointer when the other two appear.
+      VStack(spacing: 12) {
+        if revealed {
+          Button(action: openSettings) { Text("Settings").frame(maxWidth: .infinity) }
+          Button(action: close) { Text("Close Screen").frame(maxWidth: .infinity) }
+        }
         if screen == "setup" || screen == "signin" {
           Button("Sign In on This Mac") { setup = true }.buttonStyle(.borderedProminent).tint(KioskColors.accent).foregroundStyle(KioskColors.onAccent)
         }
-        if revealed {
-          Button("Settings", action: openSettings)
-          Button("Close Screen", action: close)
-        }
       }
-      .controlSize(.extraLarge).buttonStyle(.bordered).environment(\.colorScheme, .dark).padding(40)
+      .fixedSize()
+      .controlSize(.extraLarge).buttonStyle(.bordered).environment(\.colorScheme, .dark).padding(24)
       .animation(.easeOut(duration: 0.18), value: revealed)
     }
     .ignoresSafeArea()

@@ -156,13 +156,17 @@ mod imp {
 
         /// Text of at most `lines` lines that shrinks down to `least` of its size.
         #[expect(clippy::too_many_arguments)]
-        fn line(&self, text: &str, size: f64, weight: pango::Weight, family: Option<&str>, paint: u32, width: f64, lines: i32, least: f64) -> Line {
+        fn line(&self, text: &str, size: f64, weight: pango::Weight, paint: u32, width: f64, lines: i32, least: f64) -> Line {
             let layout = self.obj().create_pango_layout(Some(text));
             layout.set_alignment(pango::Alignment::Center);
             layout.set_wrap(pango::WrapMode::WordChar);
             layout.set_width((width * f64::from(pango::SCALE)) as i32);
+            // Digits of one width, so a running clock does not shake.
+            let features = pango::AttrList::new();
+            features.insert(pango::AttrFontFeatures::new("tnum"));
+            layout.set_attributes(Some(&features));
             let mut font = pango::FontDescription::new();
-            font.set_family(family.unwrap_or("Adwaita Sans, Inter, Cantarell, Ubuntu, sans-serif"));
+            font.set_family("Adwaita Sans, Inter, Cantarell, Ubuntu, sans-serif");
             font.set_weight(weight);
             let mut scale = 1.0;
             loop {
@@ -224,9 +228,9 @@ mod imp {
 
             let mut above = Vec::new();
             if !shown.eyebrow.is_empty() {
-                above.push(self.line(&shown.eyebrow, 3.0 * u, Weight::Semibold, None, muted, full, 1, 0.6));
+                above.push(self.line(&shown.eyebrow, 3.0 * u, Weight::Semibold, muted, full, 1, 0.6));
             }
-            above.push(self.line(&shown.title, 6.0 * u, Weight::Semibold, None, colors::TEXT, full, 2, 0.6));
+            above.push(self.line(&shown.title, 6.0 * u, Weight::Semibold, colors::TEXT, full, 2, 0.6));
 
             let mut below = Vec::new();
             for (text, size, weight, paint, lines) in [
@@ -235,16 +239,16 @@ mod imp {
                 (&shown.next, 3.2 * u, Weight::Medium, colors::TEXT, 1),
             ] {
                 if !text.is_empty() {
-                    below.push(self.line(text, size, weight, None, paint, limited(size), lines, 0.6));
+                    below.push(self.line(text, size, weight, paint, limited(size), lines, 0.6));
                 }
             }
 
             let mut bottom = Vec::new();
             if !shown.symbols.is_empty() {
-                bottom.push(self.line("Match on phone", 3.0 * u, Weight::Normal, None, colors::TEXT, full, 1, 1.0));
-                bottom.push(self.line(&shown.symbols, 5.0 * u, Weight::Normal, None, colors::TEXT, full, 1, 1.0));
+                bottom.push(self.line("Match on phone", 3.0 * u, Weight::Normal, colors::TEXT, full, 1, 1.0));
+                bottom.push(self.line(&shown.symbols, 5.0 * u, Weight::Normal, colors::TEXT, full, 1, 1.0));
             }
-            let status = (!shown.status.is_empty()).then(|| self.line(&shown.status, 2.3 * u, Weight::Medium, None, muted, full, 1, 0.6));
+            let status = (!shown.status.is_empty()).then(|| self.line(&shown.status, 2.3 * u, Weight::Medium, muted, full, 1, 0.6));
             let small = if shown.small_code.is_some() { 14.0 * u } else { 0.0 };
             let row = bottom.iter().chain(&status).map(|line| line.height).fold(f64::max(5.0 * u, small), f64::max);
 
@@ -270,7 +274,7 @@ mod imp {
                 }
             } else if let Some((text, paint)) = &shown.clock {
                 let size = if text.len() > 6 { 21.0 * u } else { 26.0 * u };
-                let line = self.line(text, f64::min(size, room / 1.2), Weight::Heavy, Some("monospace"), *paint, full, 1, 0.4);
+                let line = self.line(text, f64::min(size, room / 1.2), Weight::Heavy, *paint, full, 1, 0.4);
                 Self::put(snapshot, &line, center, middle.0 + (room - line.height) / 2.0);
             }
 

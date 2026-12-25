@@ -22,7 +22,7 @@ Use the signed Play testing release on devices. Because its application ID match
 
 ## Test on the local network
 
-1. Start the matching kiosk branch with HTTPS and an accessible public certificate. Enable Avahi `_servicetimer._tcp` on port 443 for automatic discovery. On iOS grant Local Network permission when prompted.
+1. Start a kiosk on the same network. It answers on port 8443 and announces itself as `_servicetimer._tcp`. On iOS grant Local Network permission when prompted.
 2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR** and create the administrator. Planning Center sign-in then opens by itself, followed by choosing a service. A Pi with setup hotspot enabled may first need [Wi-Fi handover](../docs/SETUP.md).
 3. For a configured kiosk choose a discovered device or enter its HTTPS address. Compare the five pairing symbols with the TV and sign in.
 4. Choose or import a Planning Center service. Confirm loading. Verify start/pause, reset, back/next, arbitrary item selection, ±1 minute, schedule following, display preferences, idle and TV identification.
@@ -47,7 +47,7 @@ The automated suite uses fake controllers, plus loopback TLS tests with syntheti
 
 ## Simulator integration test
 
-The real Express server can be exercised with a synthetic Planning Center and TV simulator. From the repository root, install the server dependencies using `npm ci`, then run `node mobile/tool/simulator_kiosk.js` in a terminal. It binds only to loopback and uses a temporary config.
+The real kiosk host can be exercised with a synthetic Planning Center and TV simulator. From the repository root, install the server dependencies using `npm ci`, then run `node mobile/tool/simulator_kiosk.js` in a terminal. It binds only to loopback and keeps its settings in memory.
 
 In a second terminal, from `mobile/`:
 

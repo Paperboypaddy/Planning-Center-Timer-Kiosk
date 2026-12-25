@@ -38,7 +38,7 @@ val bundleHost by tasks.registering(Exec::class) {
     inputs.dir(repositoryRoot.resolve("tv-host"))
     // The host shares most of server/, so any change there rebuilds the bundle.
     inputs.dir(repositoryRoot.resolve("server"))
-    inputs.files(repositoryRoot.resolve("public/vendor/qrcode-generator.js"), repositoryRoot.resolve("package-lock.json"))
+    inputs.file(repositoryRoot.resolve("package-lock.json"))
     outputs.file(output)
     commandLine("node", "tv-host/build.js", output.absolutePath)
 }

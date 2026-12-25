@@ -10,7 +10,7 @@ public sealed record CountdownMode(string Label, string Action, string? Mode, st
 
 /// <summary>
 /// One answer of GET /api/timer, with the rules of the control page: what each
-/// button does and when it may be used. The web panel has the same rules.
+/// button does and when it may be used. The other apps have the same rules.
 /// </summary>
 public sealed class TimerState
 {

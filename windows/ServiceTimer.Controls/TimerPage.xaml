@@ -97,7 +97,22 @@
                                         <FontIcon FontSize="16" Glyph="&#xE893;" />
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="HoldButton" Grid.Row="1" Grid.ColumnSpan="2" MinHeight="40" HorizontalAlignment="Stretch" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Content="Emergency hold" />
+                                <Button x:Name="HoldButton" Grid.Row="1" Grid.ColumnSpan="2" MinHeight="40" HorizontalAlignment="Stretch" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Content="Emergency hold">
+                                    <Button.Resources>
+                                        <ResourceDictionary>
+                                            <ResourceDictionary.ThemeDictionaries>
+                                                <ResourceDictionary x:Key="Light">
+                                                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="SystemFillColorCriticalBrush" />
+                                                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="SystemFillColorCriticalBrush" />
+                                                </ResourceDictionary>
+                                                <ResourceDictionary x:Key="Dark">
+                                                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="SystemFillColorCriticalBrush" />
+                                                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="SystemFillColorCriticalBrush" />
+                                                </ResourceDictionary>
+                                            </ResourceDictionary.ThemeDictionaries>
+                                        </ResourceDictionary>
+                                    </Button.Resources>
+                                </Button>
                                 <Button x:Name="UndoButton" Grid.Row="1" Grid.Column="2" MinHeight="40" HorizontalAlignment="Stretch" Content="Undo" />
                             </Grid>
                         </StackPanel>

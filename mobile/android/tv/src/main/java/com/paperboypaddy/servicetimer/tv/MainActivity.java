@@ -36,7 +36,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Draws the kiosk screen that server/display-view.js describes. public/kiosk.css is the reference look. */
+/** Draws the kiosk screen that server/display-view.js describes. The sizes match apple/Shared/KioskScreen.swift. */
 public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -327,7 +327,7 @@ public class MainActivity extends Activity {
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         clock = label("--:--", 26, KioskColors.STROKE, true);
-        clock.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        clock.setFontFeatureSettings("tnum");
         clock.setLetterSpacing(-.04f);
         clock.setIncludeFontPadding(false);
         clock.setMaxLines(1);

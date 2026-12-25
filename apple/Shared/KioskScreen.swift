@@ -42,7 +42,7 @@ struct KioskScreen: View {
           code.aspectRatio(1, contentMode: .fit).frame(maxWidth: 44 * u, maxHeight: 44 * u)
         } else if timing || view.screen == "ready" {
           Text(clock)
-            .font(.system(size: (clock.count > 6 ? 21 : 26) * u, weight: .heavy, design: .monospaced))
+            .font(.system(size: (clock.count > 6 ? 21 : 26) * u, weight: .heavy).monospacedDigit())
             .lineLimit(1).minimumScaleFactor(0.4)
             .foregroundStyle(!timing ? KioskColors.stroke : danger ? KioskColors.danger : warning ? KioskColors.warning : KioskColors.accent)
             .accessibilityLabel(timing ? "Countdown \(clock)" : "No countdown")
