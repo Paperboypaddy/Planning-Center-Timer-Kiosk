@@ -78,7 +78,8 @@ final class AppsUITests: XCTestCase {
     picture("remote-0-signed-in", member)
     member.buttons["Enter Link…"].click()
     fill(member.textFields.firstMatch, link)
-    member.buttons["Connect"].firstMatch.click()
+    // Not its copy in the Touch Bar, nor a kiosk in the list behind.
+    member.sheets.buttons["Connect"].firstMatch.click()
     XCTAssert(member.buttons["Start"].waitForExistence(timeout: 20))
     member.terminate()
 
@@ -91,19 +92,19 @@ final class AppsUITests: XCTestCase {
     picture("remote-1-kiosks", remote)
     remote.buttons["Enter Link…"].click()
     fill(remote.textFields.firstMatch, link)
-    remote.buttons["Connect"].firstMatch.click()
+    remote.sheets.buttons["Connect"].firstMatch.click()
     XCTAssert(remote.secureTextFields.firstMatch.waitForExistence(timeout: 20))
     fill(remote.textFields.firstMatch, username)
     fill(remote.secureTextFields.firstMatch, password)
     picture("remote-2-sign-in", remote)
-    remote.buttons["Sign In"].firstMatch.click()
+    remote.sheets.buttons["Sign In"].firstMatch.click()
 
     let start = remote.buttons["Start"]
     XCTAssert(start.waitForExistence(timeout: 20))
     start.click()
     XCTAssert(remote.buttons["Pause"].waitForExistence(timeout: 10))
     picture("remote-3-timer", remote)
-    remote.buttons["Next"].firstMatch.click()
+    remote.windows.buttons["Next"].firstMatch.click()
     Thread.sleep(forTimeInterval: 2)
     remote.typeKey("t", modifierFlags: .command)
     XCTAssert(remote.windows["Compact Timer"].waitForExistence(timeout: 10))
