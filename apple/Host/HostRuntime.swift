@@ -193,12 +193,26 @@ final class TVHostRuntime: @unchecked Sendable {
     }
   }
 
+  /// Who has a connection now. Used only on `network`.
+  private var open = [ObjectIdentifier: String]()
+
   private func accept(_ connection: NWConnection) {
     let peer: String
     if case .hostPort(let host, _) = connection.endpoint {
       peer = String(describing: host)
     } else {
       peer = "unknown"
+    }
+    // One device must not be able to use every connection.
+    guard open.count < 64, open.values.filter({ $0 == peer }).count < 16 else { return connection.cancel() }
+    let id = ObjectIdentifier(connection)
+    open[id] = peer
+    connection.stateUpdateHandler = { [weak self, weak connection] state in
+      switch state {
+      case .failed: connection?.cancel()
+      case .cancelled: self?.open[id] = nil
+      default: break
+      }
     }
     connection.start(queue: network)
     // A bounded timeout also covers handshake and incomplete requests.

@@ -22,7 +22,7 @@ printf ':443 {\n  reverse_proxy 127.0.0.1:3001\n}\n' > /etc/caddy/Caddyfile
 cat > /var/lib/kiosk/config.json <<'JSON'
 { "admin": { "username": "owner", "passwordHash": "$2b$10$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu" }, "services": [] }
 JSON
-printf 'KIOSK_PANEL_PORT=943\nKIOSK_PI_SETUP=0\n' > /var/lib/kiosk/.install-env
+printf 'KIOSK_PI_SETUP=0\n' > /var/lib/kiosk/.install-env
 printf '[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/kiosk-control.service
 systemctl daemon-reload
 systemctl enable --now kiosk-control
@@ -51,7 +51,7 @@ grep -qx 'SERVICE_TIMER_SETUP=auto' /etc/default/service-timer || fail "an old c
 grep -q '"setupRequired":false' /tmp/status.json || fail "the old account was lost: $(cat /tmp/status.json)"
 
 echo "==> Both ports use the old certificate"
-for port in 8443 943; do
+for port in 8443 443; do
   new_print="$(openssl s_client -connect "127.0.0.1:$port" < /dev/null 2> /dev/null | openssl x509 -noout -fingerprint -sha256)"
   [[ "$new_print" == "$old_print" ]] || fail "port $port shows another certificate"
 done

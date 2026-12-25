@@ -83,10 +83,12 @@ function mountAuth(api, host) {
     if (!accounts.admin()) return res.status(400).json({ error: 'Set up this kiosk first.' });
     const { username, password } = req.body || {};
     const account = accountFor(accounts, username);
+    // Counted before the check, which takes a moment: guesses sent at the same
+    // time must not get past the limit. A correct password clears the count.
+    if (!host.trusted(req)) auth.recordLoginFailure(host.peer(req));
     const valid = typeof password === 'string' && account && await auth.verifyPassword(password, account.passwordHash);
     const current = accountFor(accounts, username);
     if (!valid || current?.passwordHash !== account.passwordHash || current?.role !== account.role) {
-      if (!host.trusted(req)) auth.recordLoginFailure(host.peer(req));
       return res.status(401).json({ error: 'Invalid username or password.' });
     }
     auth.clearLoginFailures(host.peer(req));

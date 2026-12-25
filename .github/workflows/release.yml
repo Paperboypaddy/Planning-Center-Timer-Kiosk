@@ -10,8 +10,10 @@ on:
   release:
     types: [published]
 
+# Only the small jobs that attach files may write. The builds run other people's
+# code, which must not be able to change a release.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Gate the release: the published tag must be a buildable flake on both
@@ -28,6 +30,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@v17
       - uses: DeterminateSystems/magic-nix-cache-action@v9
       - name: Check Nix formatting
@@ -45,6 +49,8 @@ jobs:
     needs: [nix]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -68,9 +74,13 @@ jobs:
   # before they install it.
   attach-linux:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [build-linux]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -91,6 +101,8 @@ jobs:
     needs: [nix]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -102,16 +114,34 @@ jobs:
         run: |
           .\installer\windows\build-windows.ps1
           .\installer\windows\build-windows.ps1 -Arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: installer/windows/output/*.exe
+          if-no-files-found: error
+
+  attach-windows:
+    runs-on: ubuntu-latest
+    needs: [build-windows]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          name: windows
       - name: Attach to the release
         uses: softprops/action-gh-release@v3
         with:
-          files: installer/windows/output/*.exe
+          files: out/*.exe
 
   build-macos:
     runs-on: macos-latest
     needs: [nix]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -127,6 +157,22 @@ jobs:
           done
           mkdir out
           for app in build/Build/Products/Release/*.app; do ditto -c -k --keepParent "$app" "out/$(basename "$app" .app | tr ' ' '-')-macOS.zip"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/*.zip
+          if-no-files-found: error
+
+  attach-macos:
+    runs-on: ubuntu-latest
+    needs: [build-macos]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          name: macos
       - name: Attach to the release
         uses: softprops/action-gh-release@v3
         with:
@@ -134,9 +180,13 @@ jobs:
 
   package-source:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [nix]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build the source tarball
         run: git archive --format=tar.gz -o planningcenter-timer-kiosk.tar.gz HEAD
       # Kiosks on 2026.8 and older update from this tarball: their updater checks

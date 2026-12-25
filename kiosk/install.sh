@@ -103,6 +103,10 @@ old_port=""
 if [[ -f "$DATA/.install-env" ]]; then
   old_port="$(sed -n 's/^KIOSK_PANEL_PORT=\([0-9]\{1,5\}\)$/\1/p' "$DATA/.install-env")"
 fi
+# Most kiosks used the default, 443, which only the web server's file has.
+if [[ -z "$old_port" ]] && grep -qs 'reverse_proxy 127.0.0.1:3001' /etc/caddy/Caddyfile; then
+  old_port="$(sed -n 's/^:\([0-9]\{1,5\}\) {$/\1/p' /etc/caddy/Caddyfile | head -n 1)"
+fi
 staged="${KIOSK_STAGE_IMAGE:-0}"
 if [[ "$staged" == 1 && (-e "$DATA" || -e /etc/caddy/kiosk-key.pem) ]]; then
   fail "An image needs a computer that was never a kiosk, so that every copy makes its own certificate."
@@ -176,6 +180,8 @@ for unit in kiosk-browser kiosk-first-boot kiosk-control; do
     rm -f "/etc/systemd/system/$unit.service"
   fi
 done
+# The kiosk's account owns this folder. Root must not follow a link out of it.
+[[ ! -L "$DATA" && ! -L "$DATA/tls" ]] || fail "$DATA and $DATA/tls must be folders, not links."
 install -d -o kiosk -g kiosk -m 0700 "$DATA"
 if [[ -f /etc/caddy/kiosk-cert.pem && -f /etc/caddy/kiosk-key.pem && ! -e "$DATA/tls/kiosk-key.pem" ]]; then
   # Phones trust this certificate, so it moves along.

@@ -113,6 +113,12 @@ test('accounts from an older kiosk sign in, and wrong passwords lock out one add
   assert.equal((await kiosk.phone('192.0.2.99')('auth/login', { username: 'admin', password: 'mypassword1' })).status, 200);
 });
 
+test('guesses sent at the same time count one by one', async () => {
+  const phone = createKiosk({ config: existing('mypassword1') }).boot().phone('192.0.2.51');
+  const guesses = await Promise.all(Array.from({ length: 12 }, () => phone('auth/login', { username: 'admin', password: 'wrong' })));
+  assert.deepEqual(guesses.map(({ status }) => status).sort(), [...Array(5).fill(401), ...Array(7).fill(429)]);
+});
+
 test('the administrator can change their password with the current one', async () => {
   const fixture = createKiosk({ config: existing('oldpass123') });
   const kiosk = fixture.boot();

@@ -37,6 +37,11 @@ test('an older Linux kiosk can update to the package', () => {
   const release = read('.github/workflows/release.yml');
   assert.ok(release.includes('sha256sum planningcenter-timer-kiosk.tar.gz > checksums.txt'));
   assert.ok(release.includes('sha256sum *.deb > checksums-linux.txt') && install.includes('checksums-linux.txt'));
+  // Jobs that run other people's code cannot change a release.
+  assert.match(release, /^permissions:\n  contents: read$/m);
+  for (const job of release.split(/^  (?=[\w-]+:$)/m)) {
+    if (job.includes('contents: write')) assert.doesNotMatch(job, /npm|cargo|dotnet|xcodebuild|build-windows\.ps1/);
+  }
   // The version comes from package.json with sed, as there is no Node.js.
   assert.match(read('package.json'), /^  "version": "[^"]+",$/m);
 });

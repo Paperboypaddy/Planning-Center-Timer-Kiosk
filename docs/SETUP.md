@@ -43,7 +43,7 @@ sudo apt install ./service-timer_*.deb
 
 | Option for `install.sh` | Effect |
 | --- | --- |
-| `KIOSK_PANEL_PORT=443` | Also answer on this port. The kiosk always answers on 8443 |
+| `KIOSK_PANEL_PORT=443` | Also answer on this port. The kiosk always answers on 8443. An update from an older kiosk keeps its port by itself |
 | `KIOSK_SETUP=hotspot` | How a phone gives the kiosk its Wi-Fi: `auto`, `bluetooth`, `hotspot` or `off`. See [below](#give-the-kiosk-a-network) |
 | `KIOSK_VERSION=2026.8.5` | Install this release and not the newest |
 | `KIOSK_STAGE_IMAGE=1` | Prepare a disk image. See [below](#prepare-a-disk-image) |

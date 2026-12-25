@@ -4,15 +4,20 @@
 use super::{Answer, Host, identity::Identity};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::HashMap,
     io::{self, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
-    sync::{Arc, Weak, atomic::{AtomicUsize, Ordering}},
+    net::{IpAddr, Shutdown, TcpListener, TcpStream},
+    sync::{Arc, Mutex, PoisonError, Weak, atomic::{AtomicUsize, Ordering}},
     thread,
     time::{Duration, Instant},
 };
 
 const CONNECTION: Duration = Duration::from_secs(50);
+/// A network client must have sent its whole request by then. Bluetooth is slower.
+const REQUEST: Duration = Duration::from_secs(15);
 const CONNECTIONS: usize = 64;
+/// One device must not be able to use them all.
+const PER_PEER: usize = 16;
 const TOTAL: usize = 80_000;
 const HEADERS: usize = 16_384;
 const BODY: usize = 65_536;
@@ -66,7 +71,8 @@ impl<S: Transport> Write for Timed<S> {
 }
 
 enum Request {
-    Incomplete,
+    /// Nothing can change before there are this many bytes.
+    Incomplete(usize),
     Refused(u16, &'static str),
     Ready(Value),
 }
@@ -94,7 +100,7 @@ fn parse(bytes: &[u8], peer: &str) -> Request {
         return Request::Refused(413, "Request too large.");
     }
     let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
-        return if bytes.len() > HEADERS { INVALID_HEADERS } else { Request::Incomplete };
+        return if bytes.len() > HEADERS { INVALID_HEADERS } else { Request::Incomplete(bytes.len() + 1) };
     };
     let Some(head) = std::str::from_utf8(&bytes[..end]).ok().filter(|_| end <= HEADERS) else { return INVALID };
     let mut lines = head.split("\r\n");
@@ -124,7 +130,7 @@ fn parse(bytes: &[u8], peer: &str) -> Request {
         return Request::Refused(400, "Invalid request body.");
     };
     let start = end + 4;
-    let Some(body) = bytes.get(start..start + length) else { return Request::Incomplete };
+    let Some(body) = bytes.get(start..start + length) else { return Request::Incomplete(start + length) };
     let body = match serde_json::from_slice(body) {
         _ if length == 0 => Value::Null,
         Ok(body @ Value::Object(_)) => body,
@@ -150,7 +156,8 @@ fn response(status: u16, body: &Value, headers: Option<&Map<String, Value>>) -> 
 
 /// `via` says what carried the request. Nothing in the request can change it.
 pub fn serve(stream: impl Transport, peer: &str, via: &str, identity: &Identity, answer: impl FnOnce(Value, Duration) -> Answer) -> io::Result<()> {
-    let mut stream = Timed { stream, deadline: Instant::now() + CONNECTION };
+    let started = Instant::now();
+    let mut stream = Timed { stream, deadline: started + if via == "network" { REQUEST } else { CONNECTION } };
     let mut acceptor = rustls::server::Acceptor::default();
     let accepted = loop {
         if acceptor.read_tls(&mut stream)? == 0 {
@@ -171,13 +178,17 @@ pub fn serve(stream: impl Transport, peer: &str, via: &str, identity: &Identity,
 
     let mut bytes = Vec::new();
     let mut chunk = [0; 8192];
+    let mut needed = 0;
     let (status, body, headers) = loop {
-        match parse(&bytes, peer) {
-            Request::Incomplete => {}
-            Request::Refused(status, message) => break (status, json!({ "error": message }), None),
-            Request::Ready(mut request) => {
-                request["via"] = via.into();
-                break answer(request, tls.sock.left()?);
+        if bytes.len() >= needed {
+            match parse(&bytes, peer) {
+                Request::Incomplete(length) => needed = length,
+                Request::Refused(status, message) => break (status, json!({ "error": message }), None),
+                Request::Ready(mut request) => {
+                    request["via"] = via.into();
+                    tls.sock.deadline = started + CONNECTION;
+                    break answer(request, tls.sock.left()?);
+                }
             }
         }
         match tls.read(&mut chunk)? {
@@ -193,7 +204,7 @@ pub fn serve(stream: impl Transport, peer: &str, via: &str, identity: &Identity,
 
 /// Accepts connections until the host is gone.
 pub fn listen(listener: TcpListener, host: Weak<Host>, identity: Arc<Identity>) -> io::Result<()> {
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = Peers::default();
     thread::Builder::new().name("host-listener".into()).spawn(move || {
         for stream in listener.incoming() {
             if host.strong_count() == 0 {
@@ -204,13 +215,13 @@ pub fn listen(listener: TcpListener, host: Weak<Host>, identity: Arc<Identity>) 
                 thread::sleep(Duration::from_millis(200));
                 continue;
             };
-            let Some(guard) = Open::below(&open, CONNECTIONS) else { continue };
+            let Ok(peer) = stream.peer_addr().map(|address| address.ip().to_canonical()) else { continue };
+            let Some(guard) = Visit::from(&open, peer) else { continue };
             let (host, identity) = (host.clone(), identity.clone());
             let _ = thread::Builder::new().name("host-connection".into()).spawn(move || {
                 let _guard = guard;
-                let Ok(peer) = stream.peer_addr() else { return };
                 let _ = stream.set_nodelay(true);
-                let _ = serve(stream, &peer.ip().to_canonical().to_string(), "network", &identity, answer(&host));
+                let _ = serve(stream, &peer.to_string(), "network", &identity, answer(&host));
             });
         }
     })?;
@@ -225,6 +236,8 @@ pub fn answer(host: &Weak<Host>) -> impl FnOnce(Value, Duration) -> Answer {
     }
 }
 
+type Peers = Arc<Mutex<HashMap<IpAddr, usize>>>;
+
 /// One of the connections that may be open at the same time.
 pub struct Open(Arc<AtomicUsize>);
 impl Open {
@@ -237,6 +250,30 @@ impl Open {
 impl Drop for Open {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// The same over the network, where one device may only have some of them.
+struct Visit(Peers, IpAddr);
+impl Visit {
+    fn from(open: &Peers, peer: IpAddr) -> Option<Self> {
+        let mut peers = open.lock().unwrap_or_else(PoisonError::into_inner);
+        if peers.values().sum::<usize>() >= CONNECTIONS || peers.get(&peer).is_some_and(|count| *count >= PER_PEER) {
+            return None;
+        }
+        *peers.entry(peer).or_default() += 1;
+        Some(Self(open.clone(), peer))
+    }
+}
+impl Drop for Visit {
+    fn drop(&mut self) {
+        let mut peers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = peers.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                peers.remove(&self.1);
+            }
+        }
     }
 }
 
@@ -254,7 +291,7 @@ pub mod tests {
     fn refused(request: &str) -> (u16, &'static str) {
         match parse(request.as_bytes(), "192.0.2.1") {
             Request::Refused(status, message) => (status, message),
-            Request::Incomplete => (0, "incomplete"),
+            Request::Incomplete(_) => (0, "incomplete"),
             Request::Ready(_) => (200, "ready"),
         }
     }
@@ -289,6 +326,28 @@ pub mod tests {
         }
         assert_eq!(refused(&"a".repeat(HEADERS + 1)).1, "Invalid request headers.");
         assert_eq!(refused(&"a".repeat(TOTAL + 1)), (413, "Request too large."));
+    }
+
+    #[test]
+    fn a_body_is_read_once_it_is_all_there() {
+        let head = "POST /api/x HTTP/1.1\r\nContent-Length: 5\r\n\r\n";
+        let Request::Incomplete(needed) = parse(head.as_bytes(), "192.0.2.1") else { panic!("not incomplete") };
+        assert_eq!(needed, head.len() + 5);
+    }
+
+    #[test]
+    fn one_device_cannot_use_every_connection() {
+        let open = Peers::default();
+        let peer = |last| IpAddr::from([192, 0, 2, last]);
+        let mut guards: Vec<_> = (0..PER_PEER).map(|_| Visit::from(&open, peer(1)).unwrap()).collect();
+        assert!(Visit::from(&open, peer(1)).is_none());
+        for last in 2.. {
+            if guards.len() == CONNECTIONS { break; }
+            guards.extend((0..PER_PEER).map(|_| Visit::from(&open, peer(last)).unwrap()));
+        }
+        assert!(Visit::from(&open, peer(200)).is_none());
+        drop(guards);
+        assert!(Visit::from(&open, peer(1)).is_some() && open.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 
 /** One runtime per TV process, independent of its display activity. */
 object HostRuntime {
+    private const val CONNECTIONS = 64
     private val worker = Executors.newSingleThreadExecutor()
     private var js: QuickJs? = null
     private var server: NanoHTTPD? = null
@@ -50,7 +51,9 @@ object HostRuntime {
                                     val count = session.inputStream.read(bytes, read, length - read)
                                     require(count > 0); read += count
                                 }
-                                JSONObject(String(bytes, Charsets.UTF_8))
+                                // The parser has no depth limit of its own.
+                                try { JSONObject(String(bytes, Charsets.UTF_8)) }
+                                catch (error: StackOverflowError) { throw IllegalArgumentException("Nested too deeply") }
                             } else JSONObject.NULL
                             val request = JSONObject().put("method", method).put("path", session.uri)
                                 .put("headers", JSONObject(session.headers)).put("body", body)
@@ -67,6 +70,12 @@ object HostRuntime {
                         }
                     }
                 }
+                http.setAsyncRunner(object : NanoHTTPD.DefaultAsyncRunner() {
+                    // Every connection has a thread, so there must be an end to them.
+                    override fun exec(client: NanoHTTPD.ClientHandler) {
+                        if (getRunning().size >= CONNECTIONS) client.close() else super.exec(client)
+                    }
+                })
                 http.makeSecure(platform.tls(), arrayOf("TLSv1.2", "TLSv1.3"))
                 http.start(15000, false)
                 server = http
