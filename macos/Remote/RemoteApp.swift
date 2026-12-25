@@ -34,6 +34,7 @@ import SwiftUI
     }
     Window("Compact Timer", id: "compact") { CompactTimer(model: model) }
       .windowResizability(.contentSize)
+      .defaultSize(CompactTimer.size)
       .defaultPosition(.topTrailing)
   }
 }
@@ -207,6 +208,9 @@ struct StepView: View {
 
 /// A small window that stays above other apps.
 struct CompactTimer: View {
+  /// The window opens at this size and keeps it. On macOS 26 the app crashed
+  /// when the window resized itself to its contents while it opened.
+  static let size = CGSize(width: 300, height: 260)
   let model: RemoteModel
   var body: some View {
     Group {
@@ -225,7 +229,8 @@ struct CompactTimer: View {
         Text(model.session == nil ? "Open a kiosk first" : "No service loaded").foregroundStyle(.secondary)
       }
     }
-    .padding(20).frame(width: 300).frame(minHeight: 170)
+    // Long titles and cues shrink to fit.
+    .minimumScaleFactor(0.5).padding(20).frame(width: Self.size.width, height: Self.size.height)
     .background(WindowReader { $0.level = .floating; $0.collectionBehavior.insert(.canJoinAllSpaces) })
   }
 }

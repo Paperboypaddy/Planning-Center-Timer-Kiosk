@@ -107,8 +107,13 @@ final class AppsUITests: XCTestCase {
     remote.windows.buttons["Next"].firstMatch.click()
     Thread.sleep(forTimeInterval: 2)
     remote.typeKey("t", modifierFlags: .command)
-    XCTAssert(remote.windows["Compact Timer"].waitForExistence(timeout: 10))
-    let compact = XCTAttachment(screenshot: remote.windows["Compact Timer"].screenshot())
+    let small = remote.windows["Compact Timer"]
+    XCTAssert(small.waitForExistence(timeout: 10))
+    // It stays open while its contents change.
+    small.buttons["Back"].click()
+    Thread.sleep(forTimeInterval: 2)
+    XCTAssert(small.exists)
+    let compact = XCTAttachment(screenshot: small.screenshot())
     compact.name = "remote-4-compact"
     compact.lifetime = .keepAlways
     add(compact)
