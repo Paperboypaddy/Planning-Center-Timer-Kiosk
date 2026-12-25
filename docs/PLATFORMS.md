@@ -29,7 +29,7 @@ kiosk also has its own **Settings**, so a remote is never required.
 | Planning Center sign-in on the kiosk itself | ✅ | ✅ | ✅ | |
 | Found automatically on the network | ✅ | ✅ | ✅ | ✅ |
 | TV power (CEC) and daily reboot | ✅ | | | |
-| Wi-Fi setup | Raspberry Pi | | | |
+| Network setup with a phone, over Bluetooth or a hotspot | ✅ | | | |
 | Update from the settings | Ubuntu, Debian | | | |
 
 ```mermaid

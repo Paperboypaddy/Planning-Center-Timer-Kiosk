@@ -84,7 +84,7 @@ Keeps the existing Node server.
 
 | Platform | Network step |
 | --- | --- |
-| Raspberry Pi | Ethernet, or a temporary setup hotspot: a first QR joins it, the app sends the church Wi-Fi details, the kiosk switches over. Builds on `server/wifi.js` |
+| Linux kiosk | Ethernet, or a phone chooses the Wi-Fi over Bluetooth or a hotspot. See [NETWORK-SETUP.md](NETWORK-SETUP.md) |
 | Other Linux | Ethernet, or Wi-Fi set during install |
 | Windows, macOS | Already online through the operating system |
 
@@ -131,7 +131,7 @@ Tested on 23 Dec 2026 with the registered app, from a computer:
   flow above does not depend on it.
 
 Still to test: the phone loopback step on real iOS and Android devices, and
-the Raspberry Pi hotspot handover.
+network setup of a Linux kiosk over Bluetooth and its hotspot.
 
 ## Order
 
