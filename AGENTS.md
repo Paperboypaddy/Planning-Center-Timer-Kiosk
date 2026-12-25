@@ -137,6 +137,7 @@ screens.
 | `apple.yml` | Mac kiosk, Mac remote and Apple TV |
 | `windows.yml` | Windows kiosk, remote and installers |
 | `mobile.yml` | Phones, watches and Android TV |
+| `android.yml` | Phone APK. On a release, signs it and attaches it. Needs the [signing secrets](mobile/README.md#github-android-apks) |
 | `release.yml` | Runs when a release is published |
 
 ---
