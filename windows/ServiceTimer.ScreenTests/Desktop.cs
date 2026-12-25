@@ -137,9 +137,10 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
 
     public void Dispose()
     {
+        // The test may have closed the app itself already.
+        if (!Started.Remove(Process)) return;
         if (!Process.HasExited) Process.Kill(entireProcessTree: true);
         Process.WaitForExit(10000);
-        Started.Remove(Process);
         Process.Dispose();
     }
 }
