@@ -30,6 +30,28 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # Drive the Linux kiosk in a browser: layouts, sign-in on the computer itself,
+  # choosing a service and the running timer. All data is synthetic.
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --ignore-scripts playwright@1.66.1
+      - run: node tools/check-onboarding.js pictures
+        env:
+          KIOSK_CHROMIUM: /usr/bin/google-chrome
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-pictures
+          path: pictures
+
   # Source tarball for easy transfer to a Linux kiosk (no node_modules, no git).
   package:
     runs-on: ubuntu-latest

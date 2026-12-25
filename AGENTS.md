@@ -129,13 +129,13 @@ node tools/fixture-kiosk.js   # a whole kiosk with synthetic data
 
 ### Builds
 
-Build on GitHub Actions, not on a developer's Mac. Push your branch and read the
-run with `gh run watch`. Each workflow uploads its apps and pictures of the main
+Build and test on GitHub Actions, not on a developer's Mac. Push your branch and
+read the run with `gh run watch`. Each workflow uploads its apps and pictures of the main
 screens.
 
 | Workflow | Covers |
 | --- | --- |
-| `ci.yml` | Node tests and the Nix package |
+| `ci.yml` | Node tests, the Linux kiosk in a browser, and the Nix package |
 | `install-test.yml` | A full Linux install on a clean Ubuntu machine |
 | `apple.yml` | Mac kiosk, Mac remote and Apple TV |
 | `windows.yml` | Windows kiosk, remote and installers |

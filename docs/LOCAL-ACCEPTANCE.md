@@ -35,22 +35,8 @@ the kiosk portion of a clean template. No bootable disk image was produced.
 
 ## Local verification
 
-Use Node 20 or newer, the locked Flutter toolchain and the local resource
-broker for shared-machine work. Run these from a fresh checkout of this
-branch. Use offline dependency resolution when the cache is populated.
-
-```sh
-agent-broker run io-heavy -- npm ci --offline --no-audit --no-fund
-agent-broker run light -- node --test --test-concurrency=1
-for script in kiosk/*.sh .github/scripts/install-test.sh; do bash -n "$script" || exit 1; done
-(cd app && agent-broker run io-heavy -- npm ci --offline --dry-run --ignore-scripts --no-audit --no-fund)
-(cd mobile && agent-broker run memory-heavy -- bash -ec '
-  flutter pub get --offline
-  flutter analyze --no-pub
-  flutter test --no-pub --concurrency=1 -r expanded
-  flutter test --no-pub tool/computer_contract_test.dart -r expanded
-')
-```
+GitHub Actions runs every build and check. Push the branch and read the results
+there. `AGENTS.md` lists what each workflow covers.
 
 Each phone contract uses a test-only Node process, a synthetic certificate,
 a real Dart HTTPS client and a simulated authorization session on loopback
@@ -61,9 +47,7 @@ and reopens the saved pairing before sign-in. The TV variant bundles the same
 JavaScript as the two TV applications and substitutes the native bridge,
 including storage and provider responses. All three use the Flutter controller.
 
-With Playwright 1.65.0 and its Chromium browser available locally, set
-`NODE_PATH` to the containing node_modules directory if needed and run
-`agent-broker run light -- node tools/check-onboarding.js`. This checks
+The `screens` job in `ci.yml` runs `tools/check-onboarding.js`. This checks
 rendered images, screen bounds and overlap at 1024×768, 1280×720 and
 1920×1080 in both standard and simulated hotspot mode.
 
