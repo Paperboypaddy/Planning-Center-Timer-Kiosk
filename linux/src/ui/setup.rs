@@ -50,6 +50,7 @@ pub fn plan_picker(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Widget
     stack.add_named(&loading, Some("loading"));
     let plans = super::widgets::scroll(&margin);
     plans.set_propagate_natural_height(true);
+    plans.set_min_content_height(180);
     plans.set_max_content_height(340);
     stack.add_named(&plans, Some("list"));
     stack.add_named(&empty, Some("empty"));

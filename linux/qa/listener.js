@@ -24,10 +24,13 @@ const get = path => new Promise((resolve, reject) => {
 
 (async () => {
   // A client that offers nothing else can only connect with this group.
-  assert.equal((await connect({ ecdhCurve: 'X25519MLKEM768' })).protocol, 'TLSv1.3');
-  assert.equal((await connect({ ecdhCurve: 'X25519' })).protocol, 'TLSv1.3');
-  // TLS 1.2 also needs the curve of the kiosk's own certificate.
-  assert.equal((await connect({ maxVersion: 'TLSv1.2', ecdhCurve: 'X25519:P-256' })).protocol, 'TLSv1.2');
+  // For TLS 1.2, OpenSSL also needs the curve of the kiosk's certificate.
+  const failed = [];
+  for (const [groups, version] of [['X25519MLKEM768', 'TLSv1.3'], ['X25519', 'TLSv1.3'], ['X25519:P-256', 'TLSv1.2'], ['P-256', 'TLSv1.2']]) {
+    const result = await connect({ ecdhCurve: groups, maxVersion: version }).catch(error => ({ protocol: error.message }));
+    if (result.protocol !== version) failed.push(`${version} with ${groups}: ${result.protocol}`);
+  }
+  assert.deepEqual(failed, []);
 
   const status = await get('/api/auth/status');
   assert.equal(status.status, 200);

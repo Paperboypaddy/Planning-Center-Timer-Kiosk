@@ -66,7 +66,7 @@ fn style(dedicated: bool) {
     let color = |value: u32| format!("#{value:06x}");
     css.load_from_string(&format!(
         ".kiosk, window.screen {{ background: {background}; }}
-         window.screen:fullscreen {{ padding: 0; border: none; box-shadow: none; }}
+         window.screen.fullscreen {{ padding: 0; border: none; box-shadow: none; }}
          .kiosk .controls button {{ color: {text}; background: {raised}; border: 1px solid {stroke}; min-height: 40px; padding: 4px 18px; border-radius: 12px; font-size: 15px; font-weight: 600; }}
          .kiosk .controls button:hover {{ background: {stroke}; }}
          .kiosk .controls button:focus-visible {{ outline: 3px solid {accent}; outline-offset: 2px; }}
