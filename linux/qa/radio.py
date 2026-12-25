@@ -30,7 +30,7 @@ WORK = tempfile.mkdtemp(prefix="service-timer-radio-")
 os.chmod(WORK, 0o755)
 SERVICE, WRITE, NOTIFY = (f"7b1e000{n}-5c1d-4e0b-9d0e-6b5f2f3a7c10" for n in (1, 2, 3))
 OWNER = {"username": "owner", "password": "synthetic-password"}
-HALL, SECRET = "Example Hall", "synthetic-venue-pass"
+HALL, SECRET, CHANGED = "Example Hall", "synthetic-venue-pass", "synthetic-new-venue-pass"
 started = time.monotonic()
 children = []
 
@@ -96,7 +96,17 @@ def kiosk_wifi():
 
 
 def joined():
-    return kiosk_wifi() == ["connected", HALL]
+    return kiosk_wifi()[0] == "connected" and f"SSID: {HALL}\n" in sh("iw", "dev", "wlan0", "link")
+
+
+def known():
+    """The passwords that NetworkManager has for the building's network, by profile."""
+    found = {}
+    for line in sh("nmcli", "-t", "-f", "UUID,TYPE", "connection").splitlines():
+        uuid, kind = line.split(":")
+        if kind == "802-11-wireless" and sh("nmcli", "-g", "802-11-wireless.ssid", "connection", "show", "uuid", uuid).strip() == HALL:
+            found[uuid] = sh("nmcli", "-s", "-g", "802-11-wireless-security.psk", "connection", "show", "uuid", uuid).strip()
+    return found
 
 
 def fingerprint(folder):
@@ -106,11 +116,15 @@ def fingerprint(folder):
 # --- The router and the phone's Wi-Fi, each in a network of its own ------------
 class Router:
     def __init__(self):
-        with open(os.path.join(WORK, "hostapd.conf"), "w") as file:
-            file.write(f"interface=wlan1\nssid={HALL}\nhw_mode=g\nchannel=6\nwpa=2\nwpa_key_mgmt=WPA-PSK\n"
-                       f"rsn_pairwise=CCMP\nwpa_passphrase={SECRET}\n")
+        self.password(SECRET)
         sh("ip", "netns", "exec", "hall", "ip", "address", "add", "198.51.100.1/24", "dev", "wlan1")
         self.child = None
+
+    def password(self, secret):
+        self.secret = secret
+        with open(os.path.join(WORK, "hostapd.conf"), "w") as file:
+            file.write(f"interface=wlan1\nssid={HALL}\nhw_mode=g\nchannel=6\nwpa=2\nwpa_key_mgmt=WPA-PSK\n"
+                       f"rsn_pairwise=CCMP\nwpa_passphrase={secret}\n")
 
     def on(self):
         say("the router starts")
@@ -319,7 +333,7 @@ def over_bluetooth(router):
     status, data, _, _ = phone.ask("POST", "network/join", {"ssid": HALL, "password": "wrong-synthetic"}, cookie, pin)
     assert status == 502 and data["error"] and "wrong-synthetic" not in json.dumps(data), data
     say("  " + data["error"])
-    assert HALL not in sh("nmcli", "-t", "-f", "NAME", "connection"), "The wrong password is still saved."
+    assert not known(), "The wrong password is still saved."
     status, data, _, _ = phone.ask("POST", "network/join", {"ssid": HALL, "password": SECRET}, cookie, pin)
     assert status == 200 and data["online"] and data["ssid"] == HALL, data
     address = data["addresses"][0].split("/")[2].split(":")[0]
@@ -347,6 +361,37 @@ def over_bluetooth(router):
     router.on()
     until("the known network", joined, 300)
     until("the end of setup", lambda: not phone.advertised(), 30)
+
+    say("=== A wrong password for the network it knows")
+    before = known()
+    assert list(before.values()) == [SECRET]
+    router.off()
+    until("Bluetooth setup", phone.advertised, 120)
+    phone.connect()
+    cookie = phone.ask("POST", "auth/login", OWNER, pin=pin)[2]
+    router.on()
+    time.sleep(3)
+    status, data, _, _ = phone.ask("POST", "network/join", {"ssid": HALL, "password": "wrong-synthetic"}, cookie, pin)
+    say("  " + str(data.get("error")))
+    phone.leave()
+    after = known()
+    say(f"  profiles for it: {len(after)}, the same ones: {set(after) == set(before)}, with the old password: {after == before}")
+    assert status == 502, data
+    until("the known network", joined, 300)
+    assert known() == before
+    until("the end of setup", lambda: not phone.advertised(), 30)
+
+    say("=== The network it knows has a new password")
+    router.off()
+    router.password(CHANGED)
+    router.on()
+    until("Bluetooth setup", phone.advertised, 180)
+    phone.connect()
+    cookie = phone.ask("POST", "auth/login", OWNER, pin=pin)[2]
+    status, data, _, _ = phone.ask("POST", "network/join", {"ssid": HALL, "password": CHANGED}, cookie, pin)
+    assert status == 200 and data["online"] and data["ssid"] == HALL, data
+    phone.leave()
+    assert list(known().values()) == [CHANGED], "Only the new password stays."
     end(app)
     router.off()
 
@@ -374,7 +419,8 @@ def over_hotspot(router):
     until("the end of the hotspot", lambda: "FirstRun" not in sh("nmcli", "-t", "-f", "NAME", "connection"), 30)
 
     say("=== Another network over the hotspot")
-    sh("nmcli", "connection", "delete", "id", HALL)
+    for uuid in known():
+        sh("nmcli", "connection", "delete", "uuid", uuid)
     router.off()
     until("the hotspot", lambda: ssid in hotspots(), 150, 2)
     wifi = hotspot(ssid)
@@ -389,7 +435,7 @@ def over_hotspot(router):
     data = phone("GET", "network", cookie=cookie)[1]
     assert data["error"] and not data["online"], data
     say("  " + data["error"])
-    assert phone("POST", "network/join", {"ssid": HALL, "password": SECRET}, cookie)[0] == 202
+    assert phone("POST", "network/join", {"ssid": HALL, "password": router.secret}, cookie)[0] == 202
     until("the new network", joined, 90)
     end(wifi)
     address = sh("nmcli", "-g", "IP4.ADDRESS", "device", "show", "wlan0").strip().split("/")[0]
@@ -442,5 +488,5 @@ finally:
         path = os.path.join(WORK, name + ".log")
         if os.path.exists(path):
             text = open(path).read()
-            assert SECRET not in text or name != "kiosk", "The kiosk logged a password."
+            assert name != "kiosk" or not any(secret in text for secret in (SECRET, CHANGED)), "The kiosk logged a password."
             print(f"--- {name}\n{text[-4000:]}")
