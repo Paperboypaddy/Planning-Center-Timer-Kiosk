@@ -3,7 +3,7 @@
 // Hands finished builds to testers. It never touches a public release:
 //   node stores.js play <package> <name> <track>=<file.aab>...
 //     Puts each bundle on its internal track, all in one change.
-//   node stores.js testflight <bundle id> <IOS|TV_OS> <build number> <internal group> [external group]
+//   node stores.js testflight <bundle id> <IOS|TV_OS|MAC_OS> <build number> <internal group> [external group]
 //     Waits until Apple has processed the build, then gives it to the internal group.
 //     With an external group, also sends it to Apple's beta review for that group.
 // Keys come from GOOGLE_SERVICE_ACCOUNT (the JSON file's text), or from
@@ -70,10 +70,10 @@ async function testflight({ keyId, issuer, key }, bundle, platform, number, grou
   if (!group?.attributes.isInternalGroup) throw new Error(`${groupName} is not an internal group.`);
   const external = externalName && groups.find(({ attributes }) => attributes.name === externalName);
   if (externalName && external?.attributes.isInternalGroup !== false) throw new Error(`${externalName} is not an external group.`);
-  const builds = filter => apple(`builds?filter[app]=${app.id}&filter[preReleaseVersion.platform]=${platform}&sort=-uploadedDate&${filter}`);
+  const builds = filter => apple(`builds?filter[app]=${app.id}&sort=-uploadedDate&${filter}`);
   let build;
   for (let tries = 0; ; tries++) {
-    build = (await builds(`filter[version]=${number}&limit=1`)).data[0];
+    build = (await builds(`filter[preReleaseVersion.platform]=${platform}&filter[version]=${number}&limit=1`)).data[0];
     const state = build?.attributes.processingState;
     if (state === 'VALID') break;
     if (state === 'FAILED' || state === 'INVALID') throw new Error(`Apple refused build ${number}: ${state}.`);
@@ -81,7 +81,8 @@ async function testflight({ keyId, issuer, key }, bundle, platform, number, grou
     await wait(30000);
   }
   if (build.attributes.usesNonExemptEncryption == null) {
-    // The owner answered Apple's encryption question for an earlier build.
+    // The owner answered Apple's encryption question for an earlier build of this
+    // app. Its platforms share the same code for this.
     const answered = (await builds('limit=20')).data.find(({ attributes }) => attributes.usesNonExemptEncryption != null);
     if (!answered) throw new Error(`Answer Apple's encryption question for build ${number} once, in App Store Connect.`);
     await apple(`builds/${build.id}`, { method: 'PATCH', body: { data: { type: 'builds', id: build.id,

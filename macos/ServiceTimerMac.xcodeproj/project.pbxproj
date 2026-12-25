@@ -220,7 +220,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.tv;
 				PRODUCT_NAME = "Service Timer";
 			};
 			name = Debug;
@@ -235,7 +235,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.tv;
 				PRODUCT_NAME = "Service Timer";
 			};
 			name = Release;
@@ -250,7 +250,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer Remote";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.remote;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer;
 				PRODUCT_NAME = "Service Timer Remote";
 			};
 			name = Debug;
@@ -265,7 +265,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Service Timer Remote";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer.remote;
+				PRODUCT_BUNDLE_IDENTIFIER = com.paperboypaddy.servicetimer;
 				PRODUCT_NAME = "Service Timer Remote";
 			};
 			name = Release;

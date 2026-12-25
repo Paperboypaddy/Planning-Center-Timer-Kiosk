@@ -43,6 +43,8 @@ The **Store uploads** workflow (`.github/workflows/stores.yml`) builds, signs an
 | --- | --- |
 | iPhone, with its widget and watch app | TestFlight, one internal group and, if set, one external group |
 | Apple TV | The same |
+| Mac remote | The same groups as the iPhone app. Both are one app at Apple |
+| Mac kiosk | The same groups as the Apple TV app. Both are one app at Apple |
 | Android phone and Wear OS | Google Play, `internal` and `wear:internal` |
 | Android TV | Google Play, `internal` |
 
@@ -61,7 +63,9 @@ Each store needs only its own keys. To turn uploads on, create an environment na
 | `PLAY_KEYSTORE_BASE64`, `PLAY_KEYSTORE_PASSWORD`, `PLAY_KEY_ALIAS` | The Google Play upload key. One password for the store and the key |
 | `GOOGLE_SERVICE_ACCOUNT` | JSON key of a service account that may release to testing tracks |
 | `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD` | The Apple Distribution certificate as a `.p12` file |
-| `APPLE_PROFILES_BASE64` | A zip of the App Store profiles for the app, its widget, the watch app and the TV app |
+| `APPLE_INSTALLER_BASE64`, `APPLE_INSTALLER_PASSWORD` | The Mac installer certificate (`MAC_INSTALLER_DISTRIBUTION`) as a `.p12` file |
+| `APPLE_PROFILES_BASE64` | A zip of the App Store profiles for the iPhone app, its widget, the watch app and the TV app |
+| `APPLE_MAC_PROFILES_BASE64` | The same for both Mac apps. One secret would be too small for all |
 | `APP_STORE_KEY_ID`, `APP_STORE_ISSUER_ID`, `APP_STORE_PRIVATE_KEY` | An App Store Connect API key |
 
 `tool/store-apple.sh phone 1 --no-upload` tests the Apple signing on a Mac that has the certificate. `test/stores.test.js` covers the store requests.

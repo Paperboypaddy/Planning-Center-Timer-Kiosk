@@ -1,6 +1,6 @@
 name: Store uploads
 
-# Builds, signs and uploads the phone, watch and TV apps to testers: TestFlight
+# Builds, signs and uploads the phone, watch, TV and Mac apps to testers: TestFlight
 # and Google Play's internal tracks. Never to the public stores. Runs for each published
 # release, or by hand. The keys are in the "stores" environment, and nothing
 # runs until its variable STORE_UPLOADS names a store: "google", "apple" or
@@ -115,6 +115,8 @@ jobs:
         include:
           - { app: phone, bundle: com.paperboypaddy.servicetimer, platform: IOS }
           - { app: tv, bundle: com.paperboypaddy.servicetimer.tv, platform: TV_OS }
+          - { app: mac-kiosk, bundle: com.paperboypaddy.servicetimer.tv, platform: MAC_OS }
+          - { app: mac-remote, bundle: com.paperboypaddy.servicetimer, platform: MAC_OS }
     env:
       BUILD: ${{ needs.check.outputs.build }}
     steps:
@@ -128,9 +130,9 @@ jobs:
         if: matrix.app == 'phone'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
-      # The Apple TV app bundles the shared kiosk server.
+      # These apps bundle the shared kiosk server.
       - run: npm ci
-        if: matrix.app == 'tv'
+        if: matrix.app != 'phone'
       - run: flutter pub get --enforce-lockfile
         if: matrix.app == 'phone'
         working-directory: mobile
@@ -138,7 +140,9 @@ jobs:
         env:
           CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          PROFILES_ZIP: ${{ secrets.APPLE_PROFILES_BASE64 }}
+          INSTALLER: ${{ secrets.APPLE_INSTALLER_BASE64 }}
+          INSTALLER_PASSWORD: ${{ secrets.APPLE_INSTALLER_PASSWORD }}
+          PROFILES_ZIP: ${{ matrix.platform == 'MAC_OS' && secrets.APPLE_MAC_PROFILES_BASE64 || secrets.APPLE_PROFILES_BASE64 }}
           PRIVATE_KEY: ${{ secrets.APP_STORE_PRIVATE_KEY }}
           KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
         run: |
@@ -153,6 +157,10 @@ jobs:
           security set-keychain-settings -lut 7200 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$RUNNER_TEMP/keys/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          if [[ "${{ matrix.platform }}" == MAC_OS ]]; then
+            printf '%s' "$INSTALLER" | base64 --decode > "$RUNNER_TEMP/keys/installer.p12"
+            security import "$RUNNER_TEMP/keys/installer.p12" -k "$keychain" -P "$INSTALLER_PASSWORD" -T /usr/bin/productbuild -T /usr/bin/productsign
+          fi
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
       - name: Build, sign and upload
@@ -167,8 +175,8 @@ jobs:
           APP_STORE_KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
           APP_STORE_ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
           APP_STORE_PRIVATE_KEY: ${{ secrets.APP_STORE_PRIVATE_KEY }}
-          GROUP: ${{ matrix.app == 'tv' && vars.TESTFLIGHT_TV_GROUP || vars.TESTFLIGHT_GROUP }}
-          EXTERNAL_GROUP: ${{ matrix.app == 'tv' && vars.TESTFLIGHT_TV_EXTERNAL_GROUP || matrix.app == 'phone' && vars.TESTFLIGHT_EXTERNAL_GROUP || '' }}
+          GROUP: ${{ endsWith(matrix.bundle, '.tv') && vars.TESTFLIGHT_TV_GROUP || vars.TESTFLIGHT_GROUP }}
+          EXTERNAL_GROUP: ${{ endsWith(matrix.bundle, '.tv') && vars.TESTFLIGHT_TV_EXTERNAL_GROUP || !endsWith(matrix.bundle, '.tv') && vars.TESTFLIGHT_EXTERNAL_GROUP || '' }}
         run: node mobile/tool/stores.js testflight ${{ matrix.bundle }} ${{ matrix.platform }} "$BUILD" "$GROUP" "$EXTERNAL_GROUP"
       - name: Remove the keys
         if: always()
