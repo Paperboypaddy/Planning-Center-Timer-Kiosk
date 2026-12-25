@@ -1,7 +1,7 @@
 name: Store uploads
 
 # Builds, signs and uploads the phone, watch and TV apps to testers: TestFlight
-# and Google Play's internal tracks. Never to the public. Runs for each published
+# and Google Play's internal tracks. Never to the public stores. Runs for each published
 # release, or by hand. The keys are in the "stores" environment, and nothing
 # runs until its variable STORE_UPLOADS names a store: "google", "apple" or
 # "google apple". See mobile/README.md.
@@ -168,7 +168,8 @@ jobs:
           APP_STORE_ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
           APP_STORE_PRIVATE_KEY: ${{ secrets.APP_STORE_PRIVATE_KEY }}
           GROUP: ${{ matrix.app == 'tv' && vars.TESTFLIGHT_TV_GROUP || vars.TESTFLIGHT_GROUP }}
-        run: node mobile/tool/stores.js testflight ${{ matrix.bundle }} ${{ matrix.platform }} "$BUILD" "$GROUP"
+          EXTERNAL_GROUP: ${{ matrix.app == 'tv' && vars.TESTFLIGHT_TV_EXTERNAL_GROUP || matrix.app == 'phone' && vars.TESTFLIGHT_EXTERNAL_GROUP || '' }}
+        run: node mobile/tool/stores.js testflight ${{ matrix.bundle }} ${{ matrix.platform }} "$BUILD" "$GROUP" "$EXTERNAL_GROUP"
       - name: Remove the keys
         if: always()
         run: |

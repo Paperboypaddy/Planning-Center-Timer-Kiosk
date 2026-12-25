@@ -41,8 +41,8 @@ The **Store uploads** workflow (`.github/workflows/stores.yml`) builds, signs an
 
 | App | Goes to |
 | --- | --- |
-| iPhone, with its widget and watch app | TestFlight, one internal group |
-| Apple TV | TestFlight, one internal group |
+| iPhone, with its widget and watch app | TestFlight, one internal group and, if set, one external group |
+| Apple TV | The same |
 | Android phone and Wear OS | Google Play, `internal` and `wear:internal` |
 | Android TV | Google Play, `internal` |
 
@@ -54,6 +54,7 @@ Each store needs only its own keys. To turn uploads on, create an environment na
 | --- | --- |
 | `STORE_UPLOADS` | The stores to upload to: `google`, `apple` or `google apple`. Without it, the workflow does nothing |
 | `TESTFLIGHT_GROUP`, `TESTFLIGHT_TV_GROUP` | Names of the internal TestFlight groups |
+| `TESTFLIGHT_EXTERNAL_GROUP`, `TESTFLIGHT_TV_EXTERNAL_GROUP` | Optional. Names of external groups. Each build is then also sent to Apple's beta review, and those testers get it once Apple approves it |
 
 | Secret | Value |
 | --- | --- |

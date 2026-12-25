@@ -3,8 +3,9 @@
 // Hands finished builds to testers. It never touches a public release:
 //   node stores.js play <package> <name> <track>=<file.aab>...
 //     Puts each bundle on its internal track, all in one change.
-//   node stores.js testflight <bundle id> <IOS|TV_OS> <build number> <group>
-//     Waits until Apple has processed the build, then gives it to one internal group.
+//   node stores.js testflight <bundle id> <IOS|TV_OS> <build number> <internal group> [external group]
+//     Waits until Apple has processed the build, then gives it to the internal group.
+//     With an external group, also sends it to Apple's beta review for that group.
 // Keys come from GOOGLE_SERVICE_ACCOUNT (the JSON file's text), or from
 // APP_STORE_KEY_ID, APP_STORE_ISSUER_ID and APP_STORE_PRIVATE_KEY.
 const crypto = require('node:crypto');
@@ -58,14 +59,17 @@ async function play(account, name, releases, version) {
   }
 }
 
-async function testflight({ keyId, issuer, key }, bundle, platform, number, groupName, wait = ms => new Promise(done => setTimeout(done, ms))) {
+async function testflight({ keyId, issuer, key }, bundle, platform, number, groupName, externalName, wait = ms => new Promise(done => setTimeout(done, ms))) {
   // Tokens last 20 minutes at most, and processing can take longer.
   const apple = (path, options) => call(`${APPLE}/${path}`, token({ alg: 'ES256', kid: keyId, typ: 'JWT' },
     { iss: issuer, exp: inMinutes(15), aud: 'appstoreconnect-v1' }, key), options);
   const app = (await apple(`apps?filter[bundleId]=${bundle}`)).data.find(({ attributes }) => attributes.bundleId === bundle);
   if (!app) throw new Error(`No app ${bundle}.`);
-  const group = (await apple(`apps/${app.id}/betaGroups?limit=200`)).data.find(({ attributes }) => attributes.name === groupName);
+  const groups = (await apple(`apps/${app.id}/betaGroups?limit=200`)).data;
+  const group = groups.find(({ attributes }) => attributes.name === groupName);
   if (!group?.attributes.isInternalGroup) throw new Error(`${groupName} is not an internal group.`);
+  const external = externalName && groups.find(({ attributes }) => attributes.name === externalName);
+  if (externalName && external?.attributes.isInternalGroup !== false) throw new Error(`${externalName} is not an external group.`);
   const builds = filter => apple(`builds?filter[app]=${app.id}&filter[preReleaseVersion.platform]=${platform}&sort=-uploadedDate&${filter}`);
   let build;
   for (let tries = 0; ; tries++) {
@@ -83,10 +87,37 @@ async function testflight({ keyId, issuer, key }, bundle, platform, number, grou
     await apple(`builds/${build.id}`, { method: 'PATCH', body: { data: { type: 'builds', id: build.id,
       attributes: { usesNonExemptEncryption: answered.attributes.usesNonExemptEncryption } } } });
   }
-  if (!group.attributes.hasAccessToAllBuilds) {
-    await apple(`betaGroups/${group.id}/relationships/builds`, { method: 'POST', body: { data: [{ type: 'builds', id: build.id }] } });
-  }
+  const give = ({ id }) => apple(`betaGroups/${id}/relationships/builds`, { method: 'POST', body: { data: [{ type: 'builds', id: build.id }] } });
+  if (!group.attributes.hasAccessToAllBuilds) await give(group);
   console.log(`${bundle}: ${number} is ready for ${groupName}`);
+  if (!external) return;
+
+  // Apple reviews what outside testers get, and wants to know what to test.
+  const change = (type, id, attributes) => apple(`${type}/${id}`, { method: 'PATCH', body: { data: { type, id, attributes } } });
+  const notes = (await apple(`builds/${build.id}/betaBuildLocalizations`)).data;
+  const whatsNew = 'Please try pairing, signing in and running the timer, and report anything that looks wrong.';
+  if (!notes.length) {
+    await apple('betaBuildLocalizations', { method: 'POST', body: { data: { type: 'betaBuildLocalizations', attributes: { locale: 'en-US', whatsNew },
+      relationships: { build: { data: { type: 'builds', id: build.id } } } } } });
+  }
+  for (const note of notes) if (!note.attributes.whatsNew) await change('betaBuildLocalizations', note.id, { whatsNew });
+  const detail = async () => (await apple(`builds/${build.id}/buildBetaDetail`)).data;
+  let state = await detail();
+  await change('buildBetaDetails', state.id, { autoNotifyEnabled: true });
+  await give(external);
+  // The answer to the encryption question takes a moment to arrive here.
+  for (let tries = 0; ['PROCESSING', 'MISSING_EXPORT_COMPLIANCE'].includes(state.attributes.externalBuildState) && tries < 20; tries++) {
+    await wait(30000);
+    state = await detail();
+  }
+  const now = state.attributes.externalBuildState;
+  if (now === 'READY_FOR_BETA_SUBMISSION') {
+    await apple('betaAppReviewSubmissions', { method: 'POST', body: { data: { type: 'betaAppReviewSubmissions',
+      relationships: { build: { data: { type: 'builds', id: build.id } } } } } });
+  } else if (!['WAITING_FOR_BETA_REVIEW', 'IN_BETA_REVIEW', 'BETA_APPROVED', 'READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'].includes(now)) {
+    throw new Error(`Build ${number} cannot go to ${externalName}: ${now}.`);
+  }
+  console.log(`${bundle}: ${number} goes to ${externalName} when Apple approves it`);
 }
 
 async function main([command, ...args]) {
