@@ -124,7 +124,7 @@ void main() {
     });
     final api = HttpsKioskApi();
     await expectLater(
-      api.inspect(kioskAddress('127.0.0.1:${server.port}'), 'Stalled'),
+      api.inspect(kioskAddress('localhost:${server.port}'), 'Stalled'),
       throwsA(isA<TimeoutException>()),
     );
     await peerClosed.future.timeout(const Duration(seconds: 3));

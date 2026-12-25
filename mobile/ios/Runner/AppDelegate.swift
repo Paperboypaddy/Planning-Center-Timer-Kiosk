@@ -8,11 +8,13 @@ import WidgetKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let bridge = DeviceBridge()
   private let production = ProductionBridge()
+  private let bluetooth = BluetoothBridge()
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     bridge.register(engineBridge.applicationRegistrar.messenger())
     production.register(engineBridge.applicationRegistrar.messenger())
+    bluetooth.register(engineBridge.applicationRegistrar.messenger())
   }
 }
 

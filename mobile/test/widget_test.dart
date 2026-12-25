@@ -68,6 +68,7 @@ class FakeApi implements KioskApi {
     String path, {
     Json? body,
     String? cookie,
+    String? networkToken,
   }) async {
     calls.add(path);
     cookies.add(cookie);

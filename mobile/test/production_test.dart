@@ -72,6 +72,7 @@ class ProductionApi implements KioskApi {
     String path, {
     Json? body,
     String? cookie,
+    String? networkToken,
   }) async {
     requests.add((kiosk.id, path, cookie, body));
     if (path == 'auth/status' && needsSetup) {

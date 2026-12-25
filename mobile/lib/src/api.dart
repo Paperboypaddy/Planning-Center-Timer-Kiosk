@@ -27,6 +27,7 @@ abstract interface class KioskApi {
     String path, {
     Json? body,
     String? cookie,
+    String? networkToken,
   });
 }
 
@@ -36,6 +37,9 @@ class HttpsKioskApi implements KioskApi {
     final now = DateTime.now();
     return !now.isBefore(cert.startValidity) && !now.isAfter(cert.endValidity);
   }
+
+  // Bluetooth is slow, and only its bridge uses this phone's own address.
+  static int _patience(Uri address) => address.host == '127.0.0.1' ? 4 : 1;
 
   @override
   Future<Kiosk> inspect(Uri address, String name) async {
@@ -54,7 +58,9 @@ class HttpsKioskApi implements KioskApi {
       onBadCertificate: _valid,
     );
     try {
-      socket = await handshake.timeout(const Duration(seconds: 5));
+      socket = await handshake.timeout(
+        const Duration(seconds: 5) * _patience(address),
+      );
       final cert = socket.peerCertificate;
       if (cert == null || !_valid(cert)) {
         throw const HandshakeException('Kiosk certificate missing or expired.');
@@ -83,13 +89,15 @@ class HttpsKioskApi implements KioskApi {
     String path, {
     Json? body,
     String? cookie,
+    String? networkToken,
   }) async {
     if (!_routes.hasMatch(path)) throw ArgumentError.value(path);
     final pairing = path == 'pairing/start' || path == 'pairing/finish';
     final client = HttpClient(
       context: SecurityContext(withTrustedRoots: false),
     );
-    client.connectionTimeout = const Duration(seconds: 3);
+    final patience = _patience(kiosk.address);
+    client.connectionTimeout = const Duration(seconds: 3) * patience;
     client.findProxy = (_) => 'DIRECT';
     client.badCertificateCallback = (cert, host, port) =>
         _valid(cert) &&
@@ -112,6 +120,9 @@ class HttpsKioskApi implements KioskApi {
         request.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
         if (!pairing && cookie != null) {
           request.headers.set(HttpHeaders.cookieHeader, cookie);
+        }
+        if (networkToken != null) {
+          request.headers.set('X-Network-Token', networkToken);
         }
         if (body != null) {
           request.headers.contentType = ContentType.json;
@@ -147,7 +158,7 @@ class HttpsKioskApi implements KioskApi {
           }
         }
         return ApiResult(data, newCookie);
-      })().timeout(timeout);
+      })().timeout(timeout * patience);
     } finally {
       client.close(force: true);
     }

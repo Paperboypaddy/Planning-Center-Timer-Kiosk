@@ -37,6 +37,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Find a Service Timer kiosk next to you and connect it to Wi-Fi.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the pairing QR code shown on your kiosk TV.</string>
 	<key>NSFaceIDUsageDescription</key>
