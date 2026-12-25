@@ -16,12 +16,13 @@ Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\
 Console.WriteLine($"Screen size change: {Screen.Resize(1920, 1080)}");
 
 using var automation = new UIA3Automation();
-var checks = 0;
+var (checks, failed) = (0, 0);
+// A failed check does not end the run, so one run shows every problem.
 void Check(string what, bool passed)
 {
     checks++;
     Console.WriteLine($"  {(passed ? "ok" : "FAILED")}: {what}");
-    if (!passed) throw new InvalidOperationException("Failed: " + what);
+    if (!passed) failed++;
 }
 
 void RevealMenu()
@@ -63,7 +64,10 @@ try
     kiosk.Until("a running countdown", () => kiosk.ById("Clock").Name is not "01:00");
     Screen.MoveMouse(1900, 20);
     kiosk.Until("the menu to hide", () => !kiosk.Has("All settings"), TimeSpan.FromSeconds(12));
+    Console.WriteLine("  pointer: " + Screen.Cursor);
     Check("the mouse pointer hides with the menu", !Screen.CursorVisible);
+    Screen.MoveMouse(1899, 20);
+    Console.WriteLine("  pointer after a tiny move: " + Screen.Cursor);
     kiosk.Picture($"{theme}-07-kiosk-running");
 
     Driver.Press(VirtualKeyShort.ESCAPE);
@@ -181,8 +185,8 @@ try
     }
     Check("the kiosk is still running", !kiosk.Process.HasExited);
 
-    Console.WriteLine($"{theme}: {checks} checks passed");
-    return 0;
+    Console.WriteLine($"{theme}: {checks - failed} of {checks} checks passed");
+    return failed == 0 ? 0 : 1;
 }
 // The filter runs before the apps are closed, so the picture shows them.
 catch (Exception error) when (Report(error)) { return 1; }
