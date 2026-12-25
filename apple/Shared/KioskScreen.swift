@@ -39,7 +39,7 @@ struct KioskScreen: View {
         .accessibilityAddTraits(.isHeader)
       Group {
         if view.qr == "large" {
-          code.frame(width: 36 * u, height: 36 * u)
+          code.aspectRatio(1, contentMode: .fit).frame(maxWidth: 44 * u, maxHeight: 44 * u)
         } else if timing || view.screen == "ready" {
           Text(clock)
             .font(.system(size: (clock.count > 6 ? 21 : 26) * u, weight: .heavy, design: .monospaced))
@@ -59,7 +59,9 @@ struct KioskScreen: View {
         if showsCode, view.qr == "small" || snapshot?.qr.map({ $0.ttl > age * 1000 }) == true && view.qr != "large" {
           code.frame(width: 14 * u, height: 14 * u)
         }
-        line(snapshot != nil && age > 2.5 ? "Reconnecting · \(Int(age))s ago" : view.detail, 2.3 * u, .medium, KioskColors.muted, 1)
+        // No width limit here: it would push the code away from the centre.
+        let status = snapshot != nil && age > 2.5 ? "Reconnecting · \(Int(age))s ago" : view.detail
+        if !status.isEmpty { Text(status).font(.system(size: 2.3 * u, weight: .medium)).foregroundStyle(KioskColors.muted).lineLimit(1) }
       }.frame(minHeight: 5 * u)
     }
     .foregroundStyle(KioskColors.text)
