@@ -1,0 +1,56 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/android.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The Flutter application and bundled TV host live on the integration branch.
+          ref: 599bffca686bed1f279347bfe8b97a867037cbd0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # Gradle assembles the bundled TV host alongside the phone app.
+      - name: Install TV host build dependencies
+        run: npm ci --include=dev
+      - name: Check out Flutter 3.50.1
+        uses: actions/checkout@v4
+        with:
+          repository: flutter/flutter
+          ref: refs/tags/3.50.1
+          path: .flutter-sdk
+          persist-credentials: false
+      - name: Add Flutter to PATH
+        run: |
+          test "$(git -C .flutter-sdk rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          echo "$GITHUB_WORKSPACE/.flutter-sdk/bin" >> "$GITHUB_PATH"
+      - name: Install locked Flutter dependencies
+        working-directory: mobile
+        run: flutter pub get --enforce-lockfile
+      - name: Build debug APK
+        working-directory: mobile
+        run: |
+          flutter build apk --debug --no-pub
+          cp build/app/outputs/flutter-apk/app-debug.apk ServiceTimer-Android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ServiceTimer-Android
+          path: mobile/ServiceTimer-Android-debug.apk
+          if-no-files-found: error
