@@ -19,10 +19,15 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
         var start = new ProcessStartInfo(exe, args) { UseShellExecute = false };
         start.Environment["SERVICE_TIMER_QA_DATA"] = data;
         start.Environment["SERVICE_TIMER_QA_SYNTHETIC_PCO"] = "1";
-        return new Driver(automation, Process.Start(start)!, output);
+        var process = Process.Start(start)!;
+        Started.Add(process);
+        return new Driver(automation, process, output);
     }
 
     public Process Process { get; } = process;
+
+    /// <summary>The apps that are still in use, to report how they ended when a test fails.</summary>
+    public static List<Process> Started { get; } = [];
 
     public AutomationElement[] Windows() => automation.GetDesktop().FindAllChildren(by => by.ByProcessId(Process.Id));
 
@@ -93,6 +98,7 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
     {
         if (!Process.HasExited) Process.Kill(entireProcessTree: true);
         Process.WaitForExit(10000);
+        Started.Remove(Process);
         Process.Dispose();
     }
 }

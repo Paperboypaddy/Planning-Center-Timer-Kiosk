@@ -187,9 +187,21 @@ try
     Console.WriteLine($"{theme}: {checks} checks passed");
     return 0;
 }
-catch (Exception error)
+// The filter runs before the apps are closed, so the picture shows them.
+catch (Exception error) when (Report(error)) { return 1; }
+finally
+{
+    try { Directory.Delete(data, recursive: true); }
+    catch (IOException) { }
+}
+
+bool Report(Exception error)
 {
     Console.WriteLine(error);
+    foreach (var process in Driver.Started)
+    {
+        Console.WriteLine($"{process.StartInfo.FileName}: {(process.HasExited ? $"ended with 0x{process.ExitCode:X8}" : "running")}");
+    }
     using var image = Capture.Screen();
     image.ToFile(Path.Combine(output, $"{theme}-99-failure.png"));
     foreach (var log in Directory.GetFiles(data, "*.log", SearchOption.AllDirectories))
@@ -197,10 +209,5 @@ catch (Exception error)
         Console.WriteLine("--- " + Path.GetFileName(log));
         Console.WriteLine(File.ReadAllText(log));
     }
-    return 1;
-}
-finally
-{
-    try { Directory.Delete(data, recursive: true); }
-    catch (IOException) { }
+    return true;
 }

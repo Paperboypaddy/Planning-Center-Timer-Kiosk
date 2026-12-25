@@ -80,18 +80,27 @@ begin
   Result := FileExists(ExpandConstant('{app}\{#MyAppExe}'));
 end;
 
-// Where the Electron kiosk was installed, if someone chose another folder.
+var
+  OldPath: String;
+
 function OldFolder(Param: String): String;
 begin
-  if not RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A4F90B3D-06E3-4F21-B383-B6DB22ED16C4}_is1', 'InstallLocation', Result)
-    or not FileExists(AddBackslash(Result) + '{#OldName}.exe') then
-    Result := ExpandConstant('{autopf}\{#OldName}');
-  Result := RemoveBackslashUnlessRoot(Result);
+  Result := OldPath;
 end;
 
 function HasOldApp: Boolean;
 begin
-  Result := FileExists(OldFolder('') + '\{#OldName}.exe');
+  Result := FileExists(OldPath + '\{#OldName}.exe');
+end;
+
+// Where the Electron kiosk is, if someone chose another folder. Asked once,
+// because deleting its files changes the answer.
+procedure FindOldApp;
+begin
+  if not RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A4F90B3D-06E3-4F21-B383-B6DB22ED16C4}_is1', 'InstallLocation', OldPath)
+    or not FileExists(AddBackslash(OldPath) + '{#OldName}.exe') then
+    OldPath := ExpandConstant('{autopf}\{#OldName}');
+  OldPath := RemoveBackslashUnlessRoot(OldPath);
 end;
 
 // Both kiosks keep running in the notification area, where setup cannot ask
@@ -100,6 +109,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
+  FindOldApp;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "{#OldName}.exe"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "{#MyAppExe}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
