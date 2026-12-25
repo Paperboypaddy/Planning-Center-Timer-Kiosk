@@ -202,6 +202,7 @@ bool Report(Exception error)
     {
         Console.WriteLine($"{process.StartInfo.FileName}: {(process.HasExited ? $"ended with 0x{process.ExitCode:X8}" : "running")}");
     }
+    Driver.ListWindows();
     using var image = Capture.Screen();
     image.ToFile(Path.Combine(output, $"{theme}-99-failure.png"));
     foreach (var log in Directory.GetFiles(data, "*.log", SearchOption.AllDirectories))

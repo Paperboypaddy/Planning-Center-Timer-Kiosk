@@ -31,6 +31,39 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
 
     public AutomationElement[] Windows() => automation.GetDesktop().FindAllChildren(by => by.ByProcessId(Process.Id));
 
+    /// <summary>Every top-level window of the started apps, also hidden ones.</summary>
+    public static void ListWindows()
+    {
+        EnumWindows((window, _) =>
+        {
+            GetWindowThreadProcessId(window, out var id);
+            if (Started.All(process => process.Id != id)) return true;
+            var title = new char[200];
+            var length = GetWindowText(window, title, title.Length);
+            GetWindowRect(window, out var area);
+            Console.WriteLine($"  window '{new string(title, 0, length)}' shown {IsWindowVisible(window)}, {area.Left},{area.Top} to {area.Right},{area.Bottom}{(window == GetForegroundWindow() ? ", in front" : "")}");
+            return true;
+        }, 0);
+    }
+
+    private delegate bool WindowVisitor(nint window, nint parameter);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Area { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(WindowVisitor visitor, nint parameter);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")]
+    private static extern int GetWindowText(nint window, [Out] char[] text, int size);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint window, out Area area);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
     private AutomationElement? Search(Func<AutomationElement, bool> match) => Windows()
         .SelectMany(window => window.FindAllDescendants().Prepend(window)).FirstOrDefault(item =>
         {

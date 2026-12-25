@@ -36,7 +36,9 @@ public sealed partial class App : Application
             Exit();
             return;
         }
-        kiosk = new KioskWindow(windowed: Environment.GetCommandLineArgs().Contains("--windowed"), OpenSettings);
+        // Opened after the click is handled, or the kiosk window takes the focus back and covers it.
+        kiosk = new KioskWindow(windowed: Environment.GetCommandLineArgs().Contains("--windowed"),
+            () => ui.TryEnqueue(DispatcherQueuePriority.Low, OpenSettings));
         kiosk.Show();
         instance.OnShow(() => ui.TryEnqueue(kiosk.Show));
         tray = new TrayIcon("Service Timer", AppWindows.Icon, ShowTrayMenu, kiosk.Show);
