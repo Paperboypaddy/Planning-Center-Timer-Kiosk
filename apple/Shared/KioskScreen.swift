@@ -2,7 +2,7 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// The kiosk screen on Apple TV and Mac. Wording comes from the shared host and
-/// sizes match public/kiosk.css and the Android TV layout.
+/// sizes match linux/src/ui/screen.rs and the Android TV layout.
 struct KioskScreen: View {
   let snapshot: DisplaySnapshot?
   /// `ProcessInfo.systemUptime` when the snapshot was taken.

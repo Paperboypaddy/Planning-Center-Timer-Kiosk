@@ -3,7 +3,7 @@ import XCTest
 
 final class ControlsTests: XCTestCase {
   func testSymbolsMatchTheKioskServer() {
-    // node -e "require('./server/pairing').symbols({raw:Buffer.from('certificate')}, Buffer.alloc(32, 7))"
+    // node -e "require('./test/helpers/kiosk').symbols(Buffer.from('certificate'), Buffer.alloc(32, 7))"
     XCTAssertEqual(pairingSymbols(certificate: Data("certificate".utf8), nonce: Data(repeating: 7, count: 32)), "🦊 🎩 🍇 🍉 🍩")
   }
 

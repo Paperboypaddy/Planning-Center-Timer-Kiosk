@@ -16,10 +16,12 @@ function formRequest(path, values) {
 function start() {
   const demo = globalThis.TVNativeDemo === true;
   const desktop = globalThis.TVNativeDesktop === true;
+  // tv-host/build.js leaves this out of every other platform's bundle.
+  const linux = process.env.TV_HOST_LINUX ? require('./linux').createLinux(bridge) : null;
   let demoConfig;
-  const host = createHost({ demo, desktop, configPath: demo ? null : 'host',
+  const host = createHost({ demo, desktop, linux, configPath: demo ? null : 'host',
     store: demo ? { load: () => demoConfig, save: config => { demoConfig = config; } } :
-      { load: () => read('host.config'), save: config => save('host.config', config) },
+      { load: () => linux ? linux.normalize(read('host.config')) : read('host.config'), save: config => save('host.config', config) },
     credentials: demo ? { load: async () => null, save: async () => { throw new Error('Demo has no credentials'); }, clear: async () => {} } :
       { load: async () => read('host.oauth'), save: async value => save('host.oauth', value), clear: async () => bridge.call('remove', { name: 'host.oauth' }) },
     tokens: { exchange: values => formRequest('token', values), refresh: values => formRequest('token', values), revoke: values => formRequest('revoke', values) },
@@ -35,6 +37,7 @@ function start() {
   if (desktop) globalThis.serviceTimerDispatchLocal = async raw => JSON.stringify(await host.dispatchLocal(JSON.parse(raw)));
   globalThis.serviceTimerDisplay = raw => JSON.stringify(host.display(JSON.parse(raw)));
   globalThis.serviceTimerRefresh = async () => { await host.refresh(); return true; };
+  if (linux) globalThis.serviceTimerTick = async () => { await host.tick(); return true; };
   if (demo) globalThis.serviceTimerDemoAction = async action => JSON.stringify(await host.demoAction(action));
 }
 

@@ -13,7 +13,8 @@ const auth = require('../server/auth');
 // serialized runtime; only dispatch is exposed to LAN requests. The native app
 // calls display() directly so no uncredentialed display route is needed.
 // `desktop` kiosks also have a settings window, which calls dispatchLocal().
-function createHost({ store, credentials, tokens, randomToken, challenge, equal, fingerprint, symbols, now = Date.now, fingerprintHex, configPath, demo = false, desktop = false }) {
+// `linux` adds what a Linux kiosk manages itself (see linux/index.js).
+function createHost({ store, credentials, tokens, randomToken, challenge, equal, fingerprint, symbols, now = Date.now, fingerprintHex, configPath, demo = false, desktop = false, linux = null }) {
   let config = store.load() || { admin: null, operators: [], services: [] };
   if (demo) config = { ...config, services: [{ id: 'sample-sunday', serviceId: '12', serviceTypeId: '1', name: 'Demo service · Sample Sunday' }] };
   const routes = new Map();
@@ -48,9 +49,9 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     setup,
     church,
     fingerprint: () => fingerprint,
-    // A key saved by an older Windows kiosk works until someone signs in.
-    legacyKey: () => config.pco?.apiKey || '',
-    credential: demo ? async () => 'synthetic-demo' : async () => await setup.credential() || config.pco?.apiKey || null,
+    // A key saved by an older kiosk works until someone signs in.
+    legacyKey: () => linux?.legacyKey || config.pco?.apiKey || '',
+    credential: demo ? async () => 'synthetic-demo' : async () => await setup.credential() || host.legacyKey() || null,
     onConnected() { if (config.pco?.apiKey) save({ ...config, pco: { apiKey: null } }); },
     services: { list: () => config.services, save: services => save({ ...config, services }) },
     organization: { get: () => config.organization, set: organization => save({ ...config, organization }) },
@@ -62,16 +63,19 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     return { nonce, emojis: symbols(nonce) };
   } });
   const timer = mountTimer(api, { configPath, findService: id => config.services.find(s => s.id === id),
-    pcoApiKey: host.credential, connected: () => true, activate() {} });
+    pcoApiKey: host.credential, connected, activate() {} });
   mountAuth(api, host);
   mountOperators(api, host);
   mountServices(api, { ...host, unload: (service, actor) => timer.activeId() !== service.id || timer.close(actor, 'deleted') });
-  let addresses = [];
+  let addresses = [], displays;
+  // Without its own screen, a Linux kiosk counts the TVs that follow it.
+  function connected() { return !linux?.headless || displays.connected(); }
   if (!demo) {
-    nativeDisplays(api, { store: { list: () => config.nativeDisplays || [], save: displays => save({ ...config, nativeDisplays: displays }) },
+    displays = nativeDisplays(api, { store: { list: () => config.nativeDisplays || [], save: displays => save({ ...config, nativeDisplays: displays }) },
       // The native listener speaks only HTTPS.
       secure: () => true, trusted: host.trusted, fingerprint: fingerprintHex, address: () => addresses[0] || null,
-      qrTtl: pairing.qrTtl, screen: () => snapshot({ local: false }), now }).mountAdmin();
+      qrTtl: pairing.qrTtl, screen: () => snapshot({ local: false }), now });
+    displays.mountAdmin();
   }
   const planningCenter = mountPlanningCenter(api, host);
   async function pcoStatus() {
@@ -97,12 +101,14 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   api.post('/api/pairing/finish', pairing.finish);
   api.post('/api/pairing/showqr', (req, res) => { pairing.showQr(); res.json({ ok: true, ttl: 60000 }); });
   api.get('/api/state', (req, res) => res.json({ services: config.services, adminConfigured: !!config.admin,
-    activeServiceId: timer.active() ? timer.activeId() : null, kiosk: { connected: true }, capabilities }));
-  api.get('/api/health', (req, res) => res.json({ ok: true, kiosk: { connected: true } }));
+    activeServiceId: timer.active() ? timer.activeId() : null, kiosk: { connected: connected() }, capabilities, ...device?.state() }));
+  api.get('/api/health', (req, res) => res.json({ ok: true, kiosk: { connected: connected() } }));
   api.get('/api/tv/status', (req, res) => res.json({ supported: true, connected: true, power: 'on' }));
+  const device = linux?.mount(api, { config: () => config, save: changes => save({ ...config, ...changes }),
+    credential: host.credential, claimed: () => !!config.admin });
   api.post('/api/deselect', (req, res) => {
     if (req.body?.revision && req.body.revision !== timer.revision()) return res.status(409).json({ error: 'The timer changed. Refresh and retry.' });
-    if (!timer.close(req.actor)) return res.status(409).json({ error: 'Release emergency hold first.' });
+    if (!timer.close(req.actor)) return res.status(409).json({ error: 'Release emergency hold first.', code: 'held' });
     res.json({ ok: true });
   });
 
@@ -146,7 +152,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   }
 
   function snapshot({ local }) {
-    return displaySnapshot({ timer, setup, pairing, location: { addresses, fingerprint }, setupRequired: !config.admin,
+    return displaySnapshot({ timer, setup, pairing, location: { addresses, fingerprint }, wifi: device?.screen() || null, setupRequired: !config.admin,
       pcoConnected, organization: demo ? 'Demo auditorium' : config.organization, localSignIn: local && desktop, prompts: local });
   }
   function display(current) {
@@ -180,7 +186,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     }
     return invoke('POST', body);
   }
-  return { dispatch, dispatchLocal, display, demoAction, refresh: async () => { if (!demo) await setup.credential(); await pcoStatus(); }, pcoStatus };
+  return { dispatch, dispatchLocal, display, demoAction, refresh: async () => { if (!demo) await setup.credential(); await pcoStatus(); }, tick: async () => { await device?.tick(); }, pcoStatus };
 }
 
 module.exports = { createHost };

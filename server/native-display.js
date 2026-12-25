@@ -17,7 +17,7 @@ function nativeDisplays(app, { store, secure: isSecure, trusted, fingerprint, ad
   function qrRows(locator) {
     if (!locator) return null;
     if (locator !== cachedLocator) {
-      const code = require('../public/vendor/qrcode-generator')(0, 'M');
+      const code = require('./vendor/qrcode-generator')(0, 'M');
       code.addData(locator);
       code.make();
       cachedRows = Array.from({ length: code.getModuleCount() }, (_, y) =>

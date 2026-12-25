@@ -1,17 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const fs = require('node:fs');
-const os = require('node:os');
 const { tvFixture } = require('./helpers/tv-fixture');
 
 // Exercise the exact bundled JavaScript evaluated by the TV runtime. The
 // bridge below simulates OS-backed storage and HTTPS with fixture data only.
-test('portable TV runtime: QR, admin, OAuth, plan, timer and restart', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-host-bundle-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const { boot, storage, calls } = tvFixture(dir);
+test('portable TV runtime: QR, admin, OAuth, plan, timer and restart', async () => {
+  const { boot, storage, calls } = tvFixture();
   let ctx = boot();
   const display = () => JSON.parse(ctx.serviceTimerDisplay(JSON.stringify(['https://tv.local:8443'])));
   let cookie;
@@ -97,10 +92,8 @@ test('portable TV runtime: QR, admin, OAuth, plan, timer and restart', async t =
 
 });
 
-test('desktop runtime: its own window needs no session, the network still does', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-host-bundle-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const { boot } = tvFixture(dir);
+test('desktop runtime: its own window needs no session, the network still does', async () => {
+  const { boot } = tvFixture();
   const ctx = boot({ desktop: true });
   const display = () => JSON.parse(ctx.serviceTimerDisplay(JSON.stringify(['https://192.0.2.4:8443'])));
   const local = async (method, name, body) => JSON.parse(await ctx.serviceTimerDispatchLocal(JSON.stringify({ method, path: '/api/' + name, body })));

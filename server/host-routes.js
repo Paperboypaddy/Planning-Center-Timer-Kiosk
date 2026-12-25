@@ -1,8 +1,7 @@
 'use strict';
 
-// Controller routes shared by every kiosk host: the Express server on Linux,
-// and the runtime bundled into the macOS, Windows, Android TV and Apple TV apps. `api` needs get/post/delete(path, handler). Everything that differs by
-// platform arrives through `host`:
+// Controller routes shared by every kiosk app. `api` needs get/post/delete(path,
+// handler). Everything that differs by platform arrives through `host`:
 //
 //   accounts   admin(), operators(), save({ admin?, operators? }) (throws)
 //   sessions   current(req), issue(req, res, account), end(req, res), revoke(name),
@@ -150,6 +149,27 @@ function mountOperators(api, host) {
     res.json({ account: publicAccount(account) });
   }));
 
+  // The administrator's own password. It needs the current one, even in the
+  // settings window, and signs out every other session of that account.
+  api.post('/api/operators/password', guard(async (req, res) => {
+    const { currentPassword, newPassword } = req.body || {};
+    const admin = accounts.admin();
+    if (!admin) return res.status(409).json({ error: 'Set up this kiosk first.' });
+    if (typeof currentPassword !== 'string' || !await auth.verifyPassword(currentPassword, admin.passwordHash)) {
+      return res.status(403).json({ error: 'The current password is incorrect.' });
+    }
+    if (!validPassword(newPassword)) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters and at most 72 UTF-8 bytes.' });
+    }
+    const passwordHash = await auth.hashPassword(newPassword);
+    if (accounts.admin()?.passwordHash !== admin.passwordHash) return res.status(409).json({ error: 'Accounts changed. Refresh and try again.' });
+    const account = { ...admin, role: 'admin', passwordHash };
+    accounts.save({ admin: account });
+    sessions.revoke(admin.username);
+    if (!host.trusted(req) && req.actor?.username === admin.username) sessions.issue(req, res, account);
+    res.json({ ok: true });
+  }));
+
   api.post('/api/operators/remove', guard((req, res) => {
     const username = req.body?.username;
     const operators = accounts.operators();
@@ -181,7 +201,7 @@ function mountPlanningCenter(api, host) {
   const flatten = groups => groups.flatMap(group => group.serviceTypes.flatMap(type => type.plans));
 
   api.get('/api/pco/status', guard(async (req, res) => res.json(await status())));
-  api.post('/api/pco/oauth/start', guard(async (req, res) => res.json(await setup.start(req.actor, { local: host.trusted(req) }))));
+  api.post('/api/pco/oauth/start', guard(async (req, res) => res.json(await setup.start(req.actor))));
   api.post('/api/pco/oauth/finish', guard(async (req, res) => {
     const { organization: name } = await setup.finish(req.actor, req.body);
     res.json(await connected(name));
@@ -224,9 +244,7 @@ function mountPlanningCenter(api, host) {
     res.json({ ok: true, created, skipped });
   }));
 
-  return { status,
-    // The kiosk computer's own browser callback.
-    async finishLocal(query) { return connected((await setup.finishLocal(query)).organization); } };
+  return { status };
 }
 
 // unload(service, actor) takes the service off the screens first. It returns

@@ -1,20 +1,15 @@
 'use strict';
 
-// Signing in to a kiosk with a Planning Center account, on the bundled host that
-// the TV, Mac and Windows apps run and on the Linux server.
+// Signing in to a kiosk with a Planning Center account, on the bundled hosts that
+// the TV, Mac, Windows and Linux apps run.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { once } = require('node:events');
 const { tvFixture } = require('./helpers/tv-fixture');
 const { idToken } = require('../tv-host/qa-pco');
 const { readIdentity } = require('../server/identity');
 const { CLIENT_ID } = require('../server/kiosk-setup');
-const { createApp } = require('../server/app');
-const { loadConfig } = require('../server/config');
+const { createKiosk, setupToken } = require('./helpers/kiosk');
 
 const sha = value => crypto.createHash('sha256').update(value).digest('base64url');
 const admin = { username: 'Local admin', password: 'synthetic-password' };
@@ -32,40 +27,27 @@ function native(context) {
   };
 }
 
-async function hosts(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-accounts-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const fixture = tvFixture(dir);
-  const context = fixture.boot();
-  const tv = { client: native(context), person: fixture.person, fingerprint: crypto.createHash('sha256').update('synthetic').digest('base64'),
-    code: 'synthetic-code', token: () => new URL(JSON.parse(context.serviceTimerDisplay('["https://192.0.2.4:8443"]')).locator).searchParams.get('setupToken'),
-    saved: () => JSON.stringify([...fixture.storage]) };
-
-  const configPath = path.join(dir, 'config.json');
-  process.env.KIOSK_CERT = path.resolve(__dirname, '../mobile/test/fixtures/kiosk1-cert.pem');
-  const person = {}, revoked = [];
-  const { app } = createApp({ config: loadConfig(configPath), configPath, logger: { warn() {}, error() {}, log() {} }, setupOptions: { tokens: {
-    exchange: values => ({ access_token: 'one-time-access', refresh_token: 'one-time-refresh', expires_in: 3600, id_token: idToken(values.code_verifier, sha, person) }),
-    revoke: values => { revoked.push(values.token); }, refresh() { throw new Error('unexpected'); } } } });
-  const server = app.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => { server.close(); server.closeAllConnections(); });
-  const request = (route, body, headers) => fetch(`http://127.0.0.1:${server.address().port}/api/${route}`, {
-    method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', ...headers }, body: body && JSON.stringify(body) });
-  const linux = { person, code: 'any-code', revoked,
-    fingerprint: crypto.createHash('sha256').update(new crypto.X509Certificate(fs.readFileSync(process.env.KIOSK_CERT)).raw).digest('base64'),
-    token: async () => new URL((await (await request('display')).json()).locator).searchParams.get('setupToken'),
-    saved: () => fs.readFileSync(configPath, 'utf8'),
-    client() {
-      let cookie;
-      return async (route, body, peer = '192.0.2.10') => {
-        const reply = await request(route, body, { 'X-Forwarded-For': peer, ...(cookie && { Cookie: cookie }) });
-        if (reply.headers.has('set-cookie')) cookie = reply.headers.get('set-cookie').split(';')[0];
-        return { status: reply.status, data: await reply.json().catch(() => ({})) };
-      };
-    } };
-  return { tv, linux };
-}
+const hosts = {
+  tv() {
+    const fixture = tvFixture();
+    const context = fixture.boot();
+    return { client: native(context), person: fixture.person, fingerprint: crypto.createHash('sha256').update('synthetic').digest('base64'),
+      token: () => new URL(JSON.parse(context.serviceTimerDisplay('["https://192.0.2.4:8443"]')).locator).searchParams.get('setupToken'),
+      saved: () => JSON.stringify([...fixture.storage]) };
+  },
+  linux() {
+    const person = {};
+    const fixture = createKiosk({ people: { 'synthetic-code': person } });
+    const kiosk = fixture.boot();
+    // Each client passes the address it calls from.
+    const client = () => {
+      const phones = {};
+      return (route, body, peer = '192.0.2.10') => (phones[peer] ||= kiosk.phone(peer))(route, body);
+    };
+    return { client, person, fingerprint: fixture.fingerprint, token: () => setupToken(kiosk),
+      saved: () => JSON.stringify([...fixture.storage]), revoked: () => fixture.tokenRequests.filter(({ path }) => path === '/oauth/revoke') };
+  },
+};
 
 async function signIn(kiosk, call, claims = {}, peer) {
   const started = await call('auth/planning-center/start', {}, peer);
@@ -75,20 +57,20 @@ async function signIn(kiosk, call, claims = {}, peer) {
   assert.equal(params.get('state'), sha(`${started.data.binding}.${kiosk.fingerprint}`));
   for (const key of Object.keys(kiosk.person)) delete kiosk.person[key];
   Object.assign(kiosk.person, claims);
-  const body = { code: kiosk.code, state: params.get('state') };
+  const body = { code: 'synthetic-code', state: params.get('state') };
   return { ...await call('auth/planning-center/finish', body, peer), body };
 }
 
-for (const name of ['tv', 'linux']) test(`${name}: only people from the kiosk's church can sign in with Planning Center`, async t => {
-  const kiosk = (await hosts(t))[name];
+for (const name of ['tv', 'linux']) test(`${name}: only people from the kiosk's church can sign in with Planning Center`, async () => {
+  const kiosk = hosts[name]();
   const owner = kiosk.client();
   assert.equal((await owner('auth/planning-center/start', {})).data.code, 'not_connected');
-  assert.equal((await owner('auth/setup', { ...admin, setupToken: await kiosk.token() })).status, 200);
+  assert.equal((await owner('auth/setup', { ...admin, setupToken: kiosk.token() })).status, 200);
   assert.equal((await owner('auth/status')).data.planningCenter, false);
   assert.equal((await owner('auth/planning-center/start', {})).data.code, 'not_connected');
 
   const state = new URL((await owner('pco/oauth/start', {})).data.url).searchParams.get('state');
-  const connected = await owner('pco/oauth/finish', { code: kiosk.code, state });
+  const connected = await owner('pco/oauth/finish', { code: 'synthetic-code', state });
   assert.equal(connected.data.organization, 'Synthetic church');
   assert.equal((await owner('auth/status')).data.planningCenter, true);
 
@@ -115,15 +97,15 @@ for (const name of ['tv', 'linux']) test(`${name}: only people from the kiosk's 
   kiosk.person.organization_id = 78;
   delete kiosk.person.nonce;
   const again = new URL((await owner('pco/oauth/start', {})).data.url).searchParams.get('state');
-  assert.equal((await owner('pco/oauth/finish', { code: kiosk.code, state: again })).data.code, 'other_church');
+  assert.equal((await owner('pco/oauth/finish', { code: 'synthetic-code', state: again })).data.code, 'other_church');
 
   assert.equal((await member('timer')).status, 200);
   assert.equal((await owner('pco/oauth/disconnect', {})).data.connected, false);
   assert.equal((await member('timer')).status, 401, 'disconnecting ends Planning Center sessions');
   assert.equal((await owner('timer')).status, 200, 'the kiosk account keeps working');
   assert.equal((await kiosk.client()('auth/login', admin)).status, 200);
-  assert.doesNotMatch(kiosk.saved(), /one-time|Robin/);
-  if (kiosk.revoked) assert.ok(kiosk.revoked.length >= 4);
+  assert.doesNotMatch(kiosk.saved(), /Robin|access|refresh/);
+  if (kiosk.revoked) assert.ok(kiosk.revoked().length >= 4);
 });
 
 test('identity tokens must be for this app, this sign-in and still valid', () => {

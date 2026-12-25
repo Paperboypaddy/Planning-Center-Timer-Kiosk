@@ -6,7 +6,7 @@ using Windows.UI;
 
 namespace ServiceTimer.Kiosk;
 
-/// <summary>Draws a display snapshot in the look all kiosks and TVs share (public/kiosk.css).</summary>
+/// <summary>Draws a display snapshot in the look all kiosks and TVs share (apple/Shared/KioskScreen.swift).</summary>
 public sealed partial class KioskScreen : UserControl
 {
     private static readonly Brush Accent = Paint(KioskColors.Accent), Warning = Paint(KioskColors.Warning), Danger = Paint(KioskColors.Danger),
