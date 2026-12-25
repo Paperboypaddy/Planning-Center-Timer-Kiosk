@@ -44,31 +44,46 @@ jobs:
           key: test-${{ runner.arch }}-${{ hashFiles('linux/Cargo.lock') }}
           restore-keys: test-${{ runner.arch }}-
       - name: Check the source
-        run: cargo clippy --manifest-path linux/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path linux/Cargo.toml --all-targets -- -D warnings
       - name: Test the host, its listener and post-quantum TLS
         if: ${{ !cancelled() }}
-        run: cargo test --manifest-path linux/Cargo.toml
+        run: cargo test --locked --manifest-path linux/Cargo.toml
       - name: Check the scripts
         if: ${{ !cancelled() }}
         run: |
           shellcheck -S warning kiosk/install.sh linux/build-deb.sh linux/data/session .github/scripts/install-test.sh
           sudo apt-get install -y -qq desktop-file-utils && desktop-file-validate linux/data/*.desktop
-      - uses: actions/upload-artifact@v4
-        if: always()
+
+  drive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          name: cargo-lock
-          path: linux/Cargo.lock
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install GTK and a virtual desktop
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev xvfb openbox xdotool imagemagick at-spi2-core \
+            gir1.2-atspi-2.0 python3-gi dbus-x11 adwaita-icon-theme fonts-inter fonts-noto-color-emoji
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            linux/target
+          key: drive-${{ runner.arch }}-${{ hashFiles('linux/Cargo.lock') }}
+      - run: cargo build --locked --manifest-path linux/Cargo.toml
       - name: Drive the real app
-        if: ${{ !cancelled() }}
+        timeout-minutes: 10
         env:
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
           GTK_A11Y: atspi
           NO_AT_BRIDGE: 0
         run: |
-          sudo apt-get install -y -qq xvfb openbox xdotool imagemagick at-spi2-core gir1.2-atspi-2.0 python3-gi \
-            dbus-x11 adwaita-icon-theme fonts-inter fonts-noto-color-emoji
-          cargo build --manifest-path linux/Cargo.toml
           xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session -- bash -c '
             gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
             openbox & sleep 1

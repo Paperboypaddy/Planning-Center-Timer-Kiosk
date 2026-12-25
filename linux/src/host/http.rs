@@ -1,5 +1,5 @@
 //! Requests to Planning Center, and to GitHub for new versions. Nothing else.
-use rustls::{NamedGroup, crypto::aws_lc_rs};
+use rustls::crypto::aws_lc_rs::{self, kx_group};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use ureq::{
@@ -19,7 +19,7 @@ pub struct Client {
 /// classical ones.
 fn agent(roots: RootCerts) -> Agent {
     let mut provider = aws_lc_rs::default_provider();
-    provider.kx_groups.sort_by_key(|group| group.name() != NamedGroup::X25519MLKEM768);
+    provider.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
     Agent::config_builder()
         .https_only(true)
         .http_status_as_error(false)
@@ -75,7 +75,7 @@ impl Client {
 mod tests {
     use super::*;
     use crate::host::identity::server_config;
-    use rustls::pki_types::PrivateKeyDer;
+    use rustls::{NamedGroup, pki_types::PrivateKeyDer};
     use std::{
         io::{Read, Write},
         net::TcpListener,

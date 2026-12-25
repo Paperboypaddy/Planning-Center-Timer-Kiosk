@@ -2,8 +2,8 @@
 # Builds the Debian package for this computer's architecture from a release
 # build: cargo build --release, then linux/build-deb.sh <output folder>
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")"
 out="$(realpath -m "${1:?Usage: linux/build-deb.sh <output folder>}")"
+cd "$(dirname "${BASH_SOURCE[0]}")"
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 arch="$(dpkg --print-architecture)"
 root="$(mktemp -d)"
