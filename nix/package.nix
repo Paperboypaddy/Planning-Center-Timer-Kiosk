@@ -16,8 +16,16 @@ let
       in
       !(builtins.elem base [
         "test"
-        "app"
+        "apple"
+        "design"
+        "docs"
         "installer"
+        "macos"
+        "mobile"
+        "tools"
+        "tv-host"
+        "tvos"
+        "windows"
         "node_modules"
         "nix"
         "flake.nix"
@@ -37,7 +45,7 @@ buildNpmPackage {
     ${lib.getExe nodejs} ${./computer-dependencies.js} "$out"
   '';
 
-  npmDepsHash = "sha256-ZyxCo2NpQEWsDuQjCHdOedvHpOm1fbC7GPLnOdr3HYQ=";
+  npmDepsHash = "sha256-aGMbsafL9tej0dBQMJO6YZTVPsZl2SJlWwhdMG9G/qk=";
 
   nativeBuildInputs = [ makeWrapper ];
 
@@ -63,7 +71,7 @@ buildNpmPackage {
   '';
 
   meta = {
-    description = "Kiosk controller for Planning Center Services live/countdown pages";
+    description = "Service countdown kiosk for Planning Center Services";
     homepage = "https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk";
     license = lib.licenses.agpl3Only;
     maintainers = [ ];

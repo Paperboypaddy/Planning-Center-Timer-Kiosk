@@ -10,13 +10,14 @@ final class TVHostRuntime: @unchecked Sendable {
   static let shared = TVHostRuntime()
   static let demonstration = TVHostRuntime(demo: true)
   private let demo: Bool
-  private init(demo: Bool = false) { self.demo = demo }
+  init(demo: Bool = false) { self.demo = demo }
   private let queue = DispatchQueue(label: "servicetimer.tv.host")
   private let network = DispatchQueue(label: "servicetimer.tv.listener")
   private var listener: NWListener?
   private var engine: JSContext?
   private var refreshTimer: DispatchSourceTimer?
   private var port: UInt16 = 0
+  private var failed = false
   private let logger = Logger(subsystem: "com.paperboypaddy.servicetimer.tv", category: "Host")
 
   func start() {
@@ -38,6 +39,9 @@ final class TVHostRuntime: @unchecked Sendable {
         bridge.setObject(call, forKeyedSubscript: "call" as NSString)
         context.setObject(bridge, forKeyedSubscript: "TVNative" as NSString)
         context.setObject(demo, forKeyedSubscript: "TVNativeDemo" as NSString)
+        #if os(macOS)
+          context.setObject(!demo, forKeyedSubscript: "TVNativeDesktop" as NSString)
+        #endif
         context.evaluateScript(source)
         guard context.exception == nil,
           context.objectForKeyedSubscript("serviceTimerDispatch")?.isObject == true
@@ -53,25 +57,13 @@ final class TVHostRuntime: @unchecked Sendable {
           if !demo { logger.error("TLS identity unavailable") }
           return
         }
-        let tls = NWProtocolTLS.Options()
-        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, localIdentity)
-        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
-        let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
-        let server = try NWListener(using: parameters, on: .any)
-        server.service = .init(name: demo ? "Service Timer Demo TV" : "Service Timer Apple TV", type: "_servicetimer._tcp")
-        server.stateUpdateHandler = { [weak self, weak server] state in
-          if case .ready = state, let port = server?.port?.rawValue {
-            self?.queue.async { [weak self] in
-              self?.port = port
-              self?.logger.info("Local TLS listener ready on port \(port)")
-            }
-          }
-          if case .failed = state { self?.logger.error("Local TLS listener failed") }
-        }
-        server.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
         engine = context
-        listener = server
-        server.start(queue: network)
+        #if os(macOS)
+          // A steady port keeps saved phones working without discovery.
+          try listen(localIdentity, on: 8443)
+        #else
+          try listen(localIdentity, on: .any)
+        #endif
         let refresh = DispatchSource.makeTimerSource(queue: queue)
         refresh.schedule(deadline: .now() + 180, repeating: 180)
         refresh.setEventHandler { [weak self] in
@@ -80,11 +72,57 @@ final class TVHostRuntime: @unchecked Sendable {
         refreshTimer = refresh
         refresh.resume()
       } catch {
+        failed = true
         logger.error("Host platform initialization failed: \(String(describing: error), privacy: .public)")
         if !demo { engine = nil }
         listener = nil
       }
     }
+  }
+
+  private func listen(_ identity: sec_identity_t, on wanted: NWEndpoint.Port) throws {
+    let tls = NWProtocolTLS.Options()
+    sec_protocol_options_set_local_identity(tls.securityProtocolOptions, identity)
+    sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+    let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+    let server: NWListener
+    if SecretStore.testFolder == nil {
+      server = try NWListener(using: parameters, on: wanted)
+      server.service = .init(name: serviceName, type: "_servicetimer._tcp")
+    } else {
+      // Tests stay on this Mac, so macOS does not ask about the network.
+      parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: wanted)
+      server = try NWListener(using: parameters)
+    }
+    server.stateUpdateHandler = { [weak self, weak server] state in
+      switch state {
+      case .ready:
+        guard let port = server?.port?.rawValue else { return }
+        self?.queue.async { [weak self] in
+          self?.port = port
+          self?.logger.info("Local TLS listener ready on port \(port)")
+        }
+      case .failed:
+        server?.cancel()
+        self?.queue.async { [weak self] in
+          guard let self, self.listener === server else { return }
+          if wanted == .any { self.logger.error("Local TLS listener failed") } else { try? self.listen(identity, on: .any) }
+        }
+      default: break
+      }
+    }
+    server.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+    listener = server
+    server.start(queue: network)
+  }
+
+  private var serviceName: String {
+    if demo { return "Service Timer Demo TV" }
+    #if os(macOS)
+      return "Service Timer · " + (Host.current().localizedName ?? "Mac")
+    #else
+      return "Service Timer Apple TV"
+    #endif
   }
 
   func stop() {
@@ -100,7 +138,7 @@ final class TVHostRuntime: @unchecked Sendable {
 
   private func addresses() -> [String] {
     guard port != 0 else { return [] }
-    var result = [String]()
+    var result = [(interface: String, address: String)]()
     var head: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&head) == 0 else { return [] }
     defer { freeifaddrs(head) }
@@ -108,19 +146,26 @@ final class TVHostRuntime: @unchecked Sendable {
     while let current = entry {
       let item = current.pointee
       if let addr = item.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
-        (item.ifa_flags & UInt32(IFF_LOOPBACK)) == 0, (item.ifa_flags & UInt32(IFF_UP)) != 0
+        (item.ifa_flags & UInt32(IFF_LOOPBACK)) == 0, (item.ifa_flags & UInt32(IFF_UP)) != 0,
+        (item.ifa_flags & UInt32(IFF_POINTOPOINT)) == 0
       {
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         if getnameinfo(
           addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST
         ) == 0 {
           let address = String(cString: host)
-          if !address.hasPrefix("169.254.") { result.append("https://\(address):\(port)") }
+          if !address.hasPrefix("169.254.") { result.append((String(cString: item.ifa_name), "https://\(address):\(port)")) }
         }
       }
       entry = item.ifa_next
     }
-    return result
+    // Wi-Fi and Ethernet first. Virtual machines add bridges a phone cannot reach.
+    let physical = result.filter { $0.interface.hasPrefix("en") }
+    return (physical.isEmpty ? result : physical).map(\.address)
+  }
+
+  func couldNotStart() async -> Bool {
+    await withCheckedContinuation { continuation in queue.async { continuation.resume(returning: self.failed) } }
   }
 
   func display() async -> DisplaySnapshot? {
@@ -247,32 +292,44 @@ final class TVHostRuntime: @unchecked Sendable {
   }
 
   private func dispatch(_ connection: NWConnection, request: [String: Any]) {
+    call("serviceTimerDispatch", request) { [self] result in
+      send(connection, status: result.status, body: result.body, headers: result.headers)
+    }
+  }
+
+  struct Reply {
+    let status: Int
+    let body: [String: Any]
+    var headers = [String: String]()
+  }
+
+  #if os(macOS)
+    /// For this app's own windows. Network requests never reach this.
+    func local(_ method: String, _ path: String, _ body: [String: Any]?) async -> Reply {
+      await withCheckedContinuation { continuation in
+        call("serviceTimerDispatchLocal", ["method": method, "path": "/api/" + path, "body": body ?? NSNull()]) {
+          continuation.resume(returning: $0)
+        }
+      }
+    }
+  #endif
+
+  private func call(_ function: String, _ request: [String: Any], reply: @escaping (Reply) -> Void) {
     queue.async { [self] in
       guard let data = try? JSONSerialization.data(withJSONObject: request),
         let raw = String(data: data, encoding: .utf8),
-        let promise = engine?.objectForKeyedSubscript("serviceTimerDispatch")?.call(withArguments: [
-          raw
-        ])
-      else {
-        send(connection, status: 503, body: ["error": "TV host is starting."])
-        return
-      }
+        let promise = engine?.objectForKeyedSubscript(function)?.call(withArguments: [raw]), promise.isObject
+      else { return reply(Reply(status: 503, body: ["error": "The kiosk is starting. Try again in a moment."])) }
       let success: @convention(block) (String) -> Void = { result in
-        guard
-          let parsed = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+        guard let parsed = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
           let status = parsed["status"] as? Int, let body = parsed["body"] as? [String: Any]
-        else {
-          self.send(connection, status: 502, body: ["error": "Invalid host response."])
-          return
-        }
-        self.send(
-          connection, status: status, body: body,
-          headers: parsed["headers"] as? [String: String] ?? [:])
+        else { return reply(Reply(status: 502, body: ["error": "Invalid host response."])) }
+        reply(Reply(status: status, body: body, headers: parsed["headers"] as? [String: String] ?? [:]))
       }
       let failure: @convention(block) (JSValue) -> Void = { _ in
-        self.send(connection, status: 502, body: ["error": "Could not complete TV request."])
+        reply(Reply(status: 502, body: ["error": "Could not complete the kiosk request."]))
       }
-      promise.invokeMethod("then", withArguments: [success, failure])
+      promise.invokeMethod("then", withArguments: [JSValue(object: success, in: engine)!, JSValue(object: failure, in: engine)!])
     }
   }
 

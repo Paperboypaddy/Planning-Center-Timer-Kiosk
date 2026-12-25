@@ -65,7 +65,8 @@ function createApp({
     throw new SetupError(500, 'Could not save the kiosk settings.');
   }
 
-  const setup = computerSetup({ ...setupOptions, configPath,
+  const church = { get: () => config.church || null, set: value => save({ church: value }) };
+  const setup = computerSetup({ ...setupOptions, configPath, church,
     admin: {
       configured: adminConfigured,
       async create(username, password) {
@@ -120,16 +121,19 @@ function createApp({
     sessions: {
       current: req => auth.getSession(auth.sessionToken(req), authScope),
       issue: (req, res, account) => auth.setSessionCookie(res,
-        auth.createSession(account.username, { role: account.role, scope: authScope }), auth.requestIsSecure(req)),
+        auth.createSession(account.username, { role: account.role, person: account.person, scope: authScope }), auth.requestIsSecure(req)),
       end(req, res) {
         if (this.current(req)) auth.destroySession(auth.sessionToken(req));
         auth.clearSessionCookie(res);
       },
       revoke: username => auth.revokeSessions(username, authScope),
+      revokePeople: () => auth.revokePeople(authScope),
     },
     peer: auth.clientAddress,
     trusted: auth.isLocalRequest,
     setup,
+    church,
+    fingerprint: () => pairing.location()?.fingerprint || null,
     credential,
     legacyKey,
     services: { list: () => config.services, save: services => save({ services }) },

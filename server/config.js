@@ -27,6 +27,8 @@ function defaults() {
     // Name of the connected Planning Center organization. The sign-in itself is
     // stored separately and never in this file.
     organization: null,
+    // The church this kiosk belongs to, and who in it connected the kiosk.
+    church: null,
     // A key saved by an older release. Used only until someone signs in to
     // Planning Center, which removes it. New keys are never written.
     pco: { apiKey: null },
@@ -87,6 +89,9 @@ function normalize(data) {
   cfg.update = { includePrereleases: !!(data.update && data.update.includePrereleases) };
 
   if (typeof data.organization === 'string' && data.organization) cfg.organization = data.organization.slice(0, 200);
+  if (data.church && /^\d{1,20}$/.test(data.church.id)) {
+    cfg.church = { id: String(data.church.id), admins: Array.isArray(data.church.admins) ? data.church.admins.filter(id => /^\d{1,20}$/.test(id)).map(String).slice(-100) : [] };
+  }
   if (data.pco && typeof data.pco === 'object') {
     cfg.pco = {
       apiKey: typeof data.pco.apiKey === 'string' && data.pco.apiKey ? data.pco.apiKey : null,

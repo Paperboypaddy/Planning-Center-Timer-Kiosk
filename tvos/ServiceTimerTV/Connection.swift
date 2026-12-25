@@ -79,53 +79,6 @@ struct DisplayConnection: Codable, Equatable, Sendable {
   static func forget() { SecItemDelete(query as CFDictionary) }
 }
 
-private final class PinnedSession: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
-  @unchecked Sendable
-{
-  let fingerprint: String
-  let host: String
-  init(fingerprint: String, host: String) {
-    self.fingerprint = fingerprint
-    self.host = host
-  }
-  func urlSession(
-    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-  ) {
-    let protection = challenge.protectionSpace
-    guard protection.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-      protection.host.caseInsensitiveCompare(host) == .orderedSame,
-      let trust = protection.serverTrust,
-      let certificate = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
-    else {
-      completionHandler(.cancelAuthenticationChallenge, nil)
-      return
-    }
-    let actual = SHA256.hash(data: SecCertificateCopyData(certificate) as Data).map {
-      String(format: "%02x", $0)
-    }.joined()
-    guard actual == fingerprint else {
-      completionHandler(.cancelAuthenticationChallenge, nil)
-      return
-    }
-    // The administrator supplies the exact certificate pin. Evaluate the leaf
-    // as an explicit trust anchor for the configured host, including validity.
-    SecTrustSetPolicies(trust, SecPolicyCreateBasicX509())
-    SecTrustSetAnchorCertificates(trust, [certificate] as CFArray)
-    SecTrustSetAnchorCertificatesOnly(trust, true)
-    guard SecTrustEvaluateWithError(trust, nil) else {
-      completionHandler(.cancelAuthenticationChallenge, nil)
-      return
-    }
-    completionHandler(.useCredential, URLCredential(trust: trust))
-  }
-  func urlSession(
-    _ session: URLSession, task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-  ) { completionHandler(nil) }
-}
-
 enum DisplayError: LocalizedError {
   case address, fingerprint, unauthorized, response, storage
   var errorDescription: String? {
@@ -140,34 +93,3 @@ enum DisplayError: LocalizedError {
 }
 
 struct Enrollment: Decodable { let token: String }
-struct DisplaySnapshot: Decodable {
-  struct Pairing: Decodable {
-    let emojis: String?
-    let ttl: Double?
-  }
-  struct QR: Decodable {
-    let rows: [String]
-    let ttl: Double
-  }
-  let now: Double
-  let active: Bool
-  let name, title, next, cue, mode, display: String?
-  let deadline, remaining, warning: Double?
-  let hold: Bool?
-  let pairing: Pairing?
-  let qr: QR?
-  let setupRequired, pcoConnected: Bool?
-  let locator, symbols, organization: String?
-  func seconds(age: Double) -> Double {
-    (deadline.map { $0 - now - age * 1000 } ?? remaining ?? 0) / 1000
-  }
-  func countdown(age: Double) -> String {
-    let raw = Int(ceil(seconds(age: age)))
-    let n = abs(raw)
-    let prefix = raw < 0 ? "+" : ""
-    return prefix
-      + (n >= 3600
-        ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60)
-        : String(format: "%02d:%02d", n / 60, n % 60))
-  }
-}

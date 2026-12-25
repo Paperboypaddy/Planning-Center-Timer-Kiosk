@@ -45,14 +45,11 @@ assert cfg.services.planningcenter-timer-kiosk.enable;
 assert cfg.services.caddy.enable;
 assert !cfg.services.cage.enable;
 assert !(cfg.systemd.services ? "cage-tty1");
-assert builtins.elem "KIOSK_NATIVE_DISPLAYS_ONLY=1" (lib.toList ctrl.serviceConfig.Environment);
 assert hdmi.services.cage.enable;
 assert hdmi.services.cage.user == "kiosk";
 assert builtins.elem "planningcenter-timer-kiosk.service" hdmi.systemd.services."cage-tty1".wants;
-assert
-  !(builtins.elem "KIOSK_NATIVE_DISPLAYS_ONLY=1" (
-    lib.toList hdmi.systemd.services.planningcenter-timer-kiosk.serviceConfig.Environment
-  ));
+assert hdmi.services.cage.environment.KIOSK_URL == "http://127.0.0.1:3001/kiosk";
+assert cfg.warnings == [ ] || !(builtins.any (lib.hasInfix "pcoApiKeyFile") cfg.warnings);
 assert builtins.elem "multi-user.target" ctrl.wantedBy;
 assert ctrl.serviceConfig.User == "kiosk";
 assert builtins.any (e: lib.hasPrefix "KIOSK_UPDATE_SCRIPT=" e) (

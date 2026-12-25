@@ -23,6 +23,7 @@ test('defaults', () => {
     nativeDisplays: [],
     update: { includePrereleases: false },
     organization: null,
+    church: null,
     pco: { apiKey: null },
   });
 });

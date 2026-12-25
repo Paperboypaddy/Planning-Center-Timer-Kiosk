@@ -8,6 +8,8 @@ const path = require('node:path');
 const { once } = require('node:events');
 const { createApp } = require('../server/app');
 const { loadConfig } = require('../server/config');
+const { idToken } = require('../tv-host/qa-pco');
+const sha = value => crypto.createHash('sha256').update(value).digest('base64url');
 const { startMockPco } = require('./helpers/mock-pco');
 
 test('fresh computer: phone QR, PKCE, import, playback, restart, rotation and disconnect', async t => {
@@ -32,7 +34,7 @@ test('fresh computer: phone QR, PKCE, import, playback, restart, rotation and di
       assert.equal(values.redirect_uri, 'http://127.0.0.1:3001/api/pco/oauth/callback');
       assert.equal(crypto.createHash('sha256').update(values.code_verifier).digest('base64url'),
         auth.get('code_challenge'));
-      return result('original-fixture');
+      return { ...result('original-fixture'), id_token: idToken(values.code_verifier, sha, { organization_name: 'Example Church' }) };
     },
     refresh(values) {
       assert.equal(values.refresh_token, 'original-fixture');
@@ -132,9 +134,11 @@ test('sign-in uses the public client and an owner-only file across restart', asy
     }
     assert.equal(url, OAUTH_BASE + '/token');
     assert.equal(options.body.get('grant_type'), 'authorization_code');
-    return Response.json({ access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600 });
+    return Response.json({ access_token: 'test-access', refresh_token: 'test-refresh', expires_in: 3600, id_token: idToken(options.body.get('code_verifier'), sha) });
   };
-  const create = () => computerSetup({ configPath, admin: { configured: () => true } });
+  let tied = null;
+  const church = { get: () => tied, set: value => { tied = value; } };
+  const create = () => computerSetup({ configPath, church, admin: { configured: () => true } });
   const setup = create();
   const { url } = await setup.start(admin);
   await setup.finish(admin, { state: new URL(url).searchParams.get('state'), code: 'test-code' });

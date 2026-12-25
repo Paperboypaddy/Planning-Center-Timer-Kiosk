@@ -23,42 +23,7 @@ private func random(_ count: Int) throws -> Data {
   return bytes
 }
 
-private enum KeychainHost {
-  static func query(_ name: String) -> [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "servicetimer.tv.host", kSecAttrAccount as String: name,
-    ]
-  }
-  static func read(_ name: String) throws -> Data? {
-    var request = query(name)
-    request[kSecReturnData as String] = true
-    request[kSecMatchLimit as String] = kSecMatchLimitOne
-    var item: CFTypeRef?
-    let status = SecItemCopyMatching(request as CFDictionary, &item)
-    if status == errSecItemNotFound { return nil }
-    guard status == errSecSuccess, let data = item as? Data else { throw HostFailure.platform }
-    return data
-  }
-  static func save(_ name: String, _ data: Data) throws {
-    let status = SecItemUpdate(
-      query(name) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-    if status == errSecSuccess { return }
-    guard status == errSecItemNotFound else { throw HostFailure.keychain(status) }
-    var request = query(name)
-    request[kSecValueData as String] = data
-    request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else {
-      throw HostFailure.platform
-    }
-  }
-  static func remove(_ name: String) throws {
-    let status = SecItemDelete(query(name) as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else {
-      throw HostFailure.keychain(status)
-    }
-  }
-}
+private let secrets = SecretStore(service: "servicetimer.tv.host")
 
 // The identity is generated locally, and its private key never leaves Keychain.
 // This small DER encoder uses standard X.509/RSA OIDs and Security's signer.
@@ -113,6 +78,31 @@ private enum CertificateBuilder {
     else { throw HostFailure.platform }
     return sequence(tbs, signatureAlgorithm, bits(signature))
   }
+#if os(macOS)
+  /// The login keychain keeps the key with the app's other secrets, so macOS
+  /// asks about them together and never lists a stray certificate.
+  static func identity(demo: Bool = false) throws -> (SecIdentity, Data) {
+    let options = [
+      kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048, kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+    ] as [CFString: Any]
+    let key: SecKey, data: Data
+    if let savedKey = try secrets.read("key"), let savedCertificate = try secrets.read("certificate") {
+      guard let restored = SecKeyCreateWithData(savedKey as CFData, options as CFDictionary, nil) else { throw HostFailure.identity("saved key") }
+      (key, data) = (restored, savedCertificate)
+    } else {
+      let new = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as [CFString: Any]
+      guard let created = SecKeyCreateRandomKey(new as CFDictionary, nil),
+        let bytes = SecKeyCopyExternalRepresentation(created, nil) as Data?
+      else { throw HostFailure.identity("key generation") }
+      (key, data) = (created, try certificate(created))
+      try secrets.save("certificate", data)
+      try secrets.save("key", bytes)
+    }
+    guard let cert = SecCertificateCreateWithData(nil, data as CFData), let identity = SecIdentityCreate(nil, cert, key)
+    else { throw HostFailure.identity("identity creation") }
+    return (identity, data)
+  }
+#else
   static func identity(demo: Bool = false) throws -> (SecIdentity, Data) {
     let tag = Data((demo ? "servicetimer.tv.demo.rsa.v1" : "servicetimer.tv.host.rsa.v1").utf8)
     // Keychain can outlive the app container. A fresh install must start
@@ -120,7 +110,7 @@ private enum CertificateBuilder {
     let marker = demo ? "serviceTimerDemoInstalled" : "serviceTimerHostInstalled"
     if !UserDefaults.standard.bool(forKey: marker) {
       for name in (demo ? ["demo-certificate"] : ["host.config", "host.oauth", "qa-host.config", "qa-host.oauth", "certificate"]) {
-        try KeychainHost.remove(name)
+        try secrets.remove(name)
       }
       let query: [String: Any] = [
         kSecClass as String: kSecClassKey, kSecAttrApplicationTag as String: tag,
@@ -159,16 +149,17 @@ private enum CertificateBuilder {
     }
     let data: Data
     let certificateName = demo ? "demo-certificate" : "certificate"
-    if let saved = try KeychainHost.read(certificateName) {
+    if let saved = try secrets.read(certificateName) {
       data = saved
     } else {
       data = try certificate(key)
-      try KeychainHost.save(certificateName, data)
+      try secrets.save(certificateName, data)
     }
     guard let cert = SecCertificateCreateWithData(nil, data as CFData) else { throw HostFailure.identity("certificate parse") }
     guard let identity = SecIdentityCreate(nil, cert, key) else { throw HostFailure.identity("identity creation") }
     return (identity, data)
   }
+#endif
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -203,8 +194,12 @@ final class TVHostPlatform {
     } else {
       (identity, certificate) = try CertificateBuilder.identity()
     }
-    folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent(demo ? "ServiceTimerDemo" : qaPco ? "ServiceTimerHostQA" : "ServiceTimerHost")
+    #if os(macOS)
+      let parent = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    #else
+      let parent = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    #endif
+    folder = SecretStore.testFolder ?? parent.appendingPathComponent(demo ? "ServiceTimerDemo" : qaPco ? "ServiceTimerHostQA" : "ServiceTimerHost")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   }
   private func file(_ name: String) throws -> URL {
@@ -270,14 +265,14 @@ final class TVHostPlatform {
       switch method {
       case "qaPco": value = qaPco
       case "read":
-        if let data = try KeychainHost.read(secretName()) {
+        if let data = try secrets.read(secretName()) {
           value = try JSONSerialization.jsonObject(with: data)
         }
       case "save":
         let name = try secretName()
-        try KeychainHost.save(
+        try secrets.save(
           name, JSONSerialization.data(withJSONObject: args["value"] ?? NSNull()))
-      case "remove": try KeychainHost.remove(secretName())
+      case "remove": try secrets.remove(secretName())
       case "exists": value = FileManager.default.fileExists(atPath: try file(string("name")).path)
       case "readText": value = try String(contentsOf: file(string("name")), encoding: .utf8)
       case "writeText":
@@ -298,14 +293,12 @@ final class TVHostPlatform {
         value = a.count == b.count && zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
       case "uuid": value = UUID().uuidString.lowercased()
       case "fingerprint": value = sha(certificate).base64EncodedString()
+      case "fingerprintHex": value = sha(certificate).map { String(format: "%02x", $0) }.joined()
       case "symbols":
         guard let nonce = Data(base64Encoded: try string("nonce")) else {
           throw HostFailure.platform
         }
-        var pool = Array("🍎🍌🍇🍉🍍🍓🍒🥕🍕🍔🍩🍪🎂🍿🍦🥨🐶🐱🐸🐵🐷🐼🐰🦊🐧🐢🦋🐝🐙🐳🐘🦁🚗🚲🚀🚁🚂🚜⛵🏠🎈🎁🎸🎺🎯🎲⚽🏀🌈🌵🌻🌲🌙🔥⭐💎🔑🔔💡⏰👑👟🎩☕")
-        value = sha(certificate + nonce).prefix(5).map {
-          String(pool.remove(at: Int($0) % pool.count))
-        }.joined(separator: " ")
+        value = pairingSymbols(certificate: certificate, nonce: nonce)
       case "http": value = try http(args)
       default: throw HostFailure.platform
       }

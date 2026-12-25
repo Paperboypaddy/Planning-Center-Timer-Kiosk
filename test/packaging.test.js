@@ -21,6 +21,8 @@ test('versions and packaged JS agree', t => {
   for (const file of ['kiosk.iss', 'remote.iss']) assert.ok(read('installer/windows/' + file).includes('#define MyAppVersion "' + version + '"'), file);
   assert.ok(read('windows/Directory.Build.props').includes('<Version>' + version + '</Version>'));
   assert.ok(read('nix/package.nix').includes('version = "' + version + '"'));
+  // Apple versions are numbers only, so a beta shares the number of its release.
+  assert.ok(read('macos/ServiceTimerMac.xcodeproj/project.pbxproj').includes('MARKETING_VERSION = ' + version.split('-')[0] + ';'));
   for (const file of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(root, file), path.join(dir, file));
   execFileSync(process.execPath, [path.join(root, 'nix/computer-dependencies.js'), dir]);
   const lock = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json')));

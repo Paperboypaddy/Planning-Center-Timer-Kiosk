@@ -12,8 +12,8 @@ receive snapshots over HTTPS and use a display-only credential.
 
 ## Pair a TV
 
-1. Run the server with TLS and open the HTTPS kiosk panel on an administrator's phone or laptop. To operate exclusively with native TVs, set `KIOSK_NATIVE_DISPLAYS_ONLY=1` when starting the control server. The existing `KIOSK_CERT`, `KIOSK_KEY`, `KIOSK_TLS` and `KIOSK_PANEL_PORT` settings govern HTTPS; the server may also be behind the existing TLS-only Caddy proxy.
-2. In **Native TV displays**, choose a name and generate a setup code. The panel displays the server address, SHA-256 certificate fingerprint and single-use five-minute code. Use this trusted administrator panel when transferring the values to the TV.
+1. Open the settings of the kiosk that hosts the timer, or its web panel or remote control app, as an administrator.
+2. In **Phones and displays**, choose a name and generate a setup code. The panel displays the server address, SHA-256 certificate fingerprint and single-use five-minute code. Use this trusted administrator panel when transferring the values to the TV.
 3. Launch Service Timer TV. Enter the HTTPS address and fingerprint, or use **Find servers** to discover the address when `_servicetimer._tcp` is advertised. Enter the setup code and select **Connect** using the TV remote. The TV verifies the certificate before sending its code. It stores only its own display credential in platform-protected storage.
 4. Open the existing Service Timer phone app and select the same server via discovery or manual address. The TV displays the existing phone-pairing symbols and QR prompt. Load a service from the phone and choose Full item length, End item on time, or automatic schedule. The display shows the current item and countdown, next item, emergency hold, overtime and stage cues. After approximately ten seconds without a verified snapshot it hides the stale countdown and reports the connection loss.
 5. Use the panel to review connected displays and revoke access for a retired TV. Forgetting locally removes the TV credential from the device; revoke the server enrollment as well. Certificate rotation requires a new verified enrollment.
@@ -22,7 +22,7 @@ TV display credentials cannot operate the timer or view operator accounts, the P
 
 ## Local QA
 
-`node --test test/native-display.test.js` exercises a synthetic HTTPS server, enrollment, scoped access, schedule timing, hold, cues, pairing symbols/QR, restart and revocation. `node tvos/tool/synthetic-kiosk.js` provides an isolated actual server with synthetic plans at loopback ports 18456 (TV HTTPS) and 18457 (local operator). The Apple TV simulator's DEBUG build accepts `SERVICE_TIMER_QA_ADDRESS`, `SERVICE_TIMER_QA_FINGERPRINT` and `SERVICE_TIMER_QA_CODE` through a test launch environment, passing the same code through the normal pinned enrollment method. Release builds do not include this path.
+`node --test test/native-display.test.js` exercises a synthetic HTTPS server, enrollment, scoped access, schedule timing, hold, cues, pairing symbols/QR, restart and revocation. `node tools/fixture-kiosk.js 18457 18456` provides an isolated actual server with synthetic plans at loopback ports 18456 (TV HTTPS) and 18457 (local operator). The Apple TV simulator's DEBUG build accepts `SERVICE_TIMER_QA_ADDRESS`, `SERVICE_TIMER_QA_FINGERPRINT` and `SERVICE_TIMER_QA_CODE` through a test launch environment, passing the same code through the normal pinned enrollment method. Release builds do not include this path.
 
 ## Distribution
 

@@ -15,7 +15,7 @@ const entries = Object.entries(color);
 const outputs = {
   'public/tokens.css': [`/* ${NOTE} */`, ':root {',
     ...entries.map(([name, hex]) => `  --kiosk-${kebab(name)}: ${hex.toLowerCase()};`), '}', ''],
-  'apple/KioskColors.swift': [`// ${NOTE}`, 'import SwiftUI', '', 'enum KioskColors {',
+  'apple/Shared/KioskColors.swift': [`// ${NOTE}`, 'import SwiftUI', '', 'enum KioskColors {',
     ...entries.map(([name, hex]) => {
       const [r, g, b] = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
       return `    static let ${name} = Color(red: ${r} / 255, green: ${g} / 255, blue: ${b} / 255)`;
