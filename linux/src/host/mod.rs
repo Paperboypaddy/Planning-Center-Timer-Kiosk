@@ -1,0 +1,268 @@
+//! The kiosk itself: the shared host, its files and its network listener.
+mod commands;
+mod http;
+mod identity;
+mod js;
+mod network;
+mod server;
+mod storage;
+
+use crate::options::{Options, VERSION};
+use js::{Bridge, Message, Reply};
+use serde_json::{Map, Value, json};
+use std::{
+    fs::File,
+    net::{Ipv4Addr, SocketAddr, TcpListener},
+    sync::{Arc, Mutex, Weak, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+const STARTING: &str = "The kiosk is starting. Try again in a moment.";
+
+/// An answer to one of this app's own windows that is not a success.
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    pub status: u16,
+    pub message: String,
+}
+
+pub struct Host {
+    queue: Mutex<mpsc::Sender<Message>>,
+    port: u16,
+    loopback: bool,
+    announcement: Mutex<Option<network::Announcement>>,
+    // Held until exit, so two copies never write the same files.
+    _lock: File,
+}
+
+fn device(options: &Options) -> Value {
+    let wifi = commands::is_raspberry_pi() && commands::find("nmcli").is_some();
+    let unit = ["/usr/lib/systemd/system", "/lib/systemd/system"].iter().any(|dir| std::path::Path::new(dir).join(commands::UPDATE_UNIT).exists());
+    json!({
+        "version": VERSION, "updateRepo": options.update_repo, "headless": options.headless, "cec": commands::find("cec-client").is_some(),
+        "wifi": wifi, "hotspot": wifi && options.pi_setup, "canUpdate": options.dedicated && unit, "canReboot": options.dedicated,
+        "legacyKey": options.legacy_key,
+    })
+}
+
+impl Host {
+    pub fn start(options: &Options) -> Result<Arc<Self>> {
+        let storage = storage::Storage::open(&options.data)?;
+        let lock = File::create(options.data.join(".lock"))?;
+        lock.try_lock().map_err(|_| "Service Timer is already running.")?;
+        let identity = Arc::new(identity::Identity::load(&options.data)?);
+        let bridge = Arc::new(Bridge {
+            storage,
+            identity: identity.clone(),
+            client: http::Client::new(&options.update_repo),
+            device: device(options),
+            synthetic: options.qa.planning_center,
+        });
+
+        let (queue, messages) = mpsc::channel();
+        let (started, ready) = mpsc::channel();
+        let own = queue.clone();
+        thread::Builder::new().name("host".into()).stack_size(8 * 1024 * 1024).spawn(move || {
+            js::run(bridge, own, messages, move |result| drop(started.send(result)));
+        })?;
+        ready.recv_timeout(Duration::from_secs(20))??;
+
+        let ip = if options.qa.loopback { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
+        let bind = |port| TcpListener::bind(SocketAddr::from((ip, port)));
+        let mut listeners = Vec::new();
+        for port in &options.ports {
+            match bind(*port) {
+                Ok(listener) => listeners.push(listener),
+                Err(error) => eprintln!("Port {port} is not available: {error}"),
+            }
+        }
+        // Any port still works: phones find it by the code or by discovery.
+        if listeners.is_empty() {
+            listeners.push(bind(0)?);
+        }
+        let port = listeners[0].local_addr()?.port();
+        let announcement = if options.qa.loopback { None } else { network::Announcement::new(port) };
+        let host = Arc::new(Self { queue: Mutex::new(queue), port, loopback: options.qa.loopback, announcement: Mutex::new(announcement), _lock: lock });
+        for listener in listeners {
+            server::listen(listener, Arc::downgrade(&host), identity.clone())?;
+        }
+        host.keep_time()?;
+        println!("Service Timer {VERSION} is ready on port {port}.");
+        Ok(host)
+    }
+
+    /// The schedules and the announcement, away from the screen's own loop.
+    fn keep_time(self: &Arc<Self>) -> Result<()> {
+        let host: Weak<Self> = Arc::downgrade(self);
+        thread::Builder::new().name("host-clock".into()).spawn(move || {
+            let (mut tick, mut refresh) = (Instant::now(), Instant::now() + Duration::from_secs(180));
+            loop {
+                let Some(host) = host.upgrade() else { return };
+                if let Some(announcement) = lock(&host.announcement).as_mut() {
+                    announcement.update(&network::addresses());
+                }
+                if Instant::now() >= tick {
+                    tick = Instant::now() + Duration::from_secs(30);
+                    host.call("serviceTimerTick", String::new(), Box::new(drop));
+                }
+                if Instant::now() >= refresh {
+                    refresh = Instant::now() + Duration::from_secs(180);
+                    host.call("serviceTimerRefresh", String::new(), Box::new(drop));
+                }
+                drop(host);
+                thread::sleep(Duration::from_secs(5));
+            }
+        })?;
+        Ok(())
+    }
+
+    /// Before the app ends: tells the network that this kiosk is gone.
+    pub fn leave(&self) {
+        lock(&self.announcement).take();
+    }
+
+    fn call(&self, function: &'static str, argument: String, reply: Reply) {
+        if let Err(mpsc::SendError(Message::Call { reply, .. })) = lock(&self.queue).send(Message::Call { function, argument, reply }) {
+            reply(None);
+        }
+    }
+
+    /// A request that came over the network.
+    fn dispatch(&self, request: &Value, wait: Duration) -> (u16, Value, Option<Map<String, Value>>) {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.call("serviceTimerDispatch", request.to_string(), Box::new(move |reply| drop(sender.try_send(reply))));
+        let failed = |message: &str| (502, json!({ "error": message }), None);
+        match receiver.recv_timeout(wait) {
+            Ok(Some(text)) => reply_parts(&text).unwrap_or_else(|| failed("Invalid host response.")),
+            _ => failed("Could not complete the kiosk request."),
+        }
+    }
+
+    async fn ask(&self, function: &'static str, argument: String) -> Option<String> {
+        let (sender, receiver) = async_channel::bounded(1);
+        self.call(function, argument, Box::new(move |reply| drop(sender.try_send(reply))));
+        receiver.recv().await.ok().flatten()
+    }
+
+    /// For this app's own windows. Network requests never reach this.
+    pub async fn local(&self, method: &str, path: &str, body: Option<Value>) -> std::result::Result<Value, Refusal> {
+        let request = json!({ "method": method, "path": format!("/api/{path}"), "body": body });
+        let reply = self.ask("serviceTimerDispatchLocal", request.to_string()).await;
+        match reply.as_deref().and_then(reply_parts) {
+            Some((status, body, _)) if status < 400 => Ok(body),
+            Some((status, body, _)) => {
+                let message = body["error"].as_str().unwrap_or("The kiosk could not complete this request.").into();
+                Err(Refusal { status, message })
+            }
+            None => Err(Refusal { status: 503, message: STARTING.into() }),
+        }
+    }
+
+    /// Everything the kiosk screen shows now.
+    pub async fn display(&self) -> Option<Value> {
+        let addresses: Vec<_> = if self.loopback {
+            vec![format!("https://127.0.0.1:{}", self.port)]
+        } else {
+            network::addresses().iter().map(|address| format!("https://{address}:{}", self.port)).collect()
+        };
+        serde_json::from_str(&self.ask("serviceTimerDisplay", json!(addresses).to_string()).await?).ok()
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = lock(&self.queue).send(Message::Stop);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn reply_parts(text: &str) -> Option<(u16, Value, Option<Map<String, Value>>)> {
+    let mut reply: Value = serde_json::from_str(text).ok()?;
+    let status = u16::try_from(reply["status"].as_u64()?).ok()?;
+    let body = reply["body"].take();
+    let headers = match reply["headers"].take() {
+        Value::Object(headers) => Some(headers),
+        _ => None,
+    };
+    body.is_object().then_some((status, body, headers))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::options::Qa;
+    use std::{path::PathBuf, sync::atomic::{AtomicU32, Ordering}};
+
+    /// A new empty folder below cargo's own target folder.
+    pub fn folder(name: &str) -> PathBuf {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("service-timer-{}-{}-{name}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn options(data: PathBuf) -> Options {
+        Options {
+            data, headless: false, windowed: false, dedicated: false, pi_setup: false, ports: vec![], update_repo: "example/kiosk".into(),
+            legacy_key: None, qa: Qa { loopback: true, planning_center: true },
+        }
+    }
+    fn wait<T>(future: impl Future<Output = T>) -> T {
+        gtk::glib::MainContext::new().block_on(future)
+    }
+
+    /// The real bundle in the real runtime: setup, sign-in, a service, the
+    /// timer, a restart and an older kiosk's files.
+    #[test]
+    fn the_bundled_host_runs_a_service_and_keeps_it_after_a_restart() {
+        let dir = folder("host");
+        let host = Host::start(&options(dir.clone())).unwrap();
+        assert!(Host::start(&options(dir.clone())).is_err(), "a second copy must not start");
+        let get = |host: &Host, path: &str| wait(host.local("GET", path, None)).unwrap();
+        let post = |host: &Host, path: &str, body: Value| wait(host.local("POST", path, Some(body)));
+        let screen = |host: &Host| wait(host.display()).unwrap();
+
+        assert_eq!(screen(&host)["view"]["screen"], "setup");
+        assert_eq!(get(&host, "auth/status")["setupRequired"], true);
+        assert_eq!(post(&host, "auth/setup", json!({ "username": "owner", "password": "short" })).unwrap_err().status, 400);
+        post(&host, "auth/setup", json!({ "username": "owner", "password": "synthetic-password" })).unwrap();
+        assert_eq!(screen(&host)["view"]["screen"], "signin");
+        let url = post(&host, "pco/oauth/start", json!({})).unwrap()["url"].as_str().unwrap().to_owned();
+        let state = url.split(['?', '&']).find_map(|part| part.strip_prefix("state=")).unwrap().to_owned();
+        post(&host, "pco/oauth/finish", json!({ "code": "fixture-code", "state": state })).unwrap();
+        assert_eq!(screen(&host)["view"]["screen"], "ready");
+        let plans = get(&host, "pco/plans");
+        let plan = &plans["groups"][0]["serviceTypes"][0]["plans"][0]["id"];
+        let made = post(&host, "pco/import", json!({ "planIds": [plan] })).unwrap();
+        let revision = get(&host, "timer")["revision"].clone();
+        let loaded = post(&host, "timer", json!({ "action": "load", "id": made["created"][0]["id"], "revision": revision })).unwrap();
+        post(&host, "timer", json!({ "action": "start", "revision": loaded["revision"], "indexAtClick": loaded["index"] })).unwrap();
+        let picture = screen(&host);
+        assert_eq!(picture["view"]["screen"], "timer");
+        assert!(picture["deadline"].is_number());
+
+        let network = json!({ "method": "GET", "path": "/api/state", "headers": {}, "body": null, "peer": "192.0.2.1", "query": {} });
+        assert_eq!(host.dispatch(&network, Duration::from_secs(20)).0, 401);
+        for path in ["/api/../state", "/api/display", "/index.html"] {
+            let mut other = network.clone();
+            other["path"] = path.into();
+            assert!(host.dispatch(&other, Duration::from_secs(20)).0 >= 400, "{path}");
+        }
+
+        drop(host);
+        let again = (0..50).find_map(|_| {
+            thread::sleep(Duration::from_millis(100));
+            Host::start(&options(dir.clone())).ok()
+        });
+        let host = again.expect("the first copy let go of the files");
+        assert_eq!(screen(&host)["deadline"], picture["deadline"]);
+        assert_eq!(get(&host, "pco/status")["connected"], true);
+        let config = std::fs::read_to_string(dir.join("config.json")).unwrap();
+        assert!(config.contains("$2b$10$") && !config.contains("synthetic-password") && !config.contains("oken\": \""));
+    }
+}

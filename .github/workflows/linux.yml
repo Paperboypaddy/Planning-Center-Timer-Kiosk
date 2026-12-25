@@ -1,0 +1,54 @@
+name: Linux
+
+# Builds the native Linux kiosk, runs its tests and drives the real app without
+# a screen: setup, sign-in on the computer itself and the running timer. Every
+# account, plan and token here is synthetic.
+on:
+  push:
+    paths: [linux/**, kiosk/**, server/**, tv-host/**, design/**, tools/**, package.json, package-lock.json, .github/scripts/**, .github/workflows/linux.yml]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install GTK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev
+          rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            linux/target
+          key: test-${{ runner.arch }}-${{ hashFiles('linux/Cargo.lock') }}
+          restore-keys: test-${{ runner.arch }}-
+      - name: Check the source
+        run: cargo clippy --manifest-path linux/Cargo.toml --all-targets -- -D warnings
+      - name: Test the host, its listener and post-quantum TLS
+        run: cargo test --manifest-path linux/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cargo-lock
+          path: linux/Cargo.lock

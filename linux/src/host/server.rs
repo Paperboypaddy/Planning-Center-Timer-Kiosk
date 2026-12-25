@@ -1,0 +1,326 @@
+//! Pinned TLS connections from phones, TVs and remotes. One request each, only
+//! below /api, with the same limits as apple/Host/HostRuntime.swift.
+use super::{Host, identity::Identity};
+use serde_json::{Map, Value, json};
+use std::{
+    io::{self, Read, Write},
+    net::{IpAddr, Shutdown, TcpListener, TcpStream},
+    sync::{Arc, Weak, atomic::{AtomicUsize, Ordering}},
+    thread,
+    time::{Duration, Instant},
+};
+
+const CONNECTION: Duration = Duration::from_secs(50);
+const CONNECTIONS: usize = 64;
+const TOTAL: usize = 80_000;
+const HEADERS: usize = 16_384;
+const BODY: usize = 65_536;
+
+/// A socket that gives up when the whole connection has taken too long.
+struct Timed {
+    stream: TcpStream,
+    deadline: Instant,
+}
+impl Timed {
+    fn left(&self) -> io::Result<Option<Duration>> {
+        match self.deadline.checked_duration_since(Instant::now()) {
+            Some(left) if !left.is_zero() => Ok(Some(left)),
+            _ => Err(io::ErrorKind::TimedOut.into()),
+        }
+    }
+}
+impl Read for Timed {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(self.left()?)?;
+        self.stream.read(buffer)
+    }
+}
+impl Write for Timed {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(self.left()?)?;
+        self.stream.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+enum Request {
+    Incomplete,
+    Refused(u16, &'static str),
+    Ready(Value),
+}
+
+fn decode(text: &str, form: bool) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        out.push(match byte {
+            b'%' => {
+                let digit = |byte: Option<u8>| char::from(byte?).to_digit(16);
+                (digit(bytes.next())? * 16 + digit(bytes.next())?) as u8
+            }
+            b'+' if form => b' ',
+            other => other,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+fn parse(bytes: &[u8], peer: &str) -> Request {
+    const INVALID: Request = Request::Refused(400, "Invalid request.");
+    const INVALID_HEADERS: Request = Request::Refused(400, "Invalid request headers.");
+    if bytes.len() > TOTAL {
+        return Request::Refused(413, "Request too large.");
+    }
+    let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return if bytes.len() > HEADERS { INVALID_HEADERS } else { Request::Incomplete };
+    };
+    let Some(head) = std::str::from_utf8(&bytes[..end]).ok().filter(|_| end <= HEADERS) else { return INVALID };
+    let mut lines = head.split("\r\n");
+    let first: Vec<_> = lines.next().unwrap_or_default().split(' ').collect();
+    let [method @ ("GET" | "POST" | "DELETE"), target, "HTTP/1.1"] = first[..] else { return INVALID };
+    let (path, query_text) = target.split_once('?').unwrap_or((target, ""));
+    let Some(path) = decode(path, false).filter(|path| path.starts_with("/api/") && !target.contains('#')) else { return INVALID };
+    let mut query = Map::new();
+    for pair in query_text.split('&').filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let (Some(name), Some(value)) = (decode(name, true), decode(value, true)) else { return INVALID };
+        query.entry(name).or_insert(value.into());
+    }
+    let mut headers = Map::new();
+    for line in lines {
+        let Some((name, value)) = line.split_once(':').filter(|(name, _)| !name.is_empty()) else { return INVALID_HEADERS };
+        if headers.insert(name.to_ascii_lowercase(), value.trim_matches([' ', '\t']).into()).is_some() {
+            return INVALID_HEADERS;
+        }
+    }
+    let length = match headers.get("content-length").and_then(Value::as_str) {
+        Some(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => text.parse().ok(),
+        Some(_) => None,
+        None => (method != "POST").then_some(0usize),
+    };
+    let Some(length) = length.filter(|length| *length <= BODY && !headers.contains_key("transfer-encoding")) else {
+        return Request::Refused(400, "Invalid request body.");
+    };
+    let start = end + 4;
+    let Some(body) = bytes.get(start..start + length) else { return Request::Incomplete };
+    let body = match serde_json::from_slice(body) {
+        _ if length == 0 => Value::Null,
+        Ok(body @ Value::Object(_)) => body,
+        _ => return Request::Refused(400, "Invalid JSON."),
+    };
+    Request::Ready(json!({ "method": method, "path": path, "headers": headers, "body": body, "peer": peer, "query": query }))
+}
+
+fn response(status: u16, body: &Value, headers: Option<&Map<String, Value>>) -> Vec<u8> {
+    let body = body.to_string();
+    let word = if status < 400 { "OK" } else { "Error" };
+    let mut head = format!(
+        "HTTP/1.1 {status} {word}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    for (name, value) in headers.into_iter().flatten() {
+        if let Some(value) = value.as_str().filter(|value| !value.contains(['\r', '\n']) && !name.contains(['\r', '\n'])) {
+            head += &format!("{name}: {value}\r\n");
+        }
+    }
+    (head + "\r\n" + &body).into_bytes()
+}
+
+fn serve(stream: TcpStream, identity: &Identity, answer: impl FnOnce(Value, Duration) -> (u16, Value, Option<Map<String, Value>>)) -> io::Result<()> {
+    let peer = match stream.peer_addr()?.ip() {
+        IpAddr::V6(address) => address.to_canonical().to_string(),
+        address => address.to_string(),
+    };
+    let mut stream = Timed { stream, deadline: Instant::now() + CONNECTION };
+    stream.stream.set_nodelay(true)?;
+
+    let mut acceptor = rustls::server::Acceptor::default();
+    let accepted = loop {
+        if acceptor.read_tls(&mut stream)? == 0 {
+            return Ok(());
+        }
+        match acceptor.accept() {
+            Ok(Some(accepted)) => break accepted,
+            Ok(None) => {}
+            Err((_, mut alert)) => return alert.write_all(&mut stream),
+        }
+    };
+    let config = identity.config(&accepted.client_hello());
+    let connection = match accepted.into_connection(config) {
+        Ok(connection) => connection,
+        Err((_, mut alert)) => return alert.write_all(&mut stream),
+    };
+    let mut tls = rustls::StreamOwned::new(connection, stream);
+
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 8192];
+    let (status, body, headers) = loop {
+        match parse(&bytes, &peer) {
+            Request::Incomplete => {}
+            Request::Refused(status, message) => break (status, json!({ "error": message }), None),
+            Request::Ready(request) => {
+                let left = tls.sock.left()?.unwrap_or_default();
+                break answer(request, left);
+            }
+        }
+        match tls.read(&mut chunk)? {
+            0 => return Ok(()),
+            count => bytes.extend_from_slice(&chunk[..count]),
+        }
+    };
+    tls.write_all(&response(status, &body, headers.as_ref()))?;
+    tls.conn.send_close_notify();
+    tls.flush()?;
+    tls.sock.stream.shutdown(Shutdown::Write)
+}
+
+/// Accepts connections until the host is gone.
+pub fn listen(listener: TcpListener, host: Weak<Host>, identity: Arc<Identity>) -> io::Result<()> {
+    let open = Arc::new(AtomicUsize::new(0));
+    thread::Builder::new().name("host-listener".into()).spawn(move || {
+        for stream in listener.incoming() {
+            if host.strong_count() == 0 {
+                return;
+            }
+            let Ok(stream) = stream else {
+                // For example too many open files. Let some connections end.
+                thread::sleep(Duration::from_millis(200));
+                continue;
+            };
+            if open.load(Ordering::Acquire) >= CONNECTIONS {
+                continue;
+            }
+            open.fetch_add(1, Ordering::AcqRel);
+            let guard = Open(open.clone());
+            let (host, identity) = (host.clone(), identity.clone());
+            let _ = thread::Builder::new().name("host-connection".into()).spawn(move || {
+                let _guard = guard;
+                let _ = serve(stream, &identity, |request, left| match host.upgrade() {
+                    Some(host) => host.dispatch(&request, left),
+                    None => (503, json!({ "error": super::STARTING }), None),
+                });
+            });
+        }
+    })?;
+    Ok(())
+}
+
+struct Open(Arc<AtomicUsize>);
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::tests::folder;
+    use rustls::{
+        ClientConfig, ClientConnection, NamedGroup, SignatureScheme, StreamOwned,
+        client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+        crypto::aws_lc_rs,
+        pki_types::{CertificateDer, ServerName, UnixTime},
+    };
+
+    fn refused(request: &str) -> (u16, &'static str) {
+        match parse(request.as_bytes(), "192.0.2.1") {
+            Request::Refused(status, message) => (status, message),
+            Request::Incomplete => (0, "incomplete"),
+            Request::Ready(_) => (200, "ready"),
+        }
+    }
+
+    #[test]
+    fn requests_are_read_like_the_other_kiosks_do() {
+        let Request::Ready(request) = parse(
+            b"POST /api/timer%2Fplan?id=a+b&id=c&x HTTP/1.1\r\nHost: kiosk\r\nCookie:  a=b \r\nContent-Length: 8\r\n\r\n{\"a\": 1}", "192.0.2.1",
+        ) else { panic!("not accepted") };
+        assert_eq!(request, json!({ "method": "POST", "path": "/api/timer/plan", "query": { "id": "a b", "x": "" }, "body": { "a": 1 },
+            "peer": "192.0.2.1", "headers": { "host": "kiosk", "cookie": "a=b", "content-length": "8" } }));
+        assert_eq!(refused("GET /api/state HTTP/1.1\r\n\r\n").0, 200);
+        assert_eq!(refused("GET /api/state HTTP/1.1\r\nHost: k\r\n").1, "incomplete");
+        assert_eq!(refused("POST /api/x HTTP/1.1\r\nContent-Length: 5\r\n\r\n{").1, "incomplete");
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        for line in ["GET / HTTP/1.1", "GET /index.html HTTP/1.1", "GET https://kiosk/api/state HTTP/1.1", "PUT /api/x HTTP/1.1",
+            "GET /api/x HTTP/1.0", "GET  /api/x HTTP/1.1", "GET /api/%zz HTTP/1.1", "GET /api/x#y HTTP/1.1", "\r\n"] {
+            assert_eq!(refused(&format!("{line}\r\n\r\n")), (400, "Invalid request."), "{line}");
+        }
+        for header in ["no colon", ": empty", "A: 1\r\na: 2"] {
+            assert_eq!(refused(&format!("GET /api/x HTTP/1.1\r\n{header}\r\n\r\n")).1, "Invalid request headers.", "{header}");
+        }
+        for (method, header) in [("POST", "A: b"), ("POST", "Content-Length: 65537"), ("POST", "Content-Length: -1"), ("POST", "Content-Length: +1"),
+            ("GET", "Transfer-Encoding: chunked"), ("POST", "Content-Length: 99999999999999999999")] {
+            assert_eq!(refused(&format!("{method} /api/x HTTP/1.1\r\n{header}\r\n\r\n")).1, "Invalid request body.", "{header}");
+        }
+        for body in ["[1]", "nope", "\"a\""] {
+            assert_eq!(refused(&format!("POST /api/x HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len())).1, "Invalid JSON.");
+        }
+        assert_eq!(refused(&"a".repeat(HEADERS + 1)).1, "Invalid request headers.");
+        assert_eq!(refused(&"a".repeat(TOTAL + 1)), (413, "Request too large."));
+    }
+
+    #[test]
+    fn a_header_cannot_add_lines() {
+        let headers = json!({ "Set-Cookie": "a=b", "Bad": "x\r\nY: z" });
+        let text = String::from_utf8(response(401, &json!({ "error": "No." }), headers.as_object())).unwrap();
+        assert!(text.starts_with("HTTP/1.1 401 Error\r\n") && text.contains("\r\nSet-Cookie: a=b\r\n") && !text.contains("Y: z"));
+        assert!(text.ends_with("\r\n\r\n{\"error\":\"No.\"}"));
+    }
+
+    /// The phone apps pin the certificate; this accepts any.
+    #[derive(Debug)]
+    struct Pinned;
+    impl ServerCertVerifier for Pinned {
+        fn verify_server_cert(&self, _: &CertificateDer, _: &[CertificateDer], _: &ServerName, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(&self, _: &[u8], _: &CertificateDer, _: &rustls::DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(&self, _: &[u8], _: &CertificateDer, _: &rustls::DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            aws_lc_rs::default_provider().signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    #[test]
+    fn phones_get_a_post_quantum_group_whenever_they_offer_one() {
+        use NamedGroup::{X25519, X25519MLKEM768, secp256r1};
+        let identity = Arc::new(Identity::load(&folder("listener")).unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let ours = identity.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                serve(stream.unwrap(), &ours, |request, _| (200, json!({ "path": request["path"] }), None)).unwrap();
+            }
+        });
+        for (offered, expected, versions) in [
+            (vec![X25519MLKEM768, X25519], X25519MLKEM768, rustls::ALL_VERSIONS),
+            // A client that would rather use the older one.
+            (vec![X25519, secp256r1, X25519MLKEM768], X25519MLKEM768, rustls::ALL_VERSIONS),
+            (vec![X25519], X25519, rustls::ALL_VERSIONS),
+            (vec![X25519MLKEM768, X25519], X25519, &[&rustls::version::TLS12]),
+        ] {
+            let mut provider = aws_lc_rs::default_provider();
+            provider.kx_groups = offered.iter().map(|name| *aws_lc_rs::ALL_KX_GROUPS.iter().find(|group| group.name() == *name).unwrap()).collect();
+            let config = ClientConfig::builder_with_provider(provider.into()).with_protocol_versions(versions).unwrap()
+                .dangerous().with_custom_certificate_verifier(Arc::new(Pinned)).with_no_client_auth();
+            let connection = ClientConnection::new(Arc::new(config), ServerName::try_from("kiosk.local").unwrap()).unwrap();
+            let mut tls = StreamOwned::new(connection, TcpStream::connect(address).unwrap());
+            tls.write_all(b"GET /api/state HTTP/1.1\r\nHost: kiosk\r\n\r\n").unwrap();
+            let mut reply = String::new();
+            tls.read_to_string(&mut reply).unwrap();
+            assert!(reply.ends_with("{\"path\":\"/api/state\"}"), "{reply}");
+            assert_eq!(tls.conn.negotiated_key_exchange_group().unwrap().name(), expected);
+        }
+    }
+}
