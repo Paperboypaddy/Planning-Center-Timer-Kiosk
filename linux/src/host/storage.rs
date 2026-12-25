@@ -56,7 +56,6 @@ impl Storage {
             "host.oauth" => "config.json.pco-credentials",
             "host.timer.json" => "config.json.timer.json",
             "host.timer.json.tmp" => "config.json.timer.json.tmp",
-            "host.wifi" => "config.json.wifi-pending",
             "host.update" => return Some(self.update_state.clone()),
             _ => return None,
         }))

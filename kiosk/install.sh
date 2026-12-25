@@ -15,7 +15,8 @@
 #   KIOSK_VERSION       release to install       (this copy's own, else the newest)
 #   KIOSK_DEB           a package file to install instead of a download
 #   KIOSK_PANEL_PORT    another port to answer on besides 8443
-#   KIOSK_PI_SETUP      1: a Raspberry Pi offers a Wi-Fi hotspot for its first setup
+#   KIOSK_SETUP         how a phone gives the kiosk its network: auto (the default),
+#                       bluetooth, hotspot or off
 #   KIOSK_STAGE_IMAGE   1: prepare a new disk image, and start at its first boot
 set -euo pipefail
 
@@ -36,6 +37,7 @@ fail() { trap - ERR; report error 0 "$1" >&2; exit 1; }
 trap 'fail "The installation stopped. See: journalctl -u service-timer-update@*"' ERR
 
 [[ $EUID == 0 ]] || fail "Run this with sudo."
+[[ "${KIOSK_SETUP:-auto}" =~ ^(auto|bluetooth|hotspot|off)$ ]] || fail "KIOSK_SETUP must be auto, bluetooth, hotspot or off."
 
 # --- What this computer is -----------------------------------------------------
 # shellcheck disable=SC1091
@@ -96,11 +98,10 @@ fi
 chmod 0755 "$WORK"
 chmod 0644 "$WORK/service-timer.deb"
 
-# Read the old choices first; an update keeps its own.
-old_port="" old_setup=""
+# Read the old choice first; an update keeps its own.
+old_port=""
 if [[ -f "$DATA/.install-env" ]]; then
   old_port="$(sed -n 's/^KIOSK_PANEL_PORT=\([0-9]\{1,5\}\)$/\1/p' "$DATA/.install-env")"
-  old_setup="$(sed -n 's/^KIOSK_PI_SETUP=\([01]\)$/\1/p' "$DATA/.install-env")"
 fi
 staged="${KIOSK_STAGE_IMAGE:-0}"
 if [[ "$staged" == 1 && (-e "$DATA" || -e /etc/caddy/kiosk-key.pem) ]]; then
@@ -110,7 +111,7 @@ fi
 report installing 60 "Installing. This can take a few minutes"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq "$WORK/service-timer.deb" cage cec-utils polkitd kbd curl ca-certificates
+apt-get install -y -qq "$WORK/service-timer.deb" cage cec-utils polkitd kbd curl ca-certificates bluez
 # Only "Sign In on This Computer" opens a browser. Everything else, a phone can
 # do. Ubuntu's own Chromium is a snap, which cannot run in the kiosk session.
 if ! command -v chromium google-chrome-stable firefox-esr > /dev/null; then
@@ -140,9 +141,24 @@ if [[ ! -f "$SETTINGS" ]]; then
   {
     echo "# Service Timer kiosk. Restart it to use a change: sudo systemctl restart service-timer-kiosk"
     echo "SERVICE_TIMER_PORTS=$ports"
-    echo "SERVICE_TIMER_PI_SETUP=$([[ "${KIOSK_PI_SETUP:-$old_setup}" == 1 ]] && echo 1 || echo 0)"
+    echo "SERVICE_TIMER_SETUP=${KIOSK_SETUP:-auto}"
     [[ "$REPO" == Paperboypaddy/Planning-Center-Timer-Kiosk ]] || echo "SERVICE_TIMER_UPDATE_REPO=$REPO"
   } > "$SETTINGS"
+fi
+# A phone can choose the network of a kiosk whose Wi-Fi NetworkManager runs.
+# Whatever else runs the network of this computer stays in charge.
+if command -v nmcli > /dev/null; then
+  # The hotspot gives out addresses with one and sees phones with the other.
+  apt-get install -y -qq dnsmasq-base iw
+  # Four failures would otherwise be the end, even when the router is only slow.
+  install -d /etc/NetworkManager/conf.d
+  printf '[main]\nautoconnect-retries-default=0\n' > /etc/NetworkManager/conf.d/50-service-timer.conf
+  systemctl reload NetworkManager 2> /dev/null || true
+fi
+if [[ "$staged" != 1 ]] && compgen -G "/sys/class/net/*/wireless" > /dev/null &&
+  ! nmcli -t -f TYPE,STATE device 2> /dev/null | grep '^wifi:' | grep -qv ':unmanaged$'; then
+  echo "NetworkManager does not run the Wi-Fi of this computer, so a phone cannot choose its network."
+  echo "The kiosk uses the network that is set up now, or an Ethernet cable."
 fi
 # Low ports need one privilege, and only then.
 drop=/etc/systemd/system/service-timer-kiosk.service.d
@@ -174,7 +190,7 @@ rm -f /etc/sudoers.d/kiosk-reboot /etc/avahi/services/service-timer.service /usr
   /usr/share/xsessions/kiosk.desktop /etc/lightdm/lightdm.conf.d/50-kiosk-autologin.conf
 if [[ -f /opt/kiosk/server/index.js ]]; then rm -rf /opt/kiosk; fi
 rm -rf "$DATA/chromium-profile"
-rm -f "$DATA/.install-env" "$DATA/update-state.json"
+rm -f "$DATA/.install-env" "$DATA/update-state.json" "$DATA/config.json.wifi-pending"
 chown -hR kiosk:kiosk "$DATA"
 chmod -R go= "$DATA"
 

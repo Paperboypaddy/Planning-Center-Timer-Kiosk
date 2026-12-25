@@ -25,14 +25,15 @@ struct Picture {
     title: String,
     clock: Option<(String, u32)>,
     timing: bool,
-    /// One large code, or the Wi-Fi code and the kiosk code side by side.
+    /// The kiosk code. While the kiosk has a hotspot, the code to join it comes
+    /// first.
     codes: Vec<String>,
+    small_codes: Vec<String>,
     message: String,
     danger: bool,
     cue: String,
     next: String,
     symbols: String,
-    small_code: Option<String>,
     status: String,
 }
 
@@ -54,7 +55,8 @@ fn picture(snapshot: Option<&Value>, age: Duration, starting: &str) -> Picture {
     let danger = over || held;
     let warning = timing && remaining <= s["warning"].as_f64().unwrap_or(60.0) * 1000.0;
     let large = view["qr"] == "large";
-    let locator = s["locator"].as_str().map(str::to_owned);
+    let codes: Vec<_> = [&s["network"]["hotspot"]["qr"], &s["locator"]].iter().filter_map(|code| code.as_str()).map(str::to_owned).collect();
+    let small = view["qr"] == "small";
     let clock = if large {
         None
     } else if timing {
@@ -69,13 +71,13 @@ fn picture(snapshot: Option<&Value>, age: Duration, starting: &str) -> Picture {
         title: text("title"),
         clock,
         timing,
-        codes: if large { s["wifi"]["qr"].as_str().map(str::to_owned).into_iter().chain(locator.clone()).collect() } else { Vec::new() },
+        codes: if large { codes.clone() } else { Vec::new() },
+        small_codes: if small { codes } else { Vec::new() },
         message: if over && !overtime.is_empty() { overtime } else { text("message") },
         danger,
         cue: text("cue"),
         next: text("next"),
         symbols: s["symbols"].as_str().filter(|_| shows_symbols).unwrap_or_default().into(),
-        small_code: locator.filter(|_| view["qr"] == "small"),
         status: if age_ms > 2500.0 { format!("Reconnecting · {}s ago", age.as_secs()) } else { text("detail") },
     }
 }
@@ -85,7 +87,7 @@ impl Picture {
     fn spoken(&self) -> String {
         let clock = self.clock.as_ref().filter(|_| self.timing).map(|(clock, _)| format!("Countdown {clock}"));
         let symbols = (!self.symbols.is_empty()).then(|| format!("Pairing symbols {}", self.symbols));
-        let code = (!self.codes.is_empty() || self.small_code.is_some()).then(|| "Code to scan in Service Timer".into());
+        let code = self.codes.iter().chain(&self.small_codes).next().map(|_| "Code to scan in Service Timer".into());
         let lines = [Some(self.eyebrow.clone()), Some(self.title.clone()), clock, Some(self.message.clone()), Some(self.cue.clone()), Some(self.next.clone()),
             symbols, code, Some(self.status.clone())];
         lines.into_iter().flatten().filter(|line| !line.is_empty()).collect::<Vec<_>>().join(". ")
@@ -194,12 +196,22 @@ mod imp {
             snapshot.restore();
         }
 
-        fn code(&self, snapshot: &gtk::Snapshot, text: &str, left: f64, top: f64, side: f64) {
+        fn texture(&self, text: &str) -> Option<gdk::Texture> {
             let mut textures = self.textures.borrow_mut();
             if textures.len() > 8 {
                 textures.clear();
             }
-            let Some(texture) = textures.entry(text.to_owned()).or_insert_with(|| code_texture(text)) else { return };
+            textures.entry(text.to_owned()).or_insert_with(|| code_texture(text)).clone()
+        }
+
+        /// Three pixels for each square, so that a phone can read it from near.
+        fn small_side(&self, text: &str, u: f64) -> f64 {
+            let modules = self.texture(text).map_or(0, |texture| texture.width());
+            (f64::from(modules) * 3.0 / 0.86 / f64::from(self.obj().scale_factor())).clamp(14.0 * u, 24.0 * u)
+        }
+
+        fn code(&self, snapshot: &gtk::Snapshot, text: &str, left: f64, top: f64, side: f64) {
+            let Some(texture) = self.texture(text) else { return };
             let card = graphene::Rect::new(left as f32, top as f32, side as f32, side as f32);
             snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(card, (side * 0.04) as f32));
             snapshot.append_color(&gdk::RGBA::WHITE, &card);
@@ -210,7 +222,7 @@ mod imp {
             let inner = module * modules;
             let at = |start: f64| ((start + (side - inner) / 2.0) * pixels).round() / pixels;
             let area = graphene::Rect::new(at(left) as f32, at(top) as f32, inner as f32, inner as f32);
-            snapshot.append_scaled_texture(texture, gsk::ScalingFilter::Nearest, &area);
+            snapshot.append_scaled_texture(&texture, gsk::ScalingFilter::Nearest, &area);
             snapshot.pop();
         }
 
@@ -249,7 +261,7 @@ mod imp {
                 bottom.push(self.line(&shown.symbols, 5.0 * u, Weight::Normal, colors::TEXT, full, 1, 1.0));
             }
             let status = (!shown.status.is_empty()).then(|| self.line(&shown.status, 2.3 * u, Weight::Medium, muted, full, 1, 0.6));
-            let small = if shown.small_code.is_some() { 14.0 * u } else { 0.0 };
+            let small = shown.small_codes.iter().map(|text| self.small_side(text, u)).fold(0.0, f64::max);
             let row = bottom.iter().chain(&status).map(|line| line.height).fold(f64::max(5.0 * u, small), f64::max);
 
             let mut y = 4.5 * u;
@@ -284,10 +296,11 @@ mod imp {
                 y += line.height + gap;
             }
 
-            // Symbols, the small code and the status share the last row.
+            // Symbols, the small codes and the status share the last row.
             let space = 2.4 * u;
-            let count = bottom.len() + usize::from(small > 0.0) + usize::from(status.is_some());
-            let widths: f64 = bottom.iter().chain(&status).map(|line| line.width).sum::<f64>() + small;
+            let codes = shown.small_codes.len();
+            let count = bottom.len() + codes + usize::from(status.is_some());
+            let widths: f64 = bottom.iter().chain(&status).map(|line| line.width).sum::<f64>() + small * codes as f64;
             let mut x = center - (widths + space * count.saturating_sub(1) as f64) / 2.0;
             let place = |line: &Line, x: &mut f64| {
                 Self::put(snapshot, line, *x + line.width / 2.0, floor + (row - line.height) / 2.0);
@@ -296,7 +309,7 @@ mod imp {
             for line in &bottom {
                 place(line, &mut x);
             }
-            if let Some(text) = &shown.small_code {
+            for text in &shown.small_codes {
                 self.code(snapshot, text, x, floor + (row - small) / 2.0, small);
                 x += small + space;
             }
@@ -363,18 +376,22 @@ mod tests {
         assert_eq!((later.symbols.as_str(), later.status.as_str()), ("", "Reconnecting · 10s ago"));
         let over = at(&timer, 70);
         assert_eq!((over.clock, over.message.as_str(), over.danger), (Some(("+00:05".into(), colors::DANGER)), "Overtime", true));
-        assert!(at(&timer, 0).small_code.is_none());
+        assert!(at(&timer, 0).small_codes.is_empty());
+        timer["view"]["qr"] = "small".into();
+        assert_eq!(at(&timer, 0).small_codes, ["servicetimer://pair"]);
         timer["hold"] = true.into();
         assert_eq!(at(&timer, 0).clock.unwrap().1, colors::DANGER);
         assert!(at(&timer, 0).spoken().contains("Countdown 01:05"));
     }
 
     #[test]
-    fn setup_shows_the_wifi_code_beside_the_kiosk_code() {
+    fn setup_shows_the_hotspot_code_beside_the_kiosk_code() {
         let mut setup = json!({ "locator": "servicetimer://pair", "view": { "screen": "setup", "title": "Set up", "qr": "large" } });
         assert_eq!(picture(Some(&setup), Duration::ZERO, "").codes, ["servicetimer://pair"]);
-        setup["wifi"] = json!({ "ssid": "x", "qr": "WIFI:T:WPA;S:x;P:y;;" });
-        assert_eq!(picture(Some(&setup), Duration::ZERO, "").codes.len(), 2);
+        setup["network"] = json!({ "hotspot": { "ssid": "x", "qr": "WIFI:T:WPA;S:x;P:y;;" } });
+        assert_eq!(picture(Some(&setup), Duration::ZERO, "").codes, ["WIFI:T:WPA;S:x;P:y;;", "servicetimer://pair"]);
+        setup["view"]["qr"] = "small".into();
+        assert_eq!(picture(Some(&setup), Duration::ZERO, "").small_codes.len(), 2);
         assert_eq!(picture(None, Duration::ZERO, "Starting…").title, "Starting…");
     }
 }

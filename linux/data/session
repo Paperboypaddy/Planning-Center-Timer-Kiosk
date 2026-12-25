@@ -2,14 +2,45 @@
 # The kiosk's own session: the screen when this computer has one, otherwise only
 # the part that phones and TVs connect to.
 set -eu
+
+# Small boards have a graphics card even when nothing is plugged in.
+connected() {
+  known=no
+  for file in /sys/class/drm/card*-*/status; do
+    case "$file" in *Writeback*) continue ;; esac
+    if [ -r "$file" ] && read -r state < "$file"; then
+      [ "$state" = disconnected ] || return 0
+      known=yes
+    fi
+  done
+  [ "$known" = no ]
+}
+screen() {
+  command -v cage > /dev/null || return 1
+  for card in /dev/dri/card*; do
+    if [ -e "$card" ]; then connected; return; fi
+  done
+  return 1
+}
+# -s keeps Ctrl+Alt+F2 working for whoever looks after the computer.
+show() { exec cage -s -- service-timer; }
+
 tries=0
 while [ "$tries" -lt 10 ]; do
-  for card in /dev/dri/card*; do
-    # -s keeps Ctrl+Alt+F2 working for whoever looks after the computer.
-    if [ -e "$card" ] && command -v cage >/dev/null; then exec cage -s -- service-timer; fi
-  done
+  if screen; then show; fi
   tries=$((tries + 1))
   sleep 1
 done
 echo "No screen found. TVs on this network can follow this kiosk."
-exec service-timer --headless
+service-timer --headless &
+app=$!
+while kill -0 "$app" 2> /dev/null; do
+  if screen; then
+    echo "A screen was connected."
+    kill "$app"
+    wait "$app" || true
+    show
+  fi
+  sleep 5
+done
+wait "$app"

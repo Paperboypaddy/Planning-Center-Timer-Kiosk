@@ -26,8 +26,20 @@ let
     SERVICE_TIMER_DATA = cfg.stateDir;
     SERVICE_TIMER_PORTS = lib.concatMapStringsSep "," toString ports;
     SERVICE_TIMER_DEDICATED = "1";
-    SERVICE_TIMER_PI_SETUP = if cfg.piSetup then "1" else "0";
+    SERVICE_TIMER_SETUP = cfg.setup;
   };
+
+  # How a phone may give this kiosk its network. See docs/NETWORK-SETUP.md.
+  bluetooth = lib.elem cfg.setup [
+    "auto"
+    "bluetooth"
+  ];
+  hotspot =
+    config.networking.networkmanager.enable
+    && lib.elem cfg.setup [
+      "auto"
+      "hotspot"
+    ];
 
   # Older releases gave the certificate to Caddy. The kiosk reads it itself now.
   ownFiles = pkgs.writeShellScript "service-timer-own-files" ''
@@ -47,9 +59,20 @@ let
 
   path =
     lib.optional cfg.enableCec pkgs.libcec
-    ++ lib.optional config.networking.networkmanager.enable pkgs.networkmanager;
+    ++ lib.optionals config.networking.networkmanager.enable [
+      pkgs.networkmanager
+      pkgs.iw
+    ];
 in
 {
+  imports = [
+    (lib.mkChangedOptionModule
+      [ "services" "planningcenter-timer-kiosk" "piSetup" ]
+      [ "services" "planningcenter-timer-kiosk" "setup" ]
+      (_: "auto")
+    )
+  ];
+
   options.services.planningcenter-timer-kiosk = {
     enable = mkEnableOption "the Service Timer kiosk";
 
@@ -102,10 +125,18 @@ in
       description = "Let the kiosk turn a TV on and off over HDMI-CEC.";
     };
 
-    piSetup = mkOption {
-      type = types.bool;
-      default = false;
-      description = "On a Raspberry Pi with NetworkManager, offer a Wi-Fi hotspot for the first setup.";
+    setup = mkOption {
+      type = types.enum [
+        "auto"
+        "bluetooth"
+        "hotspot"
+        "off"
+      ];
+      default = "auto";
+      description = ''
+        How a phone gives a kiosk without a network its Wi-Fi. `auto` uses
+        Bluetooth, or else a Wi-Fi hotspot. Needs NetworkManager for the Wi-Fi.
+      '';
     };
 
     pcoApiKeyFile = mkOption {
@@ -180,8 +211,18 @@ in
 
     networking.firewall = mkIf cfg.openFirewall {
       allowedTCPPorts = ports;
-      allowedUDPPorts = [ 5353 ];
+      # The hotspot also gives phones an address and answers their DNS.
+      allowedUDPPorts = [
+        5353
+      ]
+      ++ lib.optionals hotspot [
+        53
+        67
+      ];
     };
+    hardware.bluetooth.enable = mkIf bluetooth (lib.mkDefault true);
+    # Keep trying the known networks, however slow the router starts.
+    networking.networkmanager.settings.main.autoconnect-retries-default = lib.mkDefault 0;
 
     services.avahi = mkIf cfg.enableAvahi {
       enable = true;
@@ -205,7 +246,8 @@ in
             "org.freedesktop.NetworkManager.settings.modify.system",
             "org.freedesktop.NetworkManager.settings.modify.own",
             "org.freedesktop.NetworkManager.wifi.scan",
-            "org.freedesktop.NetworkManager.wifi.share.protected"
+            "org.freedesktop.NetworkManager.wifi.share.protected",
+            "org.freedesktop.NetworkManager.wifi.share.open"
           ];
           if (subject.user === ${builtins.toJSON cfg.user} && allowed.indexOf(action.id) !== -1) return polkit.Result.YES;
           return polkit.Result.NOT_HANDLED;

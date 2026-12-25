@@ -37,7 +37,10 @@ function start() {
   if (desktop) globalThis.serviceTimerDispatchLocal = async raw => JSON.stringify(await host.dispatchLocal(JSON.parse(raw)));
   globalThis.serviceTimerDisplay = raw => JSON.stringify(host.display(JSON.parse(raw)));
   globalThis.serviceTimerRefresh = async () => { await host.refresh(); return true; };
-  if (linux) globalThis.serviceTimerTick = async () => { await host.tick(); return true; };
+  if (linux) {
+    globalThis.serviceTimerTick = async () => { await host.tick(); return true; };
+    globalThis.serviceTimerNetwork = async () => { await host.watch(); return true; };
+  }
   if (demo) globalThis.serviceTimerDemoAction = async action => JSON.stringify(await host.demoAction(action));
 }
 

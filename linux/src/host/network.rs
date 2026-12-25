@@ -3,21 +3,47 @@ use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
 use nix::{ifaddrs::getifaddrs, net::if_::InterfaceFlags};
 use std::{collections::BTreeSet, fs, net::Ipv4Addr, path::Path};
 
-/// Addresses a phone could reach. Wi-Fi and Ethernet hide bridges and virtual
-/// machines, which a phone cannot reach.
-pub fn addresses() -> Vec<Ipv4Addr> {
+pub struct Address {
+    pub device: String,
+    pub address: Ipv4Addr,
+    pub prefix: u32,
+}
+
+/// Wi-Fi and Ethernet, also below a bridge, a bond or a VLAN.
+fn physical(device: &Path, depth: u8) -> bool {
+    device.join("device").exists() || (depth > 0 && fs::read_dir(device).into_iter().flatten().flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with("lower_") && physical(&entry.path(), depth - 1)))
+}
+
+/// Addresses a phone could reach. Wi-Fi and Ethernet hide everything else. A
+/// kiosk in a container has neither. A bridge for other containers or a VPN is
+/// never the local network.
+pub fn addresses() -> Vec<Address> {
     let Ok(list) = getifaddrs() else { return Vec::new() };
     let mut all = Vec::new();
     for interface in list {
-        let Some(address) = interface.address.and_then(|address| address.as_sockaddr_in().map(|address| address.ip())) else { continue };
+        let ip = |address: Option<nix::sys::socket::SockaddrStorage>| address?.as_sockaddr_in().map(|address| address.ip());
+        let Some(address) = ip(interface.address) else { continue };
         let flags = interface.flags;
         if flags.contains(InterfaceFlags::IFF_UP) && !flags.intersects(InterfaceFlags::IFF_LOOPBACK | InterfaceFlags::IFF_POINTOPOINT) && !address.is_link_local() {
-            let physical = Path::new("/sys/class/net").join(&interface.interface_name).join("device").exists();
-            all.push((physical, address));
+            let path = Path::new("/sys/class/net").join(&interface.interface_name);
+            let physical = physical(&path, 2);
+            if physical || !["bridge", "tun_flags"].iter().any(|kind| path.join(kind).exists()) {
+                let prefix = ip(interface.netmask).map_or(32, |mask| mask.to_bits().count_ones());
+                all.push((physical, Address { device: interface.interface_name, address, prefix }));
+            }
         }
     }
-    let physical: Vec<_> = all.iter().filter(|(physical, _)| *physical).map(|(_, address)| *address).collect();
-    if physical.is_empty() { all.into_iter().map(|(_, address)| address).collect() } else { physical }
+    let any = all.iter().any(|(physical, _)| *physical);
+    all.into_iter().filter(|(physical, _)| *physical || !any).map(|(_, address)| address).collect()
+}
+
+/// For test builds: `device address` on each line of a file.
+pub fn pretend(file: &Path) -> Vec<Address> {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    text.lines().filter_map(|line| line.split_once(' ')).filter_map(|(device, address)| {
+        Some(Address { device: device.into(), address: address.parse().ok()?, prefix: 24 })
+    }).collect()
 }
 
 pub fn host_name() -> String {
