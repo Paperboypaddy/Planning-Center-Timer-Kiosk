@@ -146,7 +146,6 @@ type Watcher = Box<dyn Fn(&Rc<Session>) -> bool>;
 
 pub struct Session {
     host: Arc<Host>,
-    pub options: Options,
     timer: RefCell<Option<Rc<Timer>>>,
     /// Services and what this computer can do, from /api/state.
     state: RefCell<Rc<Value>>,
@@ -160,11 +159,10 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(host: Arc<Host>, options: Options) -> Rc<Self> {
+    pub fn new(host: Arc<Host>, options: &Options) -> Rc<Self> {
         let sign_in = SignIn::new(options.dedicated, options.qa.planning_center);
         Rc::new(Self {
             host,
-            options,
             timer: RefCell::default(),
             state: RefCell::default(),
             planning_center: RefCell::default(),

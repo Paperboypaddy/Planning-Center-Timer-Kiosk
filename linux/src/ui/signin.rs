@@ -152,7 +152,7 @@ struct KioskBrowser {
 impl KioskBrowser {
     fn open(url: &str) -> Option<Self> {
         let path = |name: &&str| std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(name)).find(|path| path.is_file());
-        let chromium = ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"].iter().find_map(path);
+        let chromium = ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser"].iter().find_map(path);
         let (program, firefox) = match chromium {
             Some(program) => (program, false),
             None => (["firefox-esr", "firefox"].iter().find_map(path)?, true),

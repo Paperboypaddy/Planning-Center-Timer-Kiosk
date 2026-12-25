@@ -1,0 +1,20 @@
+// What the kiosk account may do without a password: restart the computer, join
+// Wi-Fi, and start the updater for a release version. Nothing else.
+polkit.addRule(function (action, subject) {
+  if (subject.user !== "kiosk") return polkit.Result.NOT_HANDLED;
+  var allowed = [
+    "org.freedesktop.login1.reboot",
+    "org.freedesktop.login1.reboot-multiple-sessions",
+    "org.freedesktop.NetworkManager.network-control",
+    "org.freedesktop.NetworkManager.settings.modify.system",
+    "org.freedesktop.NetworkManager.settings.modify.own",
+    "org.freedesktop.NetworkManager.wifi.scan",
+    "org.freedesktop.NetworkManager.wifi.share.protected"
+  ];
+  if (allowed.indexOf(action.id) !== -1) return polkit.Result.YES;
+  if (action.id === "org.freedesktop.systemd1.manage-units" && action.lookup("verb") === "start" &&
+      /^service-timer-update@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?\.service$/.test(action.lookup("unit"))) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

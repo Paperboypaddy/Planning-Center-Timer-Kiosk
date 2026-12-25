@@ -1,96 +1,81 @@
 #!/usr/bin/env bash
-# CI smoke test for kiosk/install.sh on a fresh Ubuntu 24.04 (arm64) image.
+# CI test for kiosk/install.sh on Ubuntu 24.04. Lays out what an older release
+# leaves on a kiosk, installs over it and checks that the new kiosk session
+# shows the screen and still has the old account and certificate.
 #
-# Verifies the whole chain the way it happens on a real kiosk: run the
-# installer, then confirm lightdm autologin reaches an X session and the kiosk
-# software (control server + kiosk screen in Chromium) comes up -- WITHOUT a reboot.
-#
-# A virtual Xorg (dummy driver) stands in for the TV so lightdm autologin and
-# Chromium can run on a headless GitHub runner.
+# The runner has no display, so Cage draws on a virtual one.
 set -euo pipefail
 
-export DEBIAN_FRONTEND=noninteractive
+fail() { echo "FAIL: $1"; journalctl --no-pager --lines=60 -u service-timer-kiosk || true; exit 1; }
+node="${NODE:-node}"
+mkdir -p pictures
 
-# --- Headless display so lightdm/Xorg + Chromium can run on a VM ------------
-echo "==> Setting up headless X (dummy driver)"
-apt-get update -qq
-apt-get install -y -qq xserver-xorg-video-dummy >/dev/null
-mkdir -p /etc/X11/xorg.conf.d
-cat > /etc/X11/xorg.conf.d/99-kiosk-headless.conf <<'EOF'
-Section "Monitor"
-  Identifier "Monitor0"
-  HorizSync 28.0-80.0
-  VertRefresh 48.0-75.0
-EndSection
-Section "Device"
-  Identifier "Card0"
-  Driver "dummy"
-  VideoRam 131072
-EndSection
-Section "Screen"
-  Identifier "Screen0"
-  Device "Card0"
-  Monitor "Monitor0"
-  DefaultDepth 24
-  SubSection "Display"
-    Depth 24
-    Modes "1920x1080"
-  EndSubSection
-EndSection
-EOF
+echo "==> An older kiosk"
+useradd --create-home --shell /usr/sbin/nologin kiosk
+install -d -o kiosk -g kiosk /var/lib/kiosk /opt/kiosk/server /etc/caddy /etc/sudoers.d
+touch /opt/kiosk/server/index.js
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=kiosk.local \
+  -keyout /etc/caddy/kiosk-key.pem -out /etc/caddy/kiosk-cert.pem 2> /dev/null
+printf ':443 {\n  reverse_proxy 127.0.0.1:3001\n}\n' > /etc/caddy/Caddyfile
+# A synthetic account; the hash belongs to no real password.
+cat > /var/lib/kiosk/config.json <<'JSON'
+{ "admin": { "username": "owner", "passwordHash": "$2b$10$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu" }, "services": [] }
+JSON
+printf 'KIOSK_PANEL_PORT=943\nKIOSK_PI_SETUP=0\n' > /var/lib/kiosk/.install-env
+printf '[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/kiosk-control.service
+systemctl daemon-reload
+systemctl enable --now kiosk-control
+old_print="$(openssl x509 -in /etc/caddy/kiosk-cert.pem -noout -fingerprint -sha256)"
 
-# --- Run the real installer on the fresh image ------------------------------
+echo "==> A virtual display"
+install -d /etc/systemd/system/service-timer-kiosk.service.d
+cat > /etc/systemd/system/service-timer-kiosk.service.d/test.conf <<'UNIT'
+[Service]
+Environment=WLR_BACKENDS=headless WLR_RENDERER=pixman GSK_RENDERER=cairo
+ExecStart=
+ExecStart=/usr/bin/cage -s -- service-timer
+UNIT
+
 echo "==> Running kiosk/install.sh"
-# Hosted runners may already use 443.
-panel_port=18443
-KIOSK_TAILSCALE=no KIOSK_PANEL_PORT="$panel_port" bash ./kiosk/install.sh
+bash kiosk/install.sh
 
-# --- Let the graphical session come up --------------------------------------
-sleep 20
-
-# --- Assertions -------------------------------------------------------------
-echo "==> Verifying services"
-for svc in kiosk-control kiosk-browser lightdm caddy; do
-  systemctl is-active --quiet "$svc" || { echo "FAIL: $svc not active"; exit 1; }
+echo "==> The service runs and the old one is gone"
+for _ in $(seq 1 40); do
+  curl -ks --max-time 3 https://127.0.0.1:8443/api/auth/status > /tmp/status.json && break
+  sleep 1
 done
+systemctl is-active --quiet service-timer-kiosk || fail "the kiosk is not running"
+[[ ! -e /etc/systemd/system/kiosk-control.service && ! -e /opt/kiosk ]] || fail "the old release is still there"
+grep -q '"setupRequired":false' /tmp/status.json || fail "the old account was lost: $(cat /tmp/status.json)"
 
-echo "==> Verifying autologin reached an X session (got past the login screen)"
-if ! who | grep -qE '\(:0\)'; then
-  echo "FAIL: no X session on :0 (lightdm autologin did not get through)"
-  exit 1
-fi
-
-echo "==> Verifying the control server"
-VERSION="$(curl -s --max-time 5 http://127.0.0.1:3001/api/state \
-  | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{}})" || true)"
-[ -n "$VERSION" ] || { echo "FAIL: control server did not respond"; exit 1; }
-
-echo "==> Verifying the panel through Caddy"
-curl -fsS --max-time 5 --cacert /etc/caddy/kiosk-cert.pem \
-  "https://127.0.0.1:$panel_port/api/auth/status" | node -e '
-    const status = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-    if (!status.setupRequired) process.exit(1);
-  '
-
-echo "==> Verifying the first-run QR matches the installed TLS identity"
-curl -fsS --max-time 5 http://127.0.0.1:3001/api/display | node -e '
-  const fs = require("node:fs"), crypto = require("node:crypto");
-  const screen = JSON.parse(fs.readFileSync(0, "utf8"));
-  const cert = new crypto.X509Certificate(fs.readFileSync("/etc/caddy/kiosk-cert.pem"));
-  if (screen.view.screen !== "setup" || screen.view.qr !== "large" || !screen.locator) process.exit(1);
-  const params = new URL(screen.locator).searchParams;
-  if (!params.has("setupToken") || !params.has("address") ||
-      params.get("id") !== crypto.createHash("sha256").update(cert.raw).digest("base64")) process.exit(1);
-'
-
-echo "==> Waiting for the kiosk screen to connect"
-CONNECTED=false
-for _ in $(seq 1 45); do
-  CONNECTED="$(curl -s --max-time 5 http://127.0.0.1:3001/api/health \
-    | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).kiosk.connected)}catch{console.log('false')}})" || echo false)"
-  [ "$CONNECTED" = "true" ] && break
-  sleep 2
+echo "==> Both ports use the old certificate"
+for port in 8443 943; do
+  new_print="$(openssl s_client -connect "127.0.0.1:$port" < /dev/null 2> /dev/null | openssl x509 -noout -fingerprint -sha256)"
+  [[ "$new_print" == "$old_print" ]] || fail "port $port shows another certificate"
 done
-[ "$CONNECTED" = "true" ] || { echo "FAIL: Chromium did not open the kiosk screen"; exit 1; }
+"$node" linux/test/listener.js 8443
 
-echo "==> PASS: install.sh got the kiosk fully running without a reboot (version=$VERSION)"
+echo "==> Only the kiosk can read its files"
+[[ -z "$(find /var/lib/kiosk \( -perm /077 -o ! -user kiosk \) -print)" ]] || fail "files are open to others: $(find /var/lib/kiosk -perm /077)"
+
+echo "==> The kiosk may start the updater for a version, and nothing else"
+as_kiosk() { runuser -u kiosk -- "$@"; }
+if as_kiosk systemctl start --no-ask-password ssh.service 2> /dev/null; then fail "the kiosk could start another service"; fi
+# This release does not exist, so the updater stops and says so.
+if as_kiosk systemctl start --no-ask-password 'service-timer-update@0.0.1.service' 2> /dev/null; then fail "a missing release installed"; fi
+grep -q '"state":"error"' /run/service-timer-update/state.json || fail "the updater did not run"
+systemctl is-active --quiet service-timer-kiosk || fail "a failed update stopped the kiosk"
+
+echo "==> A picture of the session"
+sleep 3
+runtime="/run/user/$(id -u kiosk)"
+display="$(basename "$(find "$runtime" -maxdepth 1 -name 'wayland-*' ! -name '*.lock' | head -1)")"
+runuser -u kiosk -- env XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY="$display" grim - > pictures/kiosk-session.png ||
+  fail "the session shows nothing"
+
+echo "==> Running it again changes nothing"
+before="$(sha256sum /etc/default/service-timer /var/lib/kiosk/tls/*)"
+bash kiosk/install.sh > /dev/null
+[[ "$(sha256sum /etc/default/service-timer /var/lib/kiosk/tls/*)" == "$before" ]] || fail "a second run changed the settings"
+
+echo "==> PASS"

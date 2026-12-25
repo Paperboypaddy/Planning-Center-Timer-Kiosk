@@ -191,7 +191,7 @@ impl Kiosk {
                     return;
                 }
             };
-            let _ = kiosk.session.set(Session::new(host.clone(), kiosk.options.clone()));
+            let _ = kiosk.session.set(Session::new(host.clone(), &kiosk.options));
             let _ = kiosk.host.set(host.clone());
             loop {
                 if let Some(snapshot) = host.display().await {

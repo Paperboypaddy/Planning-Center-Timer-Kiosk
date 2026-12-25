@@ -84,7 +84,7 @@ impl Picture {
     /// For a screen reader.
     fn spoken(&self) -> String {
         let clock = self.clock.as_ref().filter(|_| self.timing).map(|(clock, _)| format!("Countdown {clock}"));
-        let symbols = Some(format!("Pairing symbols {}", self.symbols)).filter(|_| !self.symbols.is_empty());
+        let symbols = (!self.symbols.is_empty()).then(|| format!("Pairing symbols {}", self.symbols));
         let code = (!self.codes.is_empty() || self.small_code.is_some()).then(|| "Code to scan in Service Timer".into());
         let lines = [Some(self.eyebrow.clone()), Some(self.title.clone()), clock, Some(self.message.clone()), Some(self.cue.clone()), Some(self.next.clone()),
             symbols, code, Some(self.status.clone())];

@@ -1,73 +1,75 @@
 {
   lib,
   buildNpmPackage,
-  makeWrapper,
-  runCommand,
-  nodejs,
+  rustPlatform,
+  pkg-config,
+  wrapGAppsHook4,
+  gtk4,
+  libadwaita,
 }:
 
 let
-  desktopSource = lib.cleanSourceWith {
-    src = lib.cleanSource ../.;
-    filter =
-      path: _type:
-      let
-        base = baseNameOf path;
-      in
-      !(builtins.elem base [
-        "test"
-        "apple"
-        "design"
-        "docs"
-        "installer"
-        "macos"
-        "mobile"
-        "tools"
-        "tv-host"
-        "tvos"
-        "windows"
-        "node_modules"
-        "nix"
-        "flake.nix"
-        "flake.lock"
-        ".github"
-        "AGENTS.md"
-      ]);
-  };
-in
-buildNpmPackage {
-  pname = "planningcenter-timer-kiosk";
   version = "2026.8.5-beta.2";
 
-  src = runCommand "kiosk-computer-source" { } ''
-    cp -r ${desktopSource} "$out"
-    chmod u+w "$out/package.json" "$out/package-lock.json"
-    ${lib.getExe nodejs} ${./computer-dependencies.js} "$out"
-  '';
+  # The JavaScript host that every kiosk shares, as one file, and the icons.
+  # Node.js is only used here, never on the kiosk.
+  host = buildNpmPackage {
+    pname = "service-timer-host";
+    inherit version;
+    src = lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.unions [
+        ../package.json
+        ../package-lock.json
+        ../server
+        ../tv-host
+        ../design/icons.js
+      ];
+    };
+    npmDepsHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    dontNpmBuild = true;
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      node tv-host/build.js $out/host.js linux
+      node design/icons.js $out/icons linux
+      runHook postInstall
+    '';
+  };
+in
+rustPlatform.buildRustPackage {
+  pname = "planningcenter-timer-kiosk";
+  inherit version;
 
-  npmDepsHash = "sha256-aGMbsafL9tej0dBQMJO6YZTVPsZl2SJlWwhdMG9G/qk=";
+  src = lib.fileset.toSource {
+    root = ../linux;
+    fileset = lib.fileset.unions [
+      ../linux/Cargo.toml
+      ../linux/Cargo.lock
+      ../linux/build.rs
+      ../linux/src
+      ../linux/data
+    ];
+  };
+  cargoLock.lockFile = ../linux/Cargo.lock;
+  env.SERVICE_TIMER_HOST_JS = "${host}/host.js";
 
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [
+    pkg-config
+    wrapGAppsHook4
+  ];
+  buildInputs = [
+    gtk4
+    libadwaita
+  ];
 
-  dontNpmBuild = true;
+  # The tests open network listeners. .github/workflows/linux.yml runs them.
+  doCheck = false;
 
-  # Application layout (not a library under node_modules/).
-  installPhase = ''
-    runHook preInstall
-
-    mkdir -p $out/lib/planningcenter-timer-kiosk $out/bin
-    cp -r server public kiosk package.json node_modules $out/lib/planningcenter-timer-kiosk/
-
-    makeWrapper ${lib.getExe nodejs} $out/bin/planningcenter-timer-kiosk \
-      --add-flags "$out/lib/planningcenter-timer-kiosk/server/index.js"
-
-    makeWrapper ${lib.getExe nodejs} $out/bin/planningcenter-timer-kiosk-browser \
-      --add-flags "$out/lib/planningcenter-timer-kiosk/kiosk/launch-kiosk.js"
-
-    makeWrapper ${lib.getExe nodejs} $out/bin/planningcenter-timer-kiosk-gen-cert \
-      --add-flags "$out/lib/planningcenter-timer-kiosk/kiosk/gen-cert.js"
-
-    runHook postInstall
+  postInstall = ''
+    install -Dm644 -t $out/share/applications data/com.paperboypaddy.ServiceTimer.desktop
+    mkdir -p $out/share/icons
+    cp -r ${host}/icons $out/share/icons/hicolor
   '';
 
   meta = {
@@ -76,6 +78,6 @@ buildNpmPackage {
     license = lib.licenses.agpl3Only;
     maintainers = [ ];
     platforms = lib.platforms.linux;
-    mainProgram = "planningcenter-timer-kiosk";
+    mainProgram = "service-timer";
   };
 }

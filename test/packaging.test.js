@@ -30,6 +30,32 @@ test('the Windows kiosk upgrades the older app and the remote is separate', () =
   for (const script of [kiosk, remote]) assert.doesNotMatch(script, /postinstall|Filename: "\{app\}[^\n]*Flags:/);
 });
 
+test('an older Linux kiosk can update to the package', () => {
+  // The updater of the older releases runs this script from the tarball.
+  assert.ok(fs.statSync(path.join(root, 'kiosk/install.sh')).mode & 0o100);
+  const install = read('kiosk/install.sh');
+  const release = read('.github/workflows/release.yml');
+  assert.ok(release.includes('sha256sum planningcenter-timer-kiosk.tar.gz > checksums.txt'));
+  assert.ok(release.includes('sha256sum *.deb > checksums-linux.txt') && install.includes('checksums-linux.txt'));
+  // The version comes from package.json with sed, as there is no Node.js.
+  assert.match(read('package.json'), /^  "version": "[^"]+",$/m);
+});
+
+test('the Linux kiosk account can start one updater only', () => {
+  const rules = read('linux/data/kiosk.rules');
+  let rule;
+  new Function('polkit', rules)({ addRule: value => { rule = value; }, Result: { YES: 'yes', NOT_HANDLED: 'ask' } });
+  const ask = (id, unit, verb = 'start', user = 'kiosk') => rule({ id, lookup: name => ({ unit, verb })[name] }, { user });
+  const units = 'org.freedesktop.systemd1.manage-units';
+  assert.equal(ask(units, 'service-timer-update@2026.8.5-beta.2.service'), 'yes');
+  assert.equal(ask('org.freedesktop.login1.reboot'), 'yes');
+  for (const unit of ['ssh.service', 'service-timer-update@.service', 'service-timer-update@1.2.3 x.service', 'x-service-timer-update@1.2.3.service',
+    'service-timer-update@1.2.3-../a.service']) assert.equal(ask(units, unit), 'ask', unit);
+  assert.equal(ask(units, 'service-timer-update@1.2.3.service', 'stop'), 'ask');
+  assert.equal(ask(units, 'service-timer-update@1.2.3.service', 'start', 'other'), 'ask');
+  assert.equal(ask('org.freedesktop.login1.power-off'), 'ask');
+});
+
 test('generated kiosk colors match design/tokens.json', () => {
   assert.deepEqual(require('../design/build').stale(), []);
 });
