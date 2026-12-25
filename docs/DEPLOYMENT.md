@@ -4,7 +4,9 @@ Pre-flight guide before putting a kiosk on a church wall. Run both checklists
 on the *exact* hardware (SBC + TV) you will support. Treat early installs as a
 controlled pilot until that hardware is validated.
 
-Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
+The commands are for a dedicated Linux kiosk.
+
+Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md) · [TV.md](TV.md)
 
 ---
 
@@ -103,6 +105,28 @@ Run on the exact Raspberry Pi / SBC / Mini PC and TV after a fresh install:
 
 Log results per commissioned device so future pilots start from a known-good
 baseline.
+
+---
+
+## Still to prove on real devices
+
+Automated tests use synthetic data, virtual radios, simulators and emulators. No
+result on real equipment is recorded yet for these:
+
+- [ ] **Phones** — an iPhone and an Android phone, each with a computer kiosk, an
+      Apple TV and an Android TV: scan, sign in, right church, import, offline
+      timer, disconnect, a second phone, restart.
+- [ ] **Raspberry Pi** — two fresh installations have different certificates. Network
+      setup over Bluetooth and over the hotspot, a wrong password, a restart while
+      joining, HDMI-CEC and the restart schedule.
+- [ ] **NixOS** — starts into the kiosk screen by itself, on x86 and on ARM.
+- [ ] **Windows and macOS** — on a clean computer: install, first sign-in, restart,
+      upgrade without pairing again, uninstall.
+- [ ] **TVs** — remote buttons, sleep and wake, found again on the network, and
+      following another kiosk.
+- [ ] **Watches and lock screens** — commands, fresh times and reminders.
+- [ ] **Full rehearsal** — two operators, a late start, a cue, a hold, a broken
+      network, manual timing and following the schedule.
 
 ---
 

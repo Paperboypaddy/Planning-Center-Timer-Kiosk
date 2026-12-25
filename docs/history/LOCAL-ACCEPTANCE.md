@@ -1,5 +1,9 @@
 # Service Timer integration and acceptance
 
+> [!NOTE]
+> Old test record. `tools/ubuntu-smoke.sh` and `tools/verify-beta.py` no longer
+> exist. The checks that remain are in [DEPLOYMENT.md](../DEPLOYMENT.md).
+
 ## Source and scope
 
 The local branch `codex/kiosk-integration` descends directly from the signed
@@ -54,7 +58,7 @@ and uploads its pictures.
 ## Platform checks
 
 Apps for every platform are built and driven on GitHub Actions. The workflow
-table in [AGENTS.md](../AGENTS.md#builds) says which run covers which platform.
+table in [AGENTS.md](../../AGENTS.md#builds) says which run covers which platform.
 Each run keeps pictures of the main screens.
 
 To use a debug build of a Mac app without the keychain, the network or Planning

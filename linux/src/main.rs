@@ -1,5 +1,5 @@
 //! Service Timer for Linux: the kiosk screen, its settings and the host that
-//! phones connect to, in one program. See docs/TV-HOST-MODE.md.
+//! phones connect to, in one program. See docs/DEVELOPMENT.md.
 mod colors;
 mod host;
 mod options;

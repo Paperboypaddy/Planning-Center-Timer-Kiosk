@@ -4,6 +4,11 @@ This guide turns a Raspberry Pi, a mini PC or any other computer with a TV into
 a Service Timer kiosk. For NixOS, Windows, macOS and TVs, see
 [PLATFORMS.md](PLATFORMS.md). Pairing and sign-in are the same everywhere.
 
+> [!IMPORTANT]
+> This kiosk is not in a published release yet. Releases 2026.8.4 and
+> 2026.8.5-beta.2 are the older kiosk and have no `install.sh` to download, so the
+> commands below work only after the next release.
+
 ## What you need
 
 | System | Oldest version | Computers |
@@ -44,7 +49,15 @@ sudo apt install ./service-timer_*.deb
 | `KIOSK_STAGE_IMAGE=1` | Prepare a disk image. See [below](#prepare-a-disk-image) |
 
 Put the option before `bash`, for example `sudo KIOSK_PANEL_PORT=443 bash install.sh`.
-The choices are kept in `/etc/default/service-timer`.
+The choices are kept in `/etc/default/service-timer`:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SERVICE_TIMER_PORTS` | `8443` | Ports to answer on, up to four. Phones are told the first |
+| `SERVICE_TIMER_SETUP` | `auto` | How a phone gives the kiosk its Wi-Fi: `auto` (Bluetooth, or else a hotspot), `bluetooth`, `hotspot` or `off` |
+| `KIOSK_PCO_API_KEY` | — | Only from an older setup. Used until someone signs in to Planning Center |
+
+To use a change, run `sudo systemctl restart service-timer-kiosk`.
 
 ## 2. Sign in
 
@@ -76,7 +89,7 @@ internet. Phones still need the local network.
 
 ## Move an older kiosk to this version
 
-Releases up to 2026.8 used a web server and a Chromium window. To move, install
+Releases up to 2026.8.5-beta.2 used a web server and a Chromium window. To move, install
 the update from the kiosk's own update page, or run `install.sh` as above. The
 system must be one of the versions in the table. If it is older, the installer
 stops before it changes anything.

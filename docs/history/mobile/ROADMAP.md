@@ -1,5 +1,8 @@
 # Mobile rebuild roadmap
 
+> [!NOTE]
+> Old record. The Express server it names is gone.
+
 1. Preserve the Java controller and document the existing JSON API and certificate pairing flow.
 2. Implement a shared Dart client with exact certificate identity checks, secure per-kiosk sessions, timer models, and reconnect-safe request coordination.
 3. Implement Android DNS-SD/Keystore and iOS Bonjour/Keychain bridges, including local-network permissions and active-screen behavior.

@@ -1,6 +1,10 @@
 # Out-of-box setup plan: computer and TV kiosks
 
-Status: proposal, 23 Dec 2026. Not built. Companion to [SAAS-PLAN.md](SAAS-PLAN.md).
+> [!NOTE]
+> Old plan, kept as a record. Most of it is built. The current guides are
+> [accounts](../ACCOUNTS.md), [network setup](../NETWORK-SETUP.md) and [TVs](../TV.md).
+
+Status: proposal, 23 Dec 2026. Not built. Companion to [SAAS-PLAN.md](../SAAS-PLAN.md).
 
 ## Goal
 
@@ -84,7 +88,7 @@ Keeps the existing Node server.
 
 | Platform | Network step |
 | --- | --- |
-| Linux kiosk | Ethernet, or a phone chooses the Wi-Fi over Bluetooth or a hotspot. See [NETWORK-SETUP.md](NETWORK-SETUP.md) |
+| Linux kiosk | Ethernet, or a phone chooses the Wi-Fi over Bluetooth or a hotspot. See [NETWORK-SETUP.md](../NETWORK-SETUP.md) |
 | Other Linux | Ethernet, or Wi-Fi set during install |
 | Windows, macOS | Already online through the operating system |
 
