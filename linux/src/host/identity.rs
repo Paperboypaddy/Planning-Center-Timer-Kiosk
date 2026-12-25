@@ -61,11 +61,14 @@ impl Identity {
                 let host = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
                 let host = host.trim();
                 let names = [format!("{host}.local"), "localhost".into(), "127.0.0.1".into()];
-                let made = rcgen::generate_simple_self_signed(names.into_iter().filter(|name| name.len() > 6).collect::<Vec<_>>())?;
+                // Every phone and TV can check this kind of key, also with TLS 1.2.
+                let made_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+                let names = names.into_iter().filter(|name| name.len() > 6).collect::<Vec<_>>();
+                let made = rcgen::CertificateParams::new(names)?.self_signed(&made_key)?;
                 // The key comes last: a start that stops half way leaves a
                 // certificate without a key, which is reported below.
-                write_private(&certificate_file, made.cert.pem().as_bytes())?;
-                write_private(&key_file, made.signing_key.serialize_pem().as_bytes())?;
+                write_private(&certificate_file, made.pem().as_bytes())?;
+                write_private(&key_file, made_key.serialize_pem().as_bytes())?;
             }
             (true, true) => {}
             _ => return Err("Incomplete kiosk identity. Restore the matching certificate and key.".into()),
