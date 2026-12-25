@@ -7,7 +7,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <TitleBar x:Name="Bar" Title="Service Timer" IsPaneToggleButtonVisible="True" Subtitle="Settings">
+        <TitleBar x:Name="Bar" Title="Service Timer Settings" IsPaneToggleButtonVisible="True">
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="ms-appx:///Assets/icon.ico" />
             </TitleBar.IconSource>

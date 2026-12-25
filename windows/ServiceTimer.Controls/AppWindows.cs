@@ -12,9 +12,9 @@ public static class AppWindows
     public static string Icon => Path.Combine(AppContext.BaseDirectory, "Assets", "icon.ico");
 
     /// <summary>Mica, a title bar in the system colors, and a size in the monitor's scale.</summary>
-    public static void Prepare(this Window window, TitleBar bar, string title, int width, int height)
+    public static void Prepare(this Window window, TitleBar bar, int width, int height)
     {
-        window.Title = title;
+        window.Title = bar.Title;
         window.SystemBackdrop = new MicaBackdrop();
         window.ExtendsContentIntoTitleBar = true;
         window.SetTitleBar(bar);

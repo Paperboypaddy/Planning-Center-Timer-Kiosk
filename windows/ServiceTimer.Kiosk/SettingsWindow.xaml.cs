@@ -11,7 +11,7 @@ public sealed partial class SettingsWindow : Window
     public SettingsWindow(HostRuntime host)
     {
         InitializeComponent();
-        this.Prepare(Bar, "Service Timer Settings", 1160, 820);
+        this.Prepare(Bar, 1160, 820);
         var session = new ControlSession(host.Local, new AuthStatus(true, false, false, null, "admin")) { PairingLink = () => PairingLinkAsync(host) };
         var shell = new ControlShell(session, this.BringToFront);
         Pages.Content = shell;

@@ -24,7 +24,7 @@ public sealed partial class KioskWindow : Window
     private TimerSession? timer;
     private DisplaySnapshot? snapshot;
     private Point pointer;
-    private bool polling, dialog;
+    private bool active, polling, dialog;
     private string? failure;
     private string drawnMenu = "";
 
@@ -44,6 +44,7 @@ public sealed partial class KioskWindow : Window
         };
         Screen.Draw(new DisplaySnapshot { View = new DisplayView { Screen = "start", Eyebrow = "Service Timer", Title = "Starting…" } });
 
+        Activated += (_, args) => active = args.WindowActivationState != WindowActivationState.Deactivated;
         poll.Tick += async (_, _) => await PollAsync();
         tick.Tick += (_, _) => { if (snapshot != null) Screen.Draw(snapshot); };
         hideMenu.Tick += (_, _) => CloseMenu();
@@ -77,11 +78,15 @@ public sealed partial class KioskWindow : Window
         this.BringToFront();
         Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED | Native.ES_DISPLAY_REQUIRED);
         if (!windowed) Screen.ShowCursor(false);
-        TakeKeys();
+        Root.Focus(FocusState.Programmatic);
     }
 
-    // Esc only arrives while something in the window has the focus.
-    private void TakeKeys() => Root.Focus(FocusState.Programmatic);
+    // Esc only arrives while something in the window has the focus. Taking it
+    // also brings the window forward, so not while the settings are in use.
+    private void TakeKeys()
+    {
+        if (active) Root.Focus(FocusState.Programmatic);
+    }
 
     public void Hide()
     {
@@ -118,7 +123,7 @@ public sealed partial class KioskWindow : Window
         var moved = Math.Abs(at.X - pointer.X) + Math.Abs(at.Y - pointer.Y) > 2;
         var first = pointer == default;
         pointer = at;
-        if (moved && !first) OpenMenu();
+        if (moved && !first && active) OpenMenu();
     }
 
     private void OnKey(object sender, KeyRoutedEventArgs args)

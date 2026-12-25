@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        this.Prepare(Bar, "Service Timer Remote", 1160, 820);
+        this.Prepare(Bar, 1160, 820);
         Bar.PaneToggleRequested += (_, _) => shell?.TogglePane();
         CompactButton.Click += (_, _) => ShowCompact(CompactButton.IsChecked == true);
         Closed += (_, _) =>
