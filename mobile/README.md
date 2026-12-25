@@ -48,11 +48,11 @@ The **Store uploads** workflow (`.github/workflows/stores.yml`) builds, signs an
 
 Build numbers go up by themselves. The version that people see (`version` in `pubspec.yaml`, `versionName` for the TV and watch, `MARKETING_VERSION` for Apple) is changed by hand, and Apple requires a new one after a version is public.
 
-To turn uploads on, create an environment named `stores` in the repository settings, under **Environments**, and limit it to the release tags and `main`. Add these to it:
+Each store needs only its own keys. To turn uploads on, create an environment named `stores` in the repository settings, under **Environments**, and limit it to the release tags and `main`. Add these to it:
 
 | Variable | Value |
 | --- | --- |
-| `STORE_UPLOADS` | `on`. With anything else, the workflow does nothing |
+| `STORE_UPLOADS` | The stores to upload to: `google`, `apple` or `google apple`. Without it, the workflow does nothing |
 | `TESTFLIGHT_GROUP`, `TESTFLIGHT_TV_GROUP` | Names of the internal TestFlight groups |
 
 | Secret | Value |

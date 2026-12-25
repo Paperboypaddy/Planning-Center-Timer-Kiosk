@@ -3,7 +3,8 @@ name: Store uploads
 # Builds, signs and uploads the phone, watch and TV apps to testers: TestFlight
 # and Google Play's internal tracks. Never to the public. Runs for each published
 # release, or by hand. The keys are in the "stores" environment, and nothing
-# runs until its variable STORE_UPLOADS is "on". See mobile/README.md.
+# runs until its variable STORE_UPLOADS names a store: "google", "apple" or
+# "google apple". See mobile/README.md.
 on:
   release:
     types: [published]
@@ -34,7 +35,8 @@ jobs:
         env:
           UPLOADS: ${{ vars.STORE_UPLOADS }}
         run: |
-          [[ "$UPLOADS" == on ]] || echo "::notice::Store uploads are off."
+          [[ "$UPLOADS" == *google* ]] || echo "::notice::Google Play uploads are off."
+          [[ "$UPLOADS" == *apple* ]] || echo "::notice::TestFlight uploads are off."
           echo "uploads=$UPLOADS" >> "$GITHUB_OUTPUT"
           # Every store wants a higher number each time. The first uploads, made by
           # hand, stopped at 11. A second try of the same run counts too.
@@ -43,7 +45,7 @@ jobs:
   android:
     name: Google Play
     needs: check
-    if: needs.check.outputs.uploads == 'on'
+    if: contains(needs.check.outputs.uploads, 'google')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: stores
@@ -103,7 +105,7 @@ jobs:
   apple:
     name: TestFlight, ${{ matrix.app }}
     needs: check
-    if: needs.check.outputs.uploads == 'on'
+    if: contains(needs.check.outputs.uploads, 'apple')
     runs-on: macos-latest
     timeout-minutes: 120
     environment: stores
