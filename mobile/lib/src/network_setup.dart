@@ -331,7 +331,7 @@ extension NetworkSetup on TimerController {
         for (final address in addresses)
           () async {
             try {
-              final kiosk = await api.inspect(address, address.host);
+              final kiosk = await api.inspect(address, bluetoothName(id));
               if (kiosk.id == id && !found.isCompleted) found.complete(kiosk);
             } catch (_) {
               // Another address may answer.

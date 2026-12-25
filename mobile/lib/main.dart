@@ -339,7 +339,14 @@ class _Home extends StatelessWidget {
                           Expanded(
                             flex: 11,
                             child: SingleChildScrollView(
-                              key: ValueKey(c.page),
+                              // A new step or problem starts at the top.
+                              key: ValueKey((
+                                c.page,
+                                c.networkStep,
+                                (c.page == app.Page.nearby ||
+                                        c.page == app.Page.network) &&
+                                    c.message != null,
+                              )),
                               keyboardDismissBehavior:
                                   ScrollViewKeyboardDismissBehavior.onDrag,
                               padding: const EdgeInsets.fromLTRB(

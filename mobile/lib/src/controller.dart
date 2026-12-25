@@ -59,7 +59,7 @@ class TimerController extends ChangeNotifier {
   StreamSubscription<Json>? _nearbyEvents;
   String? _networkToken;
   PairingLocator? _scanned;
-  bool _claiming = false, _networkAfterLogin = false;
+  bool _claiming = false, _networkAfterLogin = false, _resumeLink = false;
   Stopwatch _handover = Stopwatch();
 
   /// The Planning Center person who uses this app, or null for local only.
@@ -529,6 +529,8 @@ class TimerController extends ChangeNotifier {
       return;
     }
     if (_disposed || operatorSettings.locked) return;
+    // A request may be on its way through the link. Then it waits for the end.
+    _resumeLink = busy;
     if (!busy) await _link?.resume();
     if (_searching && !busy) {
       await scan();
@@ -1139,6 +1141,8 @@ class TimerController extends ChangeNotifier {
     } finally {
       if (stamp == _generation) {
         busy = false;
+        if (_resumeLink) unawaited(_link?.resume());
+        _resumeLink = false;
         _publishSurfaces();
         notifyListeners();
         // The sign-in browser puts the app in the background. Confirm the
@@ -1292,7 +1296,7 @@ class TimerController extends ChangeNotifier {
         try {
           final candidate = await api.inspect(
             address,
-            address == _link?.address
+            from == Page.network || address == _link?.address
                 ? bluetoothName(locator.id)
                 : address.host,
           );

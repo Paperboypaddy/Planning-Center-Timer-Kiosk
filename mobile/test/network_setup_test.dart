@@ -84,6 +84,9 @@ class NetworkApi extends ScanApi {
   bool online = false, ready = true;
   String? error;
 
+  /// Holds the answer to a join until it completes.
+  Completer<void>? slow;
+
   /// What happens to the next attempts to join: null works.
   final List<Object?> joins = [];
   Uint8List der = Uint8List.fromList([1, 2, 3]);
@@ -157,6 +160,7 @@ class NetworkApi extends ScanApi {
           throw const ApiException(401, 'authentication required');
         }
         if (path == 'network') return ApiResult(state, null);
+        await slow?.future;
         final result = joins.isEmpty ? null : joins.removeAt(0);
         if (result is String) {
           error = result;
@@ -418,6 +422,24 @@ void main() {
       expect(find.text('The kiosk is connected'), findsOneWidget);
     });
 
+    scenario(
+      'the background during a join reopens the link afterwards',
+      NetworkApi(),
+      (phone) async {
+        final api = phone.api as NetworkApi..slow = Completer();
+        await phone.scan(api.code());
+        await choose(phone);
+        expect(phone.controller.busy, isTrue);
+        await phone.controller.lifecycle(false);
+        await phone.controller.lifecycle(true);
+        expect(radio.links.single.resumed, 0);
+        api.slow!.complete();
+        await phone.settle();
+        expect(radio.links.single.resumed, 1);
+        expect(find.text('The kiosk is connected'), findsOneWidget);
+      },
+    );
+
     scenario('the code for the setup Wi-Fi itself is explained', NetworkApi(), (
       phone,
     ) async {
@@ -437,6 +459,7 @@ void main() {
         final api = phone.api as NetworkApi;
         await phone.scan(api.code());
         expect(find.textContaining('before it opened'), findsOneWidget);
+        expect(find.text(api.name), findsOneWidget);
         await choose(phone);
         // The kiosk answers on its own Wi-Fi again and says why.
         expect(find.text('Wrong Wi-Fi password.'), findsOneWidget);
