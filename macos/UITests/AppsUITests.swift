@@ -86,7 +86,7 @@ final class AppsUITests: XCTestCase {
     // The kiosk now lists that person, so that an administrator can choose their access.
     kiosk.activate()
     kiosk.staticTexts["Accounts"].firstMatch.click()
-    let person = kiosk.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Sam Example' OR value CONTAINS 'Sam Example'")).firstMatch
+    let person = kiosk.staticTexts["Sam Example"].firstMatch
     XCTAssert(person.waitForExistence(timeout: 10))
     picture("settings-accounts-person", kiosk)
 
