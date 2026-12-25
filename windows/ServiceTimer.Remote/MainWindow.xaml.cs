@@ -9,7 +9,9 @@ namespace ServiceTimer.RemoteApp;
 /// <summary>Moves between the list of kiosks, signing in, and the controls of one kiosk.</summary>
 public sealed partial class MainWindow : Window
 {
-    private readonly SavedKiosks saved = new(new ProtectedStore(AppData.Remote));
+    private static readonly ProtectedStore Store = new(AppData.Remote);
+    private readonly RemoteAccount account = new(Store);
+    private readonly SavedKiosks saved = new(Store);
     private readonly KioskFinder finder = new();
     private RemoteConnection? connection;
     private ControlSession? session;
@@ -26,7 +28,33 @@ public sealed partial class MainWindow : Window
             Disconnect();
             finder.Dispose();
         };
-        ShowKiosks(openLast: true);
+        if (account.Chosen) ShowKiosks(openLast: true);
+        else ShowWelcome();
+    }
+
+    private void ShowWelcome()
+    {
+        Disconnect();
+        Pages.Content = new WelcomePage(account, () =>
+        {
+            this.BringToFront();
+            ShowKiosks();
+        });
+    }
+
+    /// <summary>Signs out of Planning Center on this computer and on the kiosks, then asks again.</summary>
+    private void ChangeAccount()
+    {
+        foreach (var kiosk in saved.ForgetPlanningCenter().Where(item => item.Cookie != null)) _ = EndSessionAsync(kiosk);
+        account.Clear();
+        ShowWelcome();
+    }
+
+    private static async Task EndSessionAsync(SavedKiosk kiosk)
+    {
+        using var link = new RemoteConnection(kiosk.Id, kiosk.Address, kiosk.Cookie);
+        try { await link.PostAsync("auth/logout"); }
+        catch (KioskException error) { AppLog.Write("Could not sign out on a kiosk", error); }
     }
 
     private void Disconnect()
@@ -45,7 +73,7 @@ public sealed partial class MainWindow : Window
     private void ShowKiosks(bool openLast = false)
     {
         Disconnect();
-        var page = new KiosksPage(saved, finder, OpenAsync);
+        var page = new KiosksPage(account, saved, finder, OpenAsync, ChangeAccount);
         Pages.Content = page;
         if (openLast && saved.Items.FirstOrDefault() is { Cookie: not null } last) page.Open(last);
     }
@@ -57,19 +85,24 @@ public sealed partial class MainWindow : Window
         Disconnect();
         var link = new RemoteConnection(kiosk.Id, kiosk.Address, kiosk.Cookie, () => finder.Addresses(kiosk.Id).Append(kiosk.Address));
         connection = link;
-        link.Changed += () => saved.Save(kiosk with { Address = link.Address, Cookie = link.Cookie });
-        link.SignedOut += () => { if (connection == link && shell != null) ShowSignIn(kiosk, link, null, "Your session ended. Sign in again."); };
-        var account = await AuthStatus.LoadAsync(link);
+        link.Changed += () => saved.Save((saved.Find(kiosk.Id) ?? kiosk) with { Address = link.Address, Cookie = link.Cookie });
+        link.SignedOut += () => { if (connection == link && shell != null) ShowSignIn(kiosk, link, true, null, "Your session ended. Sign in again."); };
+        var status = await AuthStatus.LoadAsync(link);
         if (connection != link) return;
-        if (account.Authenticated) ShowControls(kiosk, link, account);
-        else if (account.SetupRequired && setupToken == null)
+        if (status.Authenticated) ShowControls(kiosk, link, status);
+        else if (status.SetupRequired && setupToken == null)
         {
             throw new KioskException(403, "This kiosk has no administrator yet. Finish setup on the kiosk, or paste the pairing link it shows.");
         }
-        else ShowSignIn(kiosk, link, setupToken, "");
+        else
+        {
+            var refused = account.Person != null && !status.PlanningCenter && setupToken == null;
+            ShowSignIn(kiosk, link, status.PlanningCenter, setupToken, refused ? "This kiosk is not connected to Planning Center yet. Use a kiosk account." : "");
+        }
     }
 
-    private void ShowSignIn(SavedKiosk kiosk, RemoteConnection link, string? setupToken, string message)
+    /// <param name="offered">The kiosk accepts Planning Center accounts. If that has changed, it says so.</param>
+    private void ShowSignIn(SavedKiosk kiosk, RemoteConnection link, bool offered, string? setupToken, string message)
     {
         if (CompactButton.IsChecked == true) ShowCompact(false);
         shell?.Close();
@@ -77,22 +110,41 @@ public sealed partial class MainWindow : Window
         CompactButton.Visibility = Visibility.Collapsed;
         Bar.IsPaneToggleButtonVisible = false;
         Bar.Subtitle = kiosk.Name;
-        Pages.Content = new SignInPage(kiosk.Name, link, setupToken != null, message, async (username, password) =>
+        Pages.Content = new SignInPage(new SignInRequest(kiosk.Name, link.Address, offered ? account.Person : null)
         {
-            if (setupToken != null) await KioskAccounts.CreateAdministratorAsync(link, username, password, setupToken);
-            else await KioskAccounts.SignInAsync(link, username, password);
-            if (connection != link) return;
-            ShowControls(kiosk, link, await AuthStatus.LoadAsync(link));
-            if (setupToken != null) await SetupDialog.ShowAsync(Root, link, this.BringToFront);
-        }, () => ShowKiosks());
+            Way = account.WayFor(offered, saved.Find(kiosk.Id)?.Way),
+            Setup = setupToken != null,
+            Message = message,
+            WithKioskAccount = async (username, password) =>
+            {
+                if (setupToken != null) await KioskAccounts.CreateAdministratorAsync(link, username, password, setupToken);
+                else await KioskAccounts.SignInAsync(link, username, password);
+                await SignedInAsync(kiosk, link, SignInWay.KioskAccount);
+                if (setupToken != null && connection == link) await SetupDialog.ShowAsync(Root, link, this.BringToFront);
+            },
+            WithPlanningCenter = async cancel =>
+            {
+                await PlanningCenterSignIn.SignInAsync(link, cancel);
+                this.BringToFront();
+                await SignedInAsync(kiosk, link, SignInWay.PlanningCenter);
+            },
+            Back = () => ShowKiosks(),
+        });
     }
 
-    private void ShowControls(SavedKiosk kiosk, RemoteConnection link, AuthStatus account)
+    private async Task SignedInAsync(SavedKiosk kiosk, RemoteConnection link, SignInWay way)
     {
-        session = new ControlSession(link, account);
+        if (saved.Find(kiosk.Id) is { } item) saved.Save(item with { Way = way });
+        var status = await AuthStatus.LoadAsync(link);
+        if (connection == link) ShowControls(kiosk, link, status);
+    }
+
+    private void ShowControls(SavedKiosk kiosk, RemoteConnection link, AuthStatus status)
+    {
+        session = new ControlSession(link, status);
         shell = new ControlShell(session, this.BringToFront);
         shell.AddFooter("Switch kiosk", "\uE8AB", () => ShowKiosks());
-        shell.AddFooter("Sign out " + account.Username, "\uF3B1", SignOut);
+        shell.AddFooter("Sign out " + status.Username, "\uF3B1", SignOut);
         Pages.Content = shell;
         Bar.Subtitle = kiosk.Name;
         Bar.IsPaneToggleButtonVisible = true;

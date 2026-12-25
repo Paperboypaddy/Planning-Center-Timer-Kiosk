@@ -59,7 +59,7 @@ public sealed partial class PlanningCenterPage : CardPage
 
     private async Task DisconnectAsync()
     {
-        if (await Dialogs.ConfirmAsync(this, "Disconnect Planning Center?", "Saved services stay, but no new plans load until someone signs in again.", "Disconnect",
+        if (await Dialogs.ConfirmAsync(this, "Disconnect Planning Center?", "Saved services stay, but no new plans load until someone signs in again. People who use their Planning Center account here are signed out.", "Disconnect",
             () => Session.Kiosk.PostAsync("pco/oauth/disconnect"))) await Session.RefreshStateAsync();
     }
 }

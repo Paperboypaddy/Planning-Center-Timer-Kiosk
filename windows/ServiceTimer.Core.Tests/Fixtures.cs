@@ -15,6 +15,22 @@ internal sealed class FakePlanningCenter : HttpMessageHandler
 {
     public List<string> Paths { get; } = [];
     public HttpStatusCode? Fail { get; set; }
+    /// <summary>Changes who signs in next.</summary>
+    public Action<JsonObject> Person { get; set; } = _ => { };
+
+    /// <summary>An ID token as Planning Center makes it.</summary>
+    public static string IdToken(string nonce, Action<JsonObject>? change = null)
+    {
+        var claims = new JsonObject
+        {
+            ["iss"] = "https://api.planningcenteronline.com", ["aud"] = PlanningCenterSignIn.ClientId, ["sub"] = "501", ["name"] = "Sam Example",
+            ["organization_id"] = 77, ["organization_name"] = "Synthetic church", ["nonce"] = nonce, ["exp"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600,
+        };
+        change?.Invoke(claims);
+        return $"{Encode("""{"alg":"RS256"}""")}.{Encode(claims.ToJsonString())}.signature";
+    }
+
+    public static string Encode(string text) => System.Buffers.Text.Base64Url.EncodeToString(Encoding.UTF8.GetBytes(text));
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
     {
@@ -28,7 +44,8 @@ internal sealed class FakePlanningCenter : HttpMessageHandler
             Assert.Contains("code=synthetic-code", form);
             Assert.Contains("code_verifier=", form);
             Assert.DoesNotContain("client_secret", form);
-            return Answer("""{"access_token":"fixture-access","refresh_token":"fixture-refresh","expires_in":7200}""");
+            var token = IdToken(SignInTokens.Nonce(UrlQuery.Parse(form).Single("code_verifier")!), Person);
+            return Answer(new JsonObject { ["access_token"] = "fixture-access", ["refresh_token"] = "fixture-refresh", ["expires_in"] = 7200, ["id_token"] = token }.ToJsonString());
         }
         if (path != "/oauth/revoke") Assert.Equal("Bearer fixture-access", request.Headers.Authorization?.ToString());
         var start = DateTimeOffset.UtcNow.ToString("O");

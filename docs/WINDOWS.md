@@ -40,10 +40,20 @@ notification area brings the screen back, opens the settings or quits.
 
 ## Use the remote
 
+On the first start, choose how you sign in:
+
+- **Sign in with Planning Center** opens your browser. You can then use every kiosk
+  that is connected to your church. The person who connected the kiosk is an
+  administrator, everyone else can run the timer.
+- **Continue local only** uses the username and password of each kiosk.
+
+The kiosk list shows your choice. **Sign out** or **Sign in…** there changes it.
+The sign-in page of a kiosk always offers **Use a kiosk account** too, for a kiosk
+that is not connected to Planning Center. The rules are in [ACCOUNTS.md](ACCOUNTS.md).
+
 Kiosks on the same network appear by themselves. If yours does not, enter its
 address, or copy the pairing link on the kiosk under **Settings, Phones and
-displays**. Compare the five symbols with the kiosk screen, then sign in with a
-Service Timer account.
+displays**. Compare the five symbols with the kiosk screen, then sign in.
 
 On the timer page, **Space** starts and pauses and the **left** and **right**
 arrow keys change the item. These keys do nothing while you type. The button in
@@ -64,7 +74,7 @@ that the network lets devices see each other.
 | Folder in `%APPDATA%` | Content |
 |---|---|
 | `Planning Center Kiosk` | Kiosk settings, timer, certificate, Planning Center sign-in |
-| `Service Timer Remote` | Paired kiosks and their sessions |
+| `Service Timer Remote` | Paired kiosks, their sessions, and your name and church |
 
 Files that end in `.dat` are encrypted for this Windows account and cannot be
 copied to another computer. `service-timer.log` records problems. It never

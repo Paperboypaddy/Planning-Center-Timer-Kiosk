@@ -31,11 +31,12 @@ if (Test-Path $Artifacts) { Remove-Item $Artifacts -Recurse -Force }
 Invoke-Checked 'Publishing the kiosk' { dotnet publish "$Root\windows\ServiceTimer.Kiosk" -c Release -r "win-$Arch" -o "$Artifacts\kiosk" }
 Invoke-Checked 'Publishing the remote' { dotnet publish "$Root\windows\ServiceTimer.Remote" -c Release -r "win-$Arch" -o "$Artifacts\remote" }
 
-# The switches for sample Planning Center data must not exist in a release.
+# Sample Planning Center data and its switches must not exist in a release.
 foreach ($file in Get-ChildItem $Artifacts -Recurse -Filter 'ServiceTimer.*.dll') {
-  if ([Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($file.FullName)).Contains('SERVICE_TIMER_QA') -or
-      [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($file.FullName), 1, $file.Length - 1).Contains('SERVICE_TIMER_QA')) {
-    throw "$($file.Name) contains test code"
+  $bytes = [IO.File]::ReadAllBytes($file.FullName)
+  $text = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+  foreach ($word in 'SERVICE_TIMER_QA', 'fixture-code', 'Sam Example') {
+    if ($text.Contains($word)) { throw "$($file.Name) contains test code" }
   }
 }
 

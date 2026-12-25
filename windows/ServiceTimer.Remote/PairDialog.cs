@@ -20,6 +20,7 @@ internal sealed partial class PairDialog : ContentDialog
     private readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private PairPrompt? prompt;
     private bool paired;
+    private bool busy;
 
     private PairDialog(KioskEndpoint kiosk)
     {
@@ -50,7 +51,7 @@ internal sealed partial class PairDialog : ContentDialog
 
     private async Task StartAsync()
     {
-        IsPrimaryButtonEnabled = false;
+        busy = true;
         error.IsOpen = false;
         prompt = null;
         symbols.Text = "";
@@ -67,7 +68,7 @@ internal sealed partial class PairDialog : ContentDialog
             time.Text = "";
             Fail(KioskException.Explain(reason).Message);
         }
-        IsPrimaryButtonEnabled = true;
+        busy = false;
     }
 
     private void Fail(string message)
@@ -89,6 +90,12 @@ internal sealed partial class PairDialog : ContentDialog
 
     private async void OnPrimary(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
+        // Not by disabling the button: that would move the focus to Cancel.
+        if (busy)
+        {
+            args.Cancel = true;
+            return;
+        }
         if (prompt is not { } current)
         {
             args.Cancel = true;
@@ -96,7 +103,7 @@ internal sealed partial class PairDialog : ContentDialog
             return;
         }
         var deferral = args.GetDeferral();
-        IsPrimaryButtonEnabled = false;
+        busy = true;
         try
         {
             await Pairing.FinishAsync(current, true);
@@ -112,7 +119,7 @@ internal sealed partial class PairDialog : ContentDialog
         }
         finally
         {
-            IsPrimaryButtonEnabled = true;
+            busy = false;
             deferral.Complete();
         }
     }

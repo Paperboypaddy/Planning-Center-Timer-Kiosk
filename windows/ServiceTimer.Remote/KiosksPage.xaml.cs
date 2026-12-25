@@ -15,12 +15,19 @@ public sealed partial class KiosksPage : UserControl
     private readonly Func<SavedKiosk, string?, Task> open;
     private readonly DispatcherTimer check = new() { Interval = TimeSpan.FromSeconds(10) };
 
-    public KiosksPage(SavedKiosks saved, KioskFinder finder, Func<SavedKiosk, string?, Task> open)
+    /// <param name="open">Shows a kiosk, with the token of a setup link if there is one.</param>
+    /// <param name="change">Signs out of Planning Center, or asks for the first choice again.</param>
+    public KiosksPage(RemoteAccount account, SavedKiosks saved, KioskFinder finder, Func<SavedKiosk, string?, Task> open, Action change)
     {
         this.saved = saved;
         this.finder = finder;
         this.open = open;
         InitializeComponent();
+        AccountCard.Header = account.Person?.Name ?? "Local only";
+        AccountCard.Description = account.Person?.Church ?? "Each kiosk asks for its own username and password.";
+        AccountButton.Content = account.Person != null ? "Sign out" : "Sign in…";
+        AutomationProperties.SetName(AccountButton, account.Person != null ? "Sign out of Planning Center" : "Sign in with Planning Center");
+        AccountButton.Click += (_, _) => change();
         AddressButton.Click += (_, _) => Attempt(ByAddressAsync);
         LinkButton.Click += (_, _) => Attempt(ByLinkAsync);
         check.Tick += (_, _) => CheckSaved();

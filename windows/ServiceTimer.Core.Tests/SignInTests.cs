@@ -4,12 +4,26 @@ public class SignInTests
 {
     private const string State = "sssssssssssssssssssssssssssssssssssssssssss";
     private const string Challenge = "ccccccccccccccccccccccccccccccccccccccccccc";
+    private const string Nonce = "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn";
     private static readonly string Good = "https://api.planningcenteronline.com/oauth/authorize?client_id=" + PlanningCenterSignIn.ClientId +
-        "&redirect_uri=" + Uri.EscapeDataString(PlanningCenterSignIn.Callback) + "&response_type=code&scope=services&state=" + State +
-        "&code_challenge=" + Challenge + "&code_challenge_method=S256";
+        "&redirect_uri=" + Uri.EscapeDataString(PlanningCenterSignIn.Callback) + "&response_type=code&scope=openid%20services&state=" + State +
+        "&nonce=" + Nonce + "&code_challenge=" + Challenge + "&code_challenge_method=S256";
 
     [Fact]
-    public void The_expected_address_is_accepted() => Assert.Equal(State, PlanningCenterSignIn.Validate(Good).State);
+    public void The_expected_address_is_accepted()
+    {
+        Assert.Equal(State, PlanningCenterSignIn.Validate(Good, "openid services").State);
+        Assert.Equal(State, PlanningCenterSignIn.Validate(PlanningCenterSignIn.Address("openid", State, Nonce, Challenge).AbsoluteUri, "openid").State);
+    }
+
+    [Fact]
+    public void Each_sign_in_accepts_only_its_own_scope()
+    {
+        var person = Good.Replace("openid%20services", "openid");
+        Assert.Equal(State, PlanningCenterSignIn.Validate(person, "openid").State);
+        Assert.Throws<KioskException>(() => PlanningCenterSignIn.Validate(person, "openid services"));
+        Assert.Throws<KioskException>(() => PlanningCenterSignIn.Validate(Good, "openid"));
+    }
 
     public static TheoryData<string> BadAddresses => new(
         Good.Replace("https:", "http:"),
@@ -19,7 +33,10 @@ public class SignInTests
         Good.Replace("/oauth/authorize", "/oauth/other"),
         Good.Replace("client_id=f", "client_id=a"),
         Good.Replace("127.0.0.1", "127.0.0.2"),
-        Good.Replace("scope=services", "scope=people"),
+        Good.Replace("scope=openid%20services", "scope=services"),
+        Good.Replace("scope=openid%20services", "scope=openid%20services%20people"),
+        Good.Replace("&nonce=" + Nonce, ""),
+        Good.Replace(Nonce, "short"),
         Good.Replace("=S256", "=plain"),
         Good.Replace("response_type=code", "response_type=token"),
         Good.Replace(State, "short"),
@@ -31,7 +48,7 @@ public class SignInTests
     [Theory]
     [MemberData(nameof(BadAddresses))]
     public void Any_difference_is_refused(string address) =>
-        Assert.Equal(502, Assert.Throws<KioskException>(() => PlanningCenterSignIn.Validate(address)).Status);
+        Assert.Equal(502, Assert.Throws<KioskException>(() => PlanningCenterSignIn.Validate(address, "openid services")).Status);
 
     [Theory]
     [InlineData("GET", "?code=abc&state=" + State, "abc")]

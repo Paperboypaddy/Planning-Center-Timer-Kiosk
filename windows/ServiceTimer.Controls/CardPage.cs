@@ -18,7 +18,8 @@ public abstract partial class CardPage : UserControl, IControlPage
         {
             Body.Children.Add(new TextBlock { Text = description, Style = Ui.Resource<Style>("SecondaryTextStyle"), Margin = new Thickness(0, -8, 0, 16) });
         }
-        Content = new ScrollViewer { Content = Body };
+        // Directly in a ScrollViewer, a panel with a maximum width is not centered.
+        Content = new ScrollViewer { Content = new Grid { Children = { Body } } };
     }
 
     public virtual TimeSpan Every => TimeSpan.FromSeconds(5);

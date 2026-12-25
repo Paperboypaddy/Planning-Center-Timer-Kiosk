@@ -6,7 +6,11 @@ namespace ServiceTimer.Remote;
 
 /// <param name="Id">The pinned certificate identity.</param>
 /// <param name="Cookie">The session with this kiosk, or null after signing out.</param>
-public sealed record SavedKiosk(string Id, string Name, Uri Address, string? Cookie);
+public sealed record SavedKiosk(string Id, string Name, Uri Address, string? Cookie)
+{
+    /// <summary>How the person signed in last, to offer the same again.</summary>
+    public SignInWay? Way { get; init; }
+}
 
 /// <summary>Paired kiosks and their sessions, readable only by this Windows account.</summary>
 public sealed class SavedKiosks
@@ -24,7 +28,10 @@ public sealed class SavedKiosks
             {
                 foreach (var item in saved.List("kiosks"))
                 {
-                    items.Add(new SavedKiosk(item.Text("id")!, item.Text("name")!, KioskAddress.Parse(item.Text("address")!), item.Text("cookie")));
+                    items.Add(new SavedKiosk(item.Text("id")!, item.Text("name")!, KioskAddress.Parse(item.Text("address")!), item.Text("cookie"))
+                    {
+                        Way = Enum.TryParse<SignInWay>(item.Text("way"), out var way) ? way : null,
+                    });
                 }
             }
         }
@@ -54,6 +61,21 @@ public sealed class SavedKiosks
         Write();
     }
 
+    /// <summary>
+    /// Drops the sessions that came from a Planning Center account, and which
+    /// way was used. Returns the kiosks as they were, so they can be told.
+    /// </summary>
+    public IReadOnlyList<SavedKiosk> ForgetPlanningCenter()
+    {
+        var ended = items.Where(item => item.Way == SignInWay.PlanningCenter).ToList();
+        for (var at = 0; at < items.Count; at++)
+        {
+            items[at] = items[at] with { Way = null, Cookie = items[at].Way == SignInWay.PlanningCenter ? null : items[at].Cookie };
+        }
+        Write();
+        return ended;
+    }
+
     private void Write()
     {
         var list = new JsonArray(items.Select(item => new JsonObject
@@ -62,6 +84,7 @@ public sealed class SavedKiosks
             ["name"] = item.Name,
             ["address"] = item.Address.ToString(),
             ["cookie"] = item.Cookie,
+            ["way"] = item.Way?.ToString(),
         }).ToArray<JsonNode?>());
         store.Save(Name, Encoding.UTF8.GetBytes(new JsonObject { ["kiosks"] = list }.ToJsonString()));
     }

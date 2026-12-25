@@ -49,7 +49,7 @@ public sealed partial class RemoteConnection : IKioskConnection, IDisposable
             }
             return data;
         }
-        catch (KioskException error) when (error.SignedOut && path is not ("auth/login" or "auth/setup" or "panel/password"))
+        catch (KioskException error) when (error.SignedOut && path is not ("auth/login" or "auth/setup" or "auth/planning-center/start" or "auth/planning-center/finish" or "panel/password"))
         {
             Cookie = null;
             Changed?.Invoke();

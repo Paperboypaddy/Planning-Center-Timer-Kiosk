@@ -86,9 +86,9 @@ internal sealed class HostPlatform : IDisposable
                 if (count is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(args));
                 return new JsonArray(RandomNumberGenerator.GetBytes(count).Select(value => (JsonNode?)(int)value).ToArray());
             case "randomToken":
-                return Base64Url(RandomNumberGenerator.GetBytes(32));
+                return SignInTokens.Random();
             case "challenge":
-                return Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(Argument("text"))));
+                return SignInTokens.Challenge(Argument("text"));
             case "sha256Hex":
                 return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Argument("text"))));
             case "equal":
@@ -107,8 +107,6 @@ internal sealed class HostPlatform : IDisposable
                 throw new NotSupportedException();
         }
     }
-
-    private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
 
     private static string Secret(string name) =>
         name is "host.config" or "host.oauth" ? name : throw new ArgumentException("Unknown record");

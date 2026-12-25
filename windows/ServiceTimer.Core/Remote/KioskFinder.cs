@@ -74,6 +74,8 @@ public sealed class KioskFinder : IDisposable
                 bool added;
                 lock (list)
                 {
+                    // An address the person typed says less than the announced name.
+                    if (list.Count > 0) kiosk = kiosk with { Name = list[0].Name };
                     added = list.All(item => item.Address != address) && list.Count < 6;
                     if (added) list.Add(kiosk);
                 }

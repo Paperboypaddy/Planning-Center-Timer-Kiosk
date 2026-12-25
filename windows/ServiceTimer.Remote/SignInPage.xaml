@@ -4,13 +4,27 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <ScrollViewer>
         <StackPanel Width="360" Padding="0,48" VerticalAlignment="Center" Spacing="12">
-            <TextBlock x:Name="Heading" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
+            <TextBlock x:Name="Heading" AutomationProperties.HeadingLevel="Level1" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
             <TextBlock x:Name="Explanation" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
-            <TextBox x:Name="Username" Header="Username" MaxLength="80" />
-            <PasswordBox x:Name="Password" Header="Password" />
-            <PasswordBox x:Name="Confirm" Header="Confirm password" />
-            <InfoBar x:Name="Error" IsClosable="False" Severity="Error" />
-            <Button x:Name="Submit" HorizontalAlignment="Stretch" Style="{ThemeResource AccentButtonStyle}" />
+            <InfoBar x:Name="Error" IsClosable="False" />
+
+            <StackPanel x:Name="PlanningCenter" Spacing="12" Visibility="Collapsed">
+                <Button x:Name="PlanningCenterButton" HorizontalAlignment="Stretch" Content="Sign in with Planning Center" Style="{ThemeResource AccentButtonStyle}" />
+                <StackPanel x:Name="Waiting" Spacing="12" Visibility="Collapsed">
+                    <ProgressBar IsIndeterminate="True" />
+                    <Button x:Name="CancelButton" HorizontalAlignment="Stretch" Content="Cancel" />
+                </StackPanel>
+                <HyperlinkButton x:Name="UseKioskAccount" HorizontalAlignment="Center" Content="Use a kiosk account" />
+            </StackPanel>
+
+            <StackPanel x:Name="Form" Spacing="12" Visibility="Collapsed">
+                <TextBox x:Name="Username" Header="Username" MaxLength="80" />
+                <PasswordBox x:Name="Password" Header="Password" />
+                <PasswordBox x:Name="Confirm" Header="Confirm password" />
+                <Button x:Name="Submit" HorizontalAlignment="Stretch" Style="{ThemeResource AccentButtonStyle}" />
+                <HyperlinkButton x:Name="UsePlanningCenter" HorizontalAlignment="Center" Content="Use Planning Center" />
+            </StackPanel>
+
             <HyperlinkButton x:Name="Back" HorizontalAlignment="Center" Content="Choose another kiosk" />
         </StackPanel>
     </ScrollViewer>

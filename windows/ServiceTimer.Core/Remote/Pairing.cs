@@ -15,10 +15,13 @@ public sealed class PairPrompt(KioskEndpoint kiosk, string id, string symbols, T
 
 public sealed record AuthStatus(bool Authenticated, bool SetupRequired, bool SetupTokenRequired, string? Username, string? Role)
 {
+    /// <summary>The kiosk accepts Planning Center accounts from its church.</summary>
+    public bool PlanningCenter { get; init; }
+
     public static async Task<AuthStatus> LoadAsync(IKioskConnection kiosk, CancellationToken cancel = default) => From(await kiosk.GetAsync("auth/status", cancel));
 
     public static AuthStatus From(JsonObject data) => new(data.Flag("authenticated"), data.Flag("setupRequired"), data.Flag("setupTokenRequired"),
-        data.Child("account").Text("username"), data.Child("account").Text("role"));
+        data.Child("account").Text("username"), data.Child("account").Text("role")) { PlanningCenter = data.Flag("planningCenter") };
 }
 
 public static class Pairing

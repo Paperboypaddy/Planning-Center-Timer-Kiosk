@@ -3,36 +3,62 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using ServiceTimer.Remote;
 
 namespace ServiceTimer;
 
 /// <summary>
-/// Planning Center sign-in with this computer's default browser. The kiosk
-/// starts it and exchanges the code; this app only relays the code from the
-/// browser back to the kiosk. Codes and tokens are never logged.
+/// Planning Center sign-in with this computer's default browser. A kiosk starts
+/// it and exchanges the code; this app only relays the code from the browser
+/// back to the kiosk. Codes and tokens are never logged. The rules are in
+/// docs/ACCOUNTS.md.
 /// </summary>
-public static partial class PlanningCenterSignIn
+public static class PlanningCenterSignIn
 {
     public const string ClientId = "fffbf6568b9cac11b5d9dbc3fc725cef7c1fa1ba87768375da62c739728bf079";
     public const string Callback = "http://127.0.0.1:3001/api/pco/oauth/callback";
+    /// <summary>Lets a kiosk read plans.</summary>
+    internal const string ConnectScope = "openid services";
+    /// <summary>Says only who somebody is.</summary>
+    internal const string PersonScope = "openid";
     private const string DonePath = "/api/pco/oauth/done";
 
-    [GeneratedRegex("^[A-Za-z0-9_-]{43}\\z")]
-    private static partial Regex Token();
-
-    /// <summary>Opens the browser and returns when Planning Center is connected.</summary>
+    /// <summary>Connects a kiosk to Planning Center.</summary>
     public static Task RunAsync(IKioskConnection kiosk, CancellationToken cancel) => RunAsync(kiosk, OpenBrowser, cancel);
 
     internal static async Task RunAsync(IKioskConnection kiosk, Action<Uri> openBrowser, CancellationToken cancel)
     {
         var start = await kiosk.PostAsync("pco/oauth/start", null, cancel);
-        var (url, state) = Validate(start.Text("url"));
+        var (url, state) = Validate(start.Text("url"), ConnectScope);
+        var code = await AskBrowserAsync(url, state, openBrowser, cancel);
+        await kiosk.PostAsync("pco/oauth/finish", new JsonObject { ["code"] = code, ["state"] = state }, cancel);
+    }
 
+    /// <summary>Signs a person in to a kiosk of their church.</summary>
+    public static Task SignInAsync(RemoteConnection kiosk, CancellationToken cancel) => SignInAsync(kiosk, kiosk.Id, OpenBrowser, cancel);
+
+    /// <param name="id">The certificate id that this app pinned for the kiosk.</param>
+    internal static async Task SignInAsync(IKioskConnection kiosk, string id, Action<Uri> openBrowser, CancellationToken cancel)
+    {
+        var start = await kiosk.PostAsync("auth/planning-center/start", null, cancel);
+        var (url, state) = Validate(start.Text("url"), PersonScope);
+        // Otherwise a device in between could pass on another kiosk's sign-in
+        // and use the code to enter that kiosk.
+        if (start.Text("binding") is not { } binding || !SignInTokens.IsToken(binding) || state != SignInTokens.Challenge($"{binding}.{id}"))
+        {
+            throw new KioskException(502, "This sign-in belongs to another kiosk, so it was stopped. Pair the kiosk again.");
+        }
+        var code = await AskBrowserAsync(url, state, openBrowser, cancel);
+        await kiosk.PostAsync("auth/planning-center/finish", new JsonObject { ["code"] = code, ["state"] = state }, cancel);
+    }
+
+    /// <summary>Opens the page and waits for the code that Planning Center sends back.</summary>
+    internal static async Task<string> AskBrowserAsync(Uri url, string state, Action<Uri> openBrowser, CancellationToken cancel)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         var code = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -57,15 +83,27 @@ public static partial class PlanningCenterSignIn
         {
             throw new KioskException(408, "Sign-in timed out. Try again.");
         }
-        if (result == null) throw new KioskException(400, "Planning Center sign-in was not completed. Try again.");
-        await kiosk.PostAsync("pco/oauth/finish", new JsonObject { ["code"] = result, ["state"] = state }, cancel);
+        return result ?? throw new KioskException(400, "Planning Center sign-in was not completed. Try again.");
     }
+
+    internal static Uri Address(string scope, string state, string nonce, string challenge) => new(
+        "https://api.planningcenteronline.com/oauth/authorize?" + string.Join('&', new Dictionary<string, string>
+        {
+            ["client_id"] = ClientId,
+            ["redirect_uri"] = Callback,
+            ["response_type"] = "code",
+            ["scope"] = scope,
+            ["state"] = state,
+            ["nonce"] = nonce,
+            ["code_challenge"] = challenge,
+            ["code_challenge_method"] = "S256",
+        }.Select(item => item.Key + "=" + Uri.EscapeDataString(item.Value))));
 
     /// <summary>
     /// Only the exact Planning Center page this app expects may open, so a
     /// tampered kiosk cannot send the person to another site.
     /// </summary>
-    internal static (Uri Url, string State) Validate(string? address)
+    internal static (Uri Url, string State) Validate(string? address, string scope)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps ||
             url.Host != "api.planningcenteronline.com" || url.Port != 443 || url.AbsolutePath != "/oauth/authorize" ||
@@ -79,17 +117,16 @@ public static partial class PlanningCenterSignIn
             ["client_id"] = ClientId,
             ["redirect_uri"] = Callback,
             ["response_type"] = "code",
-            ["scope"] = "services",
+            ["scope"] = scope,
             ["code_challenge_method"] = "S256",
         };
-        var state = query.Single("state");
-        var challenge = query.Single("code_challenge");
-        if (query.Count != expected.Count + 2 || expected.Any(item => query.Single(item.Key) != item.Value) ||
-            state == null || !Token().IsMatch(state) || challenge == null || !Token().IsMatch(challenge))
+        string[] tokens = ["state", "nonce", "code_challenge"];
+        if (query.Count != expected.Count + tokens.Length || expected.Any(item => query.Single(item.Key) != item.Value) ||
+            !tokens.All(name => SignInTokens.IsToken(query.Single(name))))
         {
             throw new KioskException(502, "Invalid Planning Center sign-in parameters.");
         }
-        return (url, state);
+        return (url, query.Single("state")!);
     }
 
     /// <summary>The code, "" for a refusal in the browser, or null for anything unexpected.</summary>
@@ -154,7 +191,7 @@ public static partial class PlanningCenterSignIn
             """, Encoding.UTF8);
     }
 
-    private static void OpenBrowser(Uri url)
+    internal static void OpenBrowser(Uri url)
     {
 #if QA
         if (AppData.SyntheticPlanningCenter)

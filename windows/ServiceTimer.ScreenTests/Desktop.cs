@@ -83,8 +83,8 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
         }
     }
 
-    public AutomationElement Named(string name, ControlType? type = null) => Wait(name, () => Search(item =>
-        item.Name == name && !item.IsOffscreen && (type == null || item.ControlType == type)));
+    public AutomationElement Named(string name, params ControlType[] types) => Wait(name, () => Search(item =>
+        item.Name == name && !item.IsOffscreen && (types.Length == 0 || types.Contains(item.ControlType))));
 
     public AutomationElement ById(string id) => Wait("#" + id, () => Search(item => item.AutomationId == id && !item.IsOffscreen));
 
@@ -93,9 +93,17 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
     public void Until(string what, Func<bool> done, TimeSpan? patience = null) => Wait(what, () => done() ? what : null, patience);
 
     /// <summary>Clicks a button once it is enabled.</summary>
-    public void Click(string name, ControlType type = ControlType.Button)
+    public void Click(string name, ControlType type = ControlType.Button) => Click(name, item => item.Name == name && item.ControlType == type);
+
+    /// <summary>Clicks the first button whose name starts with this text.</summary>
+    public void ClickFirst(string start) => Click(start, item => item.Name.StartsWith(start, StringComparison.Ordinal) && item.ControlType == ControlType.Button);
+
+    /// <summary>Clicks a button that looks like a link.</summary>
+    public void Follow(string name) => Click(name, item => item.Name == name && item.ControlType is ControlType.Hyperlink or ControlType.Button);
+
+    private void Click(string what, Func<AutomationElement, bool> match)
     {
-        var item = Wait(name, () => Search(found => found.Name == name && !found.IsOffscreen && found.IsEnabled && found.ControlType == type));
+        var item = Wait(what, () => Search(found => !found.IsOffscreen && found.IsEnabled && match(found)));
         Thread.Sleep(150);
         var area = item.BoundingRectangle;
         Mouse.Click(new System.Drawing.Point(area.X + area.Width / 2, area.Y + area.Height / 2));
@@ -104,7 +112,8 @@ internal sealed class Driver(UIA3Automation automation, Process process, string 
 
     public void Type(string field, string text)
     {
-        Click(field, ControlType.Edit);
+        // A number box is a spinner.
+        Click(field, item => item.Name == field && item.ControlType is ControlType.Edit or ControlType.Spinner);
         Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
         Keyboard.Type(text);
         Thread.Sleep(150);

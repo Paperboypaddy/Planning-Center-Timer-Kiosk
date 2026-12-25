@@ -111,10 +111,14 @@ try
     using var remote = Driver.Start(automation, remoteExe, data, output);
     const string Remote = "Service Timer Remote";
     remote.Window(Remote);
+    remote.Named("Continue local only", ControlType.Button);
+    remote.Picture($"{theme}-20-remote-welcome", Remote);
+    remote.Click("Continue local only");
     remote.Named("Enter address", ControlType.Button);
+    Check("the remote shows that it is local only", remote.Has("Local only"));
     Thread.Sleep(6000);
     Console.WriteLine("  the kiosk was discovered: " + !remote.Has("Looking for kiosks…"));
-    remote.Picture($"{theme}-20-remote-kiosks", Remote);
+    remote.Picture($"{theme}-21-remote-kiosks", Remote);
 
     remote.Click("Enter address");
     remote.Type("Kiosk name or IP address", "127.0.0.1");
@@ -122,14 +126,15 @@ try
     remote.Until("symbols", () => remote.ById("PairSymbols").Name != "");
     kiosk.Until("the same symbols on the kiosk", () => kiosk.ById("Symbols").Name == remote.ById("PairSymbols").Name);
     Check("both show the same five symbols", remote.ById("PairSymbols").Name.Split(' ').Length == 5);
-    remote.Picture($"{theme}-21-remote-pairing");
+    remote.Picture($"{theme}-22-remote-pairing");
     remote.Click("They match");
     remote.Type("Username", "owner");
     remote.Type("Password", Password);
-    remote.Picture($"{theme}-22-remote-sign-in", Remote);
+    Check("local only offers no Planning Center sign-in", !remote.Has("Use Planning Center"));
+    remote.Picture($"{theme}-23-remote-kiosk-account", Remote);
     Driver.Press(VirtualKeyShort.RETURN);
     remote.Named("Emergency hold", ControlType.Button);
-    remote.Picture($"{theme}-23-remote-timer", Remote);
+    remote.Picture($"{theme}-24-remote-timer", Remote);
 
     // --- Keyboard shortcuts ---
     bool Running() => remote.Has("Pause");
@@ -148,10 +153,10 @@ try
     remote.Type("Countdown in seconds", "31");
     remote.Click("Set");
     kiosk.Until("the new countdown", () => kiosk.ById("Clock").Name == "00:31");
-    remote.Picture($"{theme}-24-remote-warning", Remote);
+    remote.Picture($"{theme}-25-remote-warning", Remote);
     remote.Click("Emergency hold");
     remote.Named("Release hold", ControlType.Button);
-    remote.Picture($"{theme}-25-remote-hold", Remote);
+    remote.Picture($"{theme}-26-remote-hold", Remote);
     remote.Click("Release hold");
     remote.Click("Release");
     remote.Named("Emergency hold", ControlType.Button);
@@ -159,25 +164,48 @@ try
     // --- Compact view ---
     remote.Click("Keep a small timer on top");
     remote.Until("the compact window", () => remote.Window(Remote).BoundingRectangle.Width < 700);
-    remote.Picture($"{theme}-26-remote-compact");
+    remote.Picture($"{theme}-27-remote-compact");
     remote.Click("Keep a small timer on top");
     remote.Named("Send", ControlType.Button);
 
     // --- Narrow window ---
     remote.Window(Remote).Patterns.Transform.Pattern.Resize(560, 820);
-    remote.Picture($"{theme}-27-remote-narrow", Remote);
+    remote.Picture($"{theme}-28-remote-narrow", Remote);
 
     // --- Restart: the session is remembered ---
     remote.Dispose();
     using var again = Driver.Start(automation, remoteExe, data, output);
     again.Named("Emergency hold", ControlType.Button);
     Check("the remote signs in by itself after a restart", again.Has("Sign out owner"));
+
+    // --- Change to a Planning Center account ---
+    again.Click("Sign out owner", ControlType.ListItem);
+    again.Click("Sign in with Planning Center");
+    again.Named("Continue local only", ControlType.Button);
+    again.Click("Sign in with Planning Center");
+    again.Named("Sign out of Planning Center", ControlType.Button);
+    Check("the remote shows the person and the church", again.Has("Sam Example") && again.Has("Synthetic church"));
+    again.Picture($"{theme}-29-remote-person", Remote);
+    again.ClickFirst("Open ");
+    again.Named("Use a kiosk account", ControlType.Button, ControlType.Hyperlink);
+    again.Picture($"{theme}-30-remote-planning-center", Remote);
+    again.Follow("Use a kiosk account");
+    again.Named("Username", ControlType.Edit);
+    again.Picture($"{theme}-31-remote-other-account", Remote);
+    again.Follow("Use Planning Center");
+    again.Click("Sign in with Planning Center");
+    again.Named("Emergency hold", ControlType.Button);
+    Check("the kiosk knows the person", again.Has("Sign out Sam Example"));
+    again.Window(Remote).Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Maximized);
+    again.Click("Planning Center", ControlType.ListItem);
+    again.Named("Disconnect Synthetic church", ControlType.Button);
+    again.Picture($"{theme}-32-remote-signed-in", Remote);
     again.Dispose();
 
     // --- The kiosk's warning colors, and a second copy ---
     Screen.MoveMouse(1900, 20);
     kiosk.Until("the menu to hide", () => !kiosk.Has("All settings"), TimeSpan.FromSeconds(12));
-    kiosk.Picture($"{theme}-30-kiosk-warning");
+    kiosk.Picture($"{theme}-33-kiosk-warning");
     using (var second = Driver.Start(automation, kioskExe, data, output))
     {
         Check("a second copy closes itself", second.Process.WaitForExit(15000));

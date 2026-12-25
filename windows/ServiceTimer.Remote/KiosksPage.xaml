@@ -4,26 +4,36 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:toolkit="using:CommunityToolkit.WinUI.Controls">
     <ScrollViewer>
-        <StackPanel MaxWidth="760" Padding="36,28,36,36" Spacing="4">
-            <TextBlock Style="{StaticResource PageTitleStyle}" Text="Kiosks" />
-            <InfoBar x:Name="Error" Margin="0,0,0,8" Severity="Error" />
-            <ProgressBar x:Name="Busy" IsIndeterminate="True" Visibility="Collapsed" />
+        <!-- Directly in a ScrollViewer, a panel with a maximum width is not centered. -->
+        <Grid>
+            <StackPanel MaxWidth="760" Padding="36,28,36,36" Spacing="4">
+                <TextBlock Style="{StaticResource PageTitleStyle}" Text="Kiosks" />
+                <InfoBar x:Name="Error" Margin="0,0,0,8" Severity="Error" />
+                <ProgressBar x:Name="Busy" IsIndeterminate="True" Visibility="Collapsed" />
 
-            <StackPanel x:Name="SavedSection" Spacing="4">
-                <TextBlock Margin="1,8,0,4" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Your kiosks" />
-                <StackPanel x:Name="SavedList" Spacing="4" />
+                <toolkit:SettingsCard x:Name="AccountCard">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE77B;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <Button x:Name="AccountButton" />
+                </toolkit:SettingsCard>
+
+                <StackPanel x:Name="SavedSection" Spacing="4">
+                    <TextBlock Style="{StaticResource SectionStyle}" Text="Your kiosks" />
+                    <StackPanel x:Name="SavedList" Spacing="4" />
+                </StackPanel>
+
+                <TextBlock Style="{StaticResource SectionStyle}" Text="On this network" />
+                <StackPanel x:Name="FoundList" Spacing="4" />
+
+                <TextBlock Style="{StaticResource SectionStyle}" Text="Connect another way" />
+                <toolkit:SettingsCard Description="For a kiosk that is not listed." Header="By address">
+                    <Button x:Name="AddressButton" AutomationProperties.Name="Enter address" Content="Enter address…" />
+                </toolkit:SettingsCard>
+                <toolkit:SettingsCard Description="Copy it on the kiosk under Settings, Phones and displays." Header="By pairing link">
+                    <Button x:Name="LinkButton" AutomationProperties.Name="Paste link" Content="Paste link…" />
+                </toolkit:SettingsCard>
             </StackPanel>
-
-            <TextBlock Style="{StaticResource SectionStyle}" Text="On this network" />
-            <StackPanel x:Name="FoundList" Spacing="4" />
-
-            <TextBlock Style="{StaticResource SectionStyle}" Text="Connect another way" />
-            <toolkit:SettingsCard Description="For a kiosk that is not listed." Header="By address">
-                <Button x:Name="AddressButton" AutomationProperties.Name="Enter address" Content="Enter address…" />
-            </toolkit:SettingsCard>
-            <toolkit:SettingsCard Description="Copy it on the kiosk under Settings, Phones and displays." Header="By pairing link">
-                <Button x:Name="LinkButton" AutomationProperties.Name="Paste link" Content="Paste link…" />
-            </toolkit:SettingsCard>
-        </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>
