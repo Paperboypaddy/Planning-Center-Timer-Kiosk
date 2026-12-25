@@ -372,6 +372,8 @@ public class MainActivity extends Activity {
         ImageView view = new ImageView(this);
         view.setBackground(shape(Color.WHITE, 1.4f, 0, 0));
         view.setClipToOutline(true);
+        // Keeps the code square when the space is smaller than the code.
+        view.setAdjustViewBounds(true);
         view.setContentDescription("Scan in Service Timer");
         view.setVisibility(View.GONE);
         return view;
@@ -543,7 +545,7 @@ public class MainActivity extends Activity {
                 : timing ? KioskColors.ACCENT : KioskColors.STROKE);
 
         String size = lost ? "" : view.optString("qr"), source = size.isEmpty() ? "" : codeSource(age);
-        showCode(largeCode, 36, "large".equals(size) ? source : "");
+        showCode(largeCode, 44, "large".equals(size) ? source : "");
         showCode(smallCode, 14, "small".equals(size) ? source : "");
         JSONObject pairing = snapshot.optJSONObject("pairing");
         String emojis = hostMode ? string(snapshot, "symbols") : pairing == null ? "" : string(pairing, "emojis");

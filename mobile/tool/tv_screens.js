@@ -82,6 +82,10 @@ async function ownKiosk() {
   adb('shell', 'am', 'start', '-W', '-n', `${TV}/.MainActivity`, '--ez', 'qaSyntheticPco', 'true');
   const first = await until(async () => scan(await capture('01-setup')), 'the first-run code');
   assert.match(first.searchParams.get('setupToken') || '', /^[\w-]{43}$/);
+  // Settings sits beside the longest message here. It hides again after six seconds.
+  await press('DPAD_CENTER');
+  assert.ok(scan(await capture('01-setup-settings', 500)), 'the setup code scans beside Settings');
+  await sleep(6000);
   adb('forward', `tcp:${HOST_PORT}`, `tcp:${new URL(first.searchParams.get('address')).port}`);
 
   const call = client(HOST_PORT);
