@@ -1,3 +1,4 @@
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -32,6 +33,19 @@ public sealed partial class KioskScreen : UserControl
 
     /// <summary>The color around the screen, where the window is larger than it.</summary>
     public Brush Backdrop => Root.Background;
+
+    public void ShowCursor(bool show)
+    {
+        if (show)
+        {
+            ProtectedCursor = null;
+            return;
+        }
+        // WinUI has no hidden cursor, but it draws nothing for one that is disposed.
+        var cursor = InputSystemCursor.Create(InputSystemCursorShape.Arrow);
+        ProtectedCursor = cursor;
+        cursor.Dispose();
+    }
 
     private static SolidColorBrush Paint(uint color) =>
         new(Color.FromArgb((byte)(color >> 24), (byte)(color >> 16), (byte)(color >> 8), (byte)color));

@@ -24,8 +24,9 @@ public sealed partial class KioskWindow : Window
     private TimerSession? timer;
     private DisplaySnapshot? snapshot;
     private Point pointer;
-    private bool cursorHidden, polling, dialog;
+    private bool polling, dialog;
     private string? failure;
+    private string drawnMenu = "";
 
     public KioskWindow(bool windowed, Action openSettings)
     {
@@ -75,7 +76,7 @@ public sealed partial class KioskWindow : Window
         if (!windowed && AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen) AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         this.BringToFront();
         Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED | Native.ES_DISPLAY_REQUIRED);
-        if (!windowed) HideCursor(true);
+        if (!windowed) Screen.ShowCursor(false);
         TakeKeys();
     }
 
@@ -85,7 +86,7 @@ public sealed partial class KioskWindow : Window
     public void Hide()
     {
         CloseMenu();
-        HideCursor(false);
+        Screen.ShowCursor(true);
         AppWindow.Hide();
         // The display may sleep now, but the computer still serves the other screens.
         Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED);
@@ -134,7 +135,7 @@ public sealed partial class KioskWindow : Window
 
     private async void OpenMenu(bool focus = false)
     {
-        HideCursor(false);
+        Screen.ShowCursor(true);
         KeepMenu();
         if (dialog || Menu.Visibility == Visibility.Visible) return;
         Menu.Visibility = Visibility.Visible;
@@ -156,17 +157,22 @@ public sealed partial class KioskWindow : Window
         hideMenu.Stop();
         Menu.Visibility = Visibility.Collapsed;
         if (!dialog) TakeKeys();
-        if (!windowed && !dialog && IsShown) HideCursor(true);
+        if (!windowed && !dialog && IsShown) Screen.ShowCursor(false);
     }
 
     private void DrawMenu()
     {
         if (Menu.Visibility != Visibility.Visible) return;
+        // New buttons only when something changed, or a click could hit one that is being replaced.
+        var state = timer?.Timer;
+        var key = $"{failure},{host != null},{snapshot?.SetupRequired},{snapshot?.PcoConnected},{state?.Loaded},{state?.Held},{state?.Running},{state?.Rules(false).Next}";
+        if (key == drawnMenu) return;
+        drawnMenu = key;
         var focused = (FocusManager.GetFocusedElement(Root.XamlRoot) as FrameworkElement)?.Tag as string;
         MenuItems.Children.Clear();
         if (failure == null && host != null && snapshot is { } now)
         {
-            if (timer?.Timer is { Loaded: true } state)
+            if (timer != null && state is { Loaded: true })
             {
                 var rules = state.Rules(false);
                 if (state.Held) Add("Release hold", "\uE72E", () => timer.SendAsync("releaseHold"), stay: true);
@@ -179,7 +185,7 @@ public sealed partial class KioskWindow : Window
                 MenuItems.Children.Add(new MenuFlyoutSeparator());
             }
             if (now.SetupRequired || !now.PcoConnected) Add("Sign in on this computer", "\uE77B", SetUpAsync);
-            else Add("Choose service", "\uE787", SetUpAsync, timer?.Timer?.Held != true);
+            else Add("Choose service", "\uE787", SetUpAsync, state?.Held != true);
             if (!now.SetupRequired) Add("Show phone QR", "\uED14", () => host.Local.PostAsync("pairing/showqr"));
             Add("All settings", "\uE713", () => { openSettings(); return Task.CompletedTask; });
         }
@@ -217,13 +223,13 @@ public sealed partial class KioskWindow : Window
     {
         dialog = true;
         CloseMenu();
-        HideCursor(false);
+        Screen.ShowCursor(true);
         SetupButton.Visibility = Visibility.Collapsed;
         try { await show(); }
         finally
         {
             dialog = false;
-            if (!windowed && IsShown) HideCursor(true);
+            if (!windowed && IsShown) Screen.ShowCursor(false);
             TakeKeys();
             await PollAsync();
         }
@@ -240,13 +246,5 @@ public sealed partial class KioskWindow : Window
         {
             await WithDialog(() => Dialogs.ShowAsync(new ContentDialog { Title = "Something went wrong", Content = error.Message, CloseButtonText = "Close" }, Root));
         }
-    }
-
-    // Windows counts calls, so each hide needs exactly one show.
-    private void HideCursor(bool hide)
-    {
-        if (cursorHidden == hide) return;
-        cursorHidden = hide;
-        Native.ShowCursor(!hide);
     }
 }

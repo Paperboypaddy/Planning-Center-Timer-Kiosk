@@ -155,7 +155,7 @@ internal static partial class Screen
         get
         {
             var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
-            return GetCursorInfo(ref info) && (info.Flags & 1) != 0;
+            return GetCursorInfo(ref info) && (info.Flags & 1) != 0 && info.Cursor != 0;
         }
     }
 }

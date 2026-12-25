@@ -9,9 +9,6 @@ internal static partial class Native
     [LibraryImport("kernel32.dll")]
     public static partial uint SetThreadExecutionState(uint flags);
 
-    [LibraryImport("user32.dll")]
-    public static partial int ShowCursor([MarshalAs(UnmanagedType.Bool)] bool show);
-
     public delegate nint WindowProcedure(nint window, uint message, nint wParam, nint lParam);
 
     [StructLayout(LayoutKind.Sequential)]

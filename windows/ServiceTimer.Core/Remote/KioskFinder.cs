@@ -46,7 +46,7 @@ public sealed class KioskFinder : IDisposable
 
     public bool Available => watcher != null;
 
-    public IReadOnlyList<KioskEndpoint> Kiosks => [.. found.Values.Select(list => { lock (list) return list[0]; })];
+    public IReadOnlyList<KioskEndpoint> Kiosks => [.. found.Values.Select(list => { lock (list) return list.FirstOrDefault(); }).OfType<KioskEndpoint>()];
 
     /// <summary>Every address that proved to be this kiosk.</summary>
     public IEnumerable<Uri> Addresses(string id)
@@ -61,15 +61,23 @@ public sealed class KioskFinder : IDisposable
         await probes.WaitAsync();
         try
         {
-            var kiosk = await PinnedHttps.InspectAsync(address, name);
+            KioskEndpoint kiosk;
+            try { kiosk = await PinnedHttps.InspectAsync(address, name); }
+            catch (KioskException)
+            {
+                Forget([address]);
+                throw;
+            }
             if (found.Count < MostKiosks || found.ContainsKey(kiosk.Id))
             {
                 var list = found.GetOrAdd(kiosk.Id, _ => []);
+                bool added;
                 lock (list)
                 {
-                    if (list.All(item => item.Address != address) && list.Count < 6) list.Add(kiosk);
+                    added = list.All(item => item.Address != address) && list.Count < 6;
+                    if (added) list.Add(kiosk);
                 }
-                Changed?.Invoke();
+                if (added) Changed?.Invoke();
             }
             return kiosk;
         }
@@ -101,16 +109,21 @@ public sealed class KioskFinder : IDisposable
 
     private void Withdraw(string key)
     {
-        if (!announced.TryRemove(key, out var addresses)) return;
+        if (announced.TryRemove(key, out var addresses)) Forget(addresses);
+    }
+
+    private void Forget(Uri[] addresses)
+    {
+        var removed = 0;
         foreach (var (id, list) in found)
         {
             lock (list)
             {
-                list.RemoveAll(kiosk => addresses.Contains(kiosk.Address));
+                removed += list.RemoveAll(kiosk => addresses.Contains(kiosk.Address));
                 if (list.Count == 0) found.TryRemove(id, out _);
             }
         }
-        Changed?.Invoke();
+        if (removed > 0) Changed?.Invoke();
     }
 
     public void Dispose()
