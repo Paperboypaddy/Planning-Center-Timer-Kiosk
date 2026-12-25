@@ -531,12 +531,32 @@ Future<void> _scanPairingQr(BuildContext context, app.TimerController c) async {
     const _QrReader(),
   );
   if (value == null || !context.mounted) return;
+  if (value.startsWith('WIFI:')) {
+    _feedbackNotice(
+      context,
+      'This code joins the setup Wi-Fi of the kiosk. Scan it with the camera app of this phone, then scan the second code here.',
+    );
+    return;
+  }
   try {
-    final locator = PairingLocator.parse(value);
-    if (locator.setupToken != null) {
-      await c.connectSetupLocator(locator);
-      return;
+    final locator = await c.openScan(PairingLocator.parse(value));
+    if (locator != null && context.mounted) {
+      await _followLocator(context, c, locator);
     }
+  } on FormatException catch (_) {
+    if (context.mounted) _feedbackNotice(context, 'Invalid kiosk QR code.');
+  }
+}
+
+/// Continues with a kiosk that can be reached: its administrator, or signing in.
+Future<void> _followLocator(
+  BuildContext context,
+  app.TimerController c,
+  PairingLocator locator,
+) async {
+  if (locator.setupToken != null || c.claiming) {
+    await c.connectSetupLocator(locator);
+  } else {
     final result = await c.verifyPairingLocator(locator);
     if (context.mounted && result != null) {
       if (c.saved.containsKey(result.id)) {
@@ -545,9 +565,8 @@ Future<void> _scanPairingQr(BuildContext context, app.TimerController c) async {
         await _pair(context, c, result, scanned: true);
       }
     }
-  } on FormatException catch (_) {
-    if (context.mounted) _feedbackNotice(context, 'Invalid kiosk QR code.');
   }
+  c.leaveSetup();
 }
 
 class _QrReader extends StatefulWidget {

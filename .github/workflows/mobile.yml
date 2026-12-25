@@ -52,7 +52,7 @@ jobs:
       - name: Phone sign-in against the real kiosk server
         run: flutter test tool/computer_contract_test.dart
         working-directory: mobile
-      - name: Pictures of the phone sign-in screens
+      - name: Pictures of the phone sign-in and network screens
         run: flutter test --update-goldens tool/phone_screens_test.dart
         working-directory: mobile
       - uses: actions/upload-artifact@v7

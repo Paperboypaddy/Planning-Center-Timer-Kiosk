@@ -186,6 +186,12 @@ class _Discovery extends StatelessWidget {
             label: Text(context.tr('Scan kiosk QR')),
           ),
           const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: c.busy ? null : c.findNearby,
+            icon: const Icon(Icons.bluetooth_searching_rounded),
+            label: Text(context.tr('Set up a kiosk without a screen')),
+          ),
+          const SizedBox(height: 8),
           TextButton.icon(
             onPressed: c.busy ? null : context.session.toggleDemo,
             icon: const Icon(Icons.play_circle_outline_rounded),
@@ -218,7 +224,10 @@ class _KioskRow extends StatelessWidget {
           : context.prefs.kioskName(paired.id, paired.name),
     );
     final host = kiosk?.address.authority;
-    final status = kiosk == null
+    final rescue = kiosk == null && !c.scanning && !c.demoMode;
+    final status = rescue
+        ? context.tr('Offline · Tap for help')
+        : kiosk == null
         ? context.tr('Offline')
         : paired == null
         ? context.tr('Tap to pair')
@@ -238,8 +247,10 @@ class _KioskRow extends StatelessWidget {
           children: [
             Expanded(
               child: InkWell(
-                onTap: c.busy || kiosk == null
+                onTap: c.busy || kiosk == null && !rescue
                     ? null
+                    : kiosk == null
+                    ? () => _reconnect(context, c)
                     : () => paired == null
                           ? _pair(context, c, kiosk)
                           : c.select(kiosk),
@@ -278,7 +289,7 @@ class _KioskRow extends StatelessWidget {
                           ],
                         ),
                       ),
-                      if (paired == null)
+                      if (paired == null || rescue)
                         Icon(Icons.chevron_right_rounded, color: context.muted),
                     ],
                   ),
@@ -646,7 +657,9 @@ class _LoginState extends State<_Login> {
                     'Set a username and password to manage this kiosk.',
                   )
                 : context.tr(
-                    planningCenter
+                    widget.c.networkAfterLogin
+                        ? 'Use a kiosk administrator account. Planning Center accounts do not work until the kiosk has a network.'
+                        : planningCenter
                         ? 'Use a Planning Center account from the church that this kiosk belongs to.'
                         : widget.c.person != null
                         ? 'An administrator must connect this kiosk to Planning Center first. Use a kiosk account for now.'

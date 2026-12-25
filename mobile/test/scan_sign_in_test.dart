@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:servicetimer/main.dart';
 import 'package:servicetimer/src/api.dart';
+import 'package:servicetimer/src/bluetooth.dart';
 import 'package:servicetimer/src/controller.dart';
 import 'package:servicetimer/src/models.dart';
 import 'package:servicetimer/src/operator.dart';
@@ -123,6 +124,7 @@ class ScanApi implements KioskApi {
     String path, {
     Json? body,
     String? cookie,
+    String? networkToken,
   }) async {
     paths.add(path);
     switch (path) {
@@ -222,6 +224,7 @@ class Phone {
     Json? account = const {},
     PcoSignIn? browser,
     PcoAccount? pcoAccount,
+    BluetoothPlatform? bluetooth,
   }) : device = TestDevice(api.kiosk) {
     if (!paired) device.records = [];
     device.account = account;
@@ -231,6 +234,7 @@ class Phone {
       operatorSettings: settings,
       pcoSignIn: browser ?? signIn,
       pcoAccount: pcoAccount,
+      bluetooth: bluetooth,
     );
     MobileScannerPlatform.instance = camera;
   }
