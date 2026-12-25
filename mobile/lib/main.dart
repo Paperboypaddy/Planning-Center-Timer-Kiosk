@@ -284,7 +284,7 @@ class _Home extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final timer = c.page == app.Page.timer;
-    final kiosks = c.page == app.Page.kiosks;
+    final kiosks = c.page == app.Page.kiosks || c.page == app.Page.welcome;
     final size = MediaQuery.sizeOf(context);
     final mountedPhone = size.width > size.height && size.height < 540;
     final hasPlan = timer && c.timer?.items.isNotEmpty == true;
@@ -354,6 +354,7 @@ class _Home extends StatelessWidget {
                                     _Notice(c, storage: true),
                                   if (c.message != null) _Notice(c),
                                   switch (c.page) {
+                                    app.Page.welcome => _Welcome(c),
                                     app.Page.kiosks => _Discovery(c),
                                     app.Page.login => _Login(
                                       c,
@@ -425,7 +426,7 @@ class _Header extends StatelessWidget {
               icon: const Icon(Icons.close_rounded),
               onPressed: c.busy ? null : context.session.toggleDemo,
             )
-          else if (c.page == app.Page.kiosks)
+          else if (c.page == app.Page.kiosks || c.page == app.Page.welcome)
             const Padding(
               padding: EdgeInsets.fromLTRB(8, 10, 10, 10),
               child: TimerMark(size: 32),
@@ -512,7 +513,7 @@ class _Header extends StatelessWidget {
               ),
             ),
           ],
-          if (!focused)
+          if (!focused && c.page != app.Page.welcome)
             IconButton(
               tooltip: context.tr(timer ? 'Settings' : 'App preferences'),
               onPressed: c.busy

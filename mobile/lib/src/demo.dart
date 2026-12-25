@@ -57,6 +57,10 @@ class _DemoDevice implements DevicePlatform {
 
   @override
   Future<void> recover(List<SavedKiosk> kiosks) => save(kiosks);
+  @override
+  Future<Json?> loadAccount() async => const {};
+  @override
+  Future<void> saveAccount(Json account) async {}
 }
 
 class _DemoApi implements KioskApi {

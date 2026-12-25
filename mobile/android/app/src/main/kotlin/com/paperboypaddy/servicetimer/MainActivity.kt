@@ -36,6 +36,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val nsd by lazy { getSystemService(Context.NSD_SERVICE) as NsdManager }
     private val preferences by lazy { getSharedPreferences("secure_kiosks", Context.MODE_PRIVATE) }
     private val alias = "service_timer_sessions_v1"
+    private val accountAlias = "service_timer_account_v1"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -75,6 +76,11 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "load" -> result.success(load())
                     "save" -> { save(call.arguments as String); result.success(null) }
+                    "loadAccount" -> result.success(preferences.getString("account", null)?.let { decrypt(it, accountAlias) })
+                    "saveAccount" -> {
+                        check(preferences.edit().putString("account", encrypt(call.arguments as String, accountAlias)).commit()) { "Secure storage write failed" }
+                        result.success(null)
+                    }
                     "recover" -> { recover(call.arguments as String); result.success(null) }
                     else -> result.notImplemented()
                 }
@@ -101,6 +107,13 @@ class MainActivity : FlutterFragmentActivity() {
         return Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
 
+    private fun decrypt(value: String, keyAlias: String): String {
+        val bytes = Base64.decode(value, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(keyAlias, false), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        return cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8)
+    }
+
     private fun save(value: String) {
         val keyAlias = activeAlias()
         val encoded = encrypt(value, keyAlias)
@@ -124,13 +137,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun load(): String? {
         val legacy = getSharedPreferences("session", Context.MODE_PRIVATE)
-        val encoded = preferences.getString("data", null)
-        val decrypted = if (encoded != null) {
-            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(activeAlias(), false), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8)
-        } else null
+        val decrypted = preferences.getString("data", null)?.let { decrypt(it, activeAlias()) }
         val oldPreferences = legacy.all
         if (oldPreferences.isEmpty()) return decrypted
         // The Java preview keys pairings by the same SHA-256 certificate ID.

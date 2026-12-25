@@ -6,11 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'api.dart';
 import 'models.dart';
 import 'operator.dart';
+import 'pco_account.dart';
 import 'pco_sign_in.dart';
 import 'production.dart';
 import 'platform.dart';
 
-enum Page { kiosks, login, timer }
+enum Page { welcome, kiosks, login, timer }
 
 class PairPrompt {
   PairPrompt(this.kiosk, this.id, this.symbols, this.ttl)
@@ -29,14 +30,23 @@ class TimerController extends ChangeNotifier {
     this.device, {
     OperatorSettings? operatorSettings,
     PcoSignIn? pcoSignIn,
+    PcoAccount? pcoAccount,
     this.demoMode = false,
     this.rehearsalMode = false,
   }) : operatorSettings = operatorSettings ?? OperatorSettings(),
-       pcoSignIn = pcoSignIn ?? PcoSignIn() {
+       pcoSignIn = pcoSignIn ?? PcoSignIn(),
+       pcoAccount = pcoAccount ?? PcoAccount() {
     this.operatorSettings.addListener(_operatorChanged);
   }
   final OperatorSettings operatorSettings;
   final PcoSignIn pcoSignIn;
+  final PcoAccount pcoAccount;
+
+  /// The Planning Center person who uses this app, or null for local only.
+  PcoPerson? person;
+
+  /// Whether the open kiosk accepts Planning Center accounts from its church.
+  bool kioskPlanningCenter = false;
   bool setupHotspot = false;
   bool supportsPcoSignIn = false, pcoConnected = false, demoKiosk = false;
   final bool demoMode;
@@ -345,6 +355,19 @@ class TimerController extends ChangeNotifier {
       storageWarning = 'Secure storage could not be opened. Changes will be kept only for this session. Restart the app to retry.';
     }
     if (_disposed) return;
+    Json? account;
+    try {
+      account = demoMode ? const {} : await device.loadAccount();
+    } catch (_) {
+      // Unreadable counts as not chosen yet.
+    }
+    if (_disposed) return;
+    person = PcoPerson.fromJson(account);
+    // Someone who already has kiosks keeps working with kiosk accounts and can
+    // choose in the app preferences.
+    if (account == null && saved.isEmpty && !_storageReadFailed) {
+      page = Page.welcome;
+    }
     _discovery = device.discoveries.listen(
       (event) {
         if (event['error'] != null) {
@@ -371,9 +394,61 @@ class TimerController extends ChangeNotifier {
         final kiosk = await api.inspect(entry.address, entry.name);
         online[kiosk.id] = kiosk;
         await select(kiosk);
+      } else if (page == Page.welcome) {
+        notifyListeners();
       } else {
         await findKiosks();
       }
+    }
+  }
+
+  Future<void> _saveAccount() async {
+    try {
+      await device.saveAccount(person?.toJson() ?? const {});
+    } catch (_) {
+      storageWarning = 'Secure storage could not save changes. Sign-in and pairing are available for this session only until storage recovers.';
+    }
+  }
+
+  /// Signs the person in to this app. Kiosks still check for themselves.
+  Future<void> signInToApp() async {
+    if (demoMode) return;
+    var completed = false;
+    await _action(() async {
+      final stamp = _generation;
+      final result = await pcoAccount.signIn(pcoSignIn);
+      await _unlocked();
+      if (stamp != _generation || _disposed) return;
+      person = result;
+      await _saveAccount();
+      completed = true;
+    });
+    if (_disposed) return;
+    if (completed && page == Page.welcome) {
+      await findKiosks();
+    } else if (page == Page.kiosks) {
+      // The search stopped while the browser was in front.
+      await scan();
+    }
+  }
+
+  /// Uses kiosk accounts only. Signing out also ends what the Planning Center
+  /// account opened on this phone.
+  Future<void> continueLocal() async {
+    if (demoMode || busy || _disposed) return;
+    final open = saved[selected?.id]?.planningCenter == true;
+    person = null;
+    saved.updateAll(
+      (_, kiosk) => kiosk.planningCenter ? kiosk.withCookie(null) : kiosk,
+    );
+    notifyListeners();
+    await _saveAccount();
+    await _save();
+    if (_disposed) return;
+    if (page == Page.welcome || open && page != Page.kiosks) {
+      await findKiosks();
+    } else {
+      notifyListeners();
     }
   }
 
@@ -477,6 +552,7 @@ class TimerController extends ChangeNotifier {
     setupHotspot = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
+    kioskPlanningCenter = false;
     demoKiosk = false;
     busy = false;
     _polling = false;
@@ -596,7 +672,7 @@ class TimerController extends ChangeNotifier {
           online[kiosk.id] = candidates.first;
           notifyListeners();
           if (_reconnectId == kiosk.id && !busy) {
-            await select(online[kiosk.id]!);
+            await select(online[kiosk.id]!, automatic: true);
           }
         } catch (_) {
           if (stamp == _scanGeneration && page == Page.kiosks && !_disposed) {
@@ -668,6 +744,7 @@ class TimerController extends ChangeNotifier {
           name: kiosk.name,
           address: kiosk.address,
           cookie: saved[kiosk.id]?.cookie,
+          planningCenter: saved[kiosk.id]?.planningCenter ?? false,
         );
         await _save();
         if (stamp == _generation) await select(kiosk, scanned: scanned);
@@ -708,7 +785,12 @@ class TimerController extends ChangeNotifier {
     }
   }
 
-  Future<void> select(Kiosk kiosk, {bool scanned = false}) async {
+  /// [automatic] means nobody tapped, so the browser must stay closed.
+  Future<void> select(
+    Kiosk kiosk, {
+    bool scanned = false,
+    bool automatic = false,
+  }) async {
     if (busy || !_available || !saved.containsKey(kiosk.id)) return;
     if (scanned) _scannedId = kiosk.id;
     if (_scannedId != kiosk.id) _scannedId = null;
@@ -736,12 +818,13 @@ class TimerController extends ChangeNotifier {
     setupHotspot = false;
     supportsPcoSignIn = false;
     pcoConnected = false;
+    kioskPlanningCenter = false;
     demoKiosk = false;
     page = Page.login;
     setupRequired = false;
     timer = null;
     unawaited(device.stopDiscovery().catchError((_) {}));
-    var verified = false;
+    var verified = false, needsAccount = false;
     await _action(() async {
       Object? failure;
       Json? state;
@@ -780,8 +863,10 @@ class TimerController extends ChangeNotifier {
         name: entry.name,
         address: chosen.address,
         cookie: saved[kiosk.id]?.cookie,
+        planningCenter: saved[kiosk.id]?.planningCenter ?? false,
       );
       await _save();
+      kioskPlanningCenter = state['planningCenter'] == true;
       if (state['authenticated'] == true) {
         if (state['account'] is Map) {
           role = state['account']['role'] as String? ?? 'admin';
@@ -789,6 +874,7 @@ class TimerController extends ChangeNotifier {
         await _openTimer();
       } else {
         setupRequired = state['setupRequired'] == true;
+        needsAccount = !setupRequired;
         _reconnectId = null;
         _failedPolls = 0;
         _needsRevalidation = false;
@@ -799,7 +885,58 @@ class TimerController extends ChangeNotifier {
         !_disposed &&
         page == Page.login) {
       await findKiosks(reconnectId: _reconnectId, keepMessage: true);
+    } else if (needsAccount &&
+        !automatic &&
+        !_disposed &&
+        page == Page.login &&
+        selected?.id == kiosk.id) {
+      await signInToKiosk();
     }
+  }
+
+  bool get canUsePlanningCenterAccount =>
+      person != null && kioskPlanningCenter && !setupRequired && !demoMode;
+
+  /// Signs in to the open kiosk with a Planning Center account. The kiosk makes
+  /// the address and trades the code; the phone only checks both.
+  Future<void> signInToKiosk() async {
+    if (!canUsePlanningCenterAccount || page != Page.login) return;
+    await _action(() async {
+      final stamp = _generation;
+      final Json start;
+      try {
+        start = await _request('auth/planning-center/start', body: {});
+      } on ApiException catch (error) {
+        if (error.code != 'not_connected') rethrow;
+        // The sign-in screen explains why it asks for a kiosk account.
+        kioskPlanningCenter = false;
+        return;
+      }
+      final url = start['url'], binding = start['binding'];
+      if (url is! String || binding is! String) {
+        throw const ApiException(
+          502,
+          'The kiosk did not provide a sign-in URL.',
+        );
+      }
+      final callback = await pcoSignIn.authorize(
+        url,
+        scope: pcoIdentityScope,
+        proof: (binding: binding, kioskId: selected!.id),
+      );
+      await _unlocked();
+      if (stamp != _generation || _disposed) return;
+      final result = await _request(
+        'auth/planning-center/finish',
+        body: callback,
+      );
+      if (result['account'] case {'role': final String granted}) {
+        role = granted;
+      } else {
+        throw const ApiException(502, 'Invalid kiosk authentication response.');
+      }
+      await _openTimer();
+    });
   }
 
   Future<void> login(String username, String password) => _action(() async {
@@ -904,6 +1041,7 @@ class TimerController extends ChangeNotifier {
       if (result.cookie != null || path == 'auth/logout') {
         saved[kiosk.id] = saved[kiosk.id]!.withCookie(
           path == 'auth/logout' ? null : result.cookie,
+          planningCenter: path == 'auth/planning-center/finish',
         );
         await _save();
       }
@@ -1312,7 +1450,7 @@ class TimerController extends ChangeNotifier {
           'The kiosk did not provide a sign-in URL.',
         );
       }
-      final callback = await pcoSignIn.authorize(url);
+      final callback = await pcoSignIn.authorize(url, scope: pcoConnectScope);
       await _unlocked();
       if (stamp != _generation || _disposed || operatorSettings.locked) return;
       final result = await _request('pco/oauth/finish', body: callback);

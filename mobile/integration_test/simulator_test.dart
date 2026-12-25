@@ -50,6 +50,14 @@ void main() {
     }
     await tester.pumpWidget(ServiceTimerApp(controller: controller));
     await tester.pump();
+    await waitUntil(
+      tester,
+      () => controller.page == app.Page.welcome || controller.scanning,
+    );
+    if (controller.page == app.Page.welcome) {
+      await controller.continueLocal();
+      expect(await device.loadAccount(), isEmpty);
+    }
     await waitUntil(tester, () => controller.scanning);
     // Remove only the synthetic test identity if a previous run left it paired.
     if (controller.saved.containsKey(kiosk.id)) {

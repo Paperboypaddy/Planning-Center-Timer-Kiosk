@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
@@ -12,23 +14,43 @@ const pcoClientId =
 const pcoCallback = 'http://127.0.0.1:3001/api/pco/oauth/callback';
 const pcoCallbackScheme = 'com.paperboypaddy.servicetimer.oauth';
 
+/// Connecting a kiosk lets it read services. Signing in to a kiosk or to this
+/// app only says who the person is.
+const pcoConnectScope = 'openid services';
+const pcoIdentityScope = 'openid';
+
+/// SHA-256 as base64url text without padding, as PKCE uses it.
+String pcoChallenge(String text) => base64Url
+    .encode(sha256.convert(utf8.encode(text)).bytes)
+    .replaceAll('=', '');
+
 typedef OpenAuthenticationSession = Future<String> Function(Uri url);
 
-/// The phone only relays the authorization code to its authenticated TV.
-/// PKCE and token exchange belong to the TV, and the browser callback never
-/// contains a refresh token, verifier or client secret.
+/// Opens Planning Center in the browser and returns the one-time code. For a
+/// kiosk the phone only relays that code. PKCE and the token exchange belong to
+/// the kiosk, and the browser callback never contains a token or verifier.
 class PcoSignIn {
   PcoSignIn({OpenAuthenticationSession? openSession})
     : _openSession = openSession ?? _nativeSession;
 
   final OpenAuthenticationSession _openSession;
+  static final _token = RegExp(r'^[A-Za-z0-9_-]{43}$');
 
   static Future<String> _nativeSession(Uri url) => FlutterWebAuth2.authenticate(
     url: url.toString(),
     callbackUrlScheme: pcoCallbackScheme,
   );
 
-  Future<Json> authorize(String rawUrl) async {
+  /// Refuses any address that is not a Planning Center sign-in for exactly
+  /// [scope]. [proof] holds the `binding` that a kiosk sent with its address and
+  /// `kioskId`, the certificate this phone pinned for that kiosk. Together they
+  /// must produce the address's state. If not, another device is passing on the
+  /// sign-in of some other kiosk.
+  Future<Json> authorize(
+    String rawUrl, {
+    required String scope,
+    ({String binding, String kioskId})? proof,
+  }) async {
     final url = Uri.tryParse(rawUrl);
     if (url == null ||
         url.scheme != 'https' ||
@@ -40,31 +62,32 @@ class PcoSignIn {
       throw const ApiException(502, 'Invalid Planning Center sign-in URL.');
     }
     final params = url.queryParametersAll;
-    const expected = {
+    final expected = {
       'client_id': pcoClientId,
       'redirect_uri': pcoCallback,
       'response_type': 'code',
-      'scope': 'services',
+      'scope': scope,
       'code_challenge_method': 'S256',
     };
     if (expected.entries.any(
           (e) => params[e.key]?.length != 1 || params[e.key]!.single != e.value,
         ) ||
-        params.length != expected.length + 2 ||
-        params['state']?.length != 1 ||
-        params['code_challenge']?.length != 1) {
+        params.length != expected.length + 3 ||
+        ['state', 'nonce', 'code_challenge'].any(
+          (key) =>
+              params[key]?.length != 1 || !_token.hasMatch(params[key]!.single),
+        )) {
       throw const ApiException(
         502,
         'Invalid Planning Center sign-in parameters.',
       );
     }
     final state = params['state']!.single;
-    final challenge = params['code_challenge']!.single;
-    final tokenPattern = RegExp(r'^[A-Za-z0-9_-]{43}$');
-    if (!tokenPattern.hasMatch(state) || !tokenPattern.hasMatch(challenge)) {
+    if (proof != null &&
+        state != pcoChallenge('${proof.binding}.${proof.kioskId}')) {
       throw const ApiException(
         502,
-        'Invalid Planning Center sign-in parameters.',
+        'This sign-in belongs to another kiosk, so it was stopped. Scan the code on the kiosk screen and try again.',
       );
     }
 

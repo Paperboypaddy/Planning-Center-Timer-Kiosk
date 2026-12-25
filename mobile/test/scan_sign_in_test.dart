@@ -10,6 +10,7 @@ import 'package:servicetimer/src/api.dart';
 import 'package:servicetimer/src/controller.dart';
 import 'package:servicetimer/src/models.dart';
 import 'package:servicetimer/src/operator.dart';
+import 'package:servicetimer/src/pco_account.dart';
 import 'package:servicetimer/src/pco_sign_in.dart';
 
 import 'operator_test.dart' show FakeOperatorPlatform, TestDevice;
@@ -49,12 +50,17 @@ class FakeCamera extends MobileScannerPlatform {
 
 /// Stands in for the browser. The real URL checks have their own tests.
 class FakeSignIn extends PcoSignIn {
-  final List<String> urls = [];
+  final List<String> urls = [], scopes = [];
   bool cancel = false;
   Completer<void>? browser;
   @override
-  Future<Json> authorize(String rawUrl) async {
+  Future<Json> authorize(
+    String rawUrl, {
+    required String scope,
+    ({String binding, String kioskId})? proof,
+  }) async {
     urls.add(rawUrl);
+    scopes.add(scope);
     await browser?.future;
     if (cancel) {
       throw const ApiException(
@@ -74,10 +80,20 @@ class ScanApi implements KioskApi {
     this.needsSetup = false,
     this.hotspot = false,
     this.signedIn = true,
+    this.planningCenter = false,
   });
   final String role;
   final bool demo;
   bool connected, needsSetup, hotspot, signedIn;
+
+  /// The kiosk belongs to a church and accepts its Planning Center accounts.
+  bool planningCenter;
+
+  /// Error codes for the next Planning Center sign-in to this kiosk.
+  String? startError, finishError;
+
+  /// The certificate id that the kiosk names in its sign-in address.
+  late String signInId = kiosk.id;
   final List<String> paths = [];
   final kiosk = Kiosk(
     name: 'Hall',
@@ -114,6 +130,7 @@ class ScanApi implements KioskApi {
         return ApiResult({
           'authenticated': !needsSetup && signedIn,
           'setupRequired': needsSetup,
+          'planningCenter': planningCenter,
           if (needsSetup) 'setupTokenRequired': true,
           if (!needsSetup && signedIn) ...account,
         }, null);
@@ -121,6 +138,37 @@ class ScanApi implements KioskApi {
         needsSetup = false;
         signedIn = true;
         return ApiResult({'authenticated': true, ...account}, 'session');
+      case 'auth/planning-center/start':
+        if (startError case final code?) {
+          throw ApiException(409, 'Synthetic refusal', code: code);
+        }
+        final binding = 'd' * 43;
+        return ApiResult({
+          'binding': binding,
+          'url': Uri.https('api.planningcenteronline.com', '/oauth/authorize', {
+            'client_id': pcoClientId,
+            'redirect_uri': pcoCallback,
+            'response_type': 'code',
+            'scope': pcoIdentityScope,
+            'state': pcoChallenge('$binding.$signInId'),
+            'nonce': 'c' * 43,
+            'code_challenge': 'b' * 43,
+            'code_challenge_method': 'S256',
+          }).toString(),
+        }, null);
+      case 'auth/planning-center/finish':
+        if (finishError case final code?) {
+          throw ApiException(
+            403,
+            'This kiosk belongs to another church. Use a Planning Center account from that church, or a kiosk account.',
+            code: code,
+          );
+        }
+        signedIn = true;
+        return ApiResult({'authenticated': true, ...account}, 'pc-session');
+      case 'auth/logout':
+        signedIn = false;
+        return const ApiResult({'ok': true}, null);
       case 'pairing/start':
         return ApiResult({
           'id': 'pair',
@@ -151,6 +199,7 @@ class ScanApi implements KioskApi {
         hotspot = false;
         return const ApiResult({'accepted': true}, null);
       case 'timer':
+        if (!signedIn) throw const ApiException(401, 'Sign in again.');
         return ApiResult({
           'revision': 'r0',
           'index': -1,
@@ -166,14 +215,22 @@ class ScanApi implements KioskApi {
 }
 
 class Phone {
-  Phone(this.tester, this.api, {bool paired = true})
-    : device = TestDevice(api.kiosk) {
+  Phone(
+    this.tester,
+    this.api, {
+    bool paired = true,
+    Json? account = const {},
+    PcoSignIn? browser,
+    PcoAccount? pcoAccount,
+  }) : device = TestDevice(api.kiosk) {
     if (!paired) device.records = [];
+    device.account = account;
     controller = TimerController(
       api,
       device,
       operatorSettings: settings,
-      pcoSignIn: signIn,
+      pcoSignIn: browser ?? signIn,
+      pcoAccount: pcoAccount,
     );
     MobileScannerPlatform.instance = camera;
   }
@@ -247,6 +304,7 @@ void main() {
       expect(phone.signIn.urls, isEmpty);
       await phone.submitAccount('Create account');
       expect(phone.signIn.urls, ['https://sign-in.invalid']);
+      expect(phone.signIn.scopes, [pcoConnectScope]);
       expect(phone.controller.pcoConnected, isTrue);
       expect(find.text('Import from Planning Center'), findsOneWidget);
     },

@@ -23,6 +23,7 @@ private final class DeviceBridge: NSObject, FlutterStreamHandler, NetServiceBrow
   private let service = "com.paperboypaddy.servicetimer.sessions"
   private let account = "kiosks-v1"
   private let backupAccount = "kiosks-unreadable-backup-v1"
+  private let personAccount = "person-v1"
 
   func register(_ messenger: FlutterBinaryMessenger) {
     FlutterEventChannel(name: "servicetimer/discovery", binaryMessenger: messenger).setStreamHandler(self)
@@ -49,10 +50,11 @@ private final class DeviceBridge: NSObject, FlutterStreamHandler, NetServiceBrow
       case "startDiscovery": self.startDiscovery(); result(nil)
       case "stopDiscovery": self.stopDiscovery(); result(nil)
       case "keepAwake": UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false; result(nil)
-      case "load": self.load(result)
-      case "save":
+      case "load": self.load(self.account, result)
+      case "loadAccount": self.load(self.personAccount, result)
+      case "save", "saveAccount":
         guard let value = call.arguments as? String else { result(FlutterError(code: "device", message: "Invalid storage value", details: nil)); return }
-        self.save(value, result)
+        self.save(value, to: call.method == "save" ? self.account : self.personAccount, result)
       case "recover":
         guard let value = call.arguments as? String else { result(FlutterError(code: "device", message: "Invalid storage value", details: nil)); return }
         self.recover(value, result)
@@ -61,26 +63,23 @@ private final class DeviceBridge: NSObject, FlutterStreamHandler, NetServiceBrow
     }
   }
 
-  private var query: [String: Any] { itemQuery(account) }
   private func itemQuery(_ name: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name] }
   private func initializeStorage(_ result: FlutterResult) -> Bool {
     let marker = "service_timer_install_initialized"
     if UserDefaults.standard.bool(forKey: marker) { return true }
     // The Keychain can outlive an uninstall. A fresh install starts unpaired.
-    let status = SecItemDelete(query as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else {
-      result(FlutterError(code: "storage", message: "Keychain initialization failed", details: status)); return false
-    }
-    let backupStatus = SecItemDelete(itemQuery(backupAccount) as CFDictionary)
-    guard backupStatus == errSecSuccess || backupStatus == errSecItemNotFound else {
-      result(FlutterError(code: "storage", message: "Keychain initialization failed", details: backupStatus)); return false
+    for name in [account, backupAccount, personAccount] {
+      let status = SecItemDelete(itemQuery(name) as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        result(FlutterError(code: "storage", message: "Keychain initialization failed", details: status)); return false
+      }
     }
     UserDefaults.standard.set(true, forKey: marker)
     return true
   }
-  private func load(_ result: FlutterResult) {
+  private func load(_ name: String, _ result: FlutterResult) {
     guard initializeStorage(result) else { return }
-    var request = query
+    var request = itemQuery(name)
     request[kSecReturnData as String] = true
     request[kSecMatchLimit as String] = kSecMatchLimitOne
     var item: CFTypeRef?
@@ -100,15 +99,15 @@ private final class DeviceBridge: NSObject, FlutterStreamHandler, NetServiceBrow
     }
     return status
   }
-  private func save(_ value: String, _ result: FlutterResult) {
+  private func save(_ value: String, to name: String, _ result: FlutterResult) {
     guard initializeStorage(result) else { return }
-    let status = writeData(Data(value.utf8), to: account)
+    let status = writeData(Data(value.utf8), to: name)
     if status == errSecSuccess { result(nil) }
     else { result(FlutterError(code: "storage", message: "Keychain write failed", details: status)) }
   }
   private func recover(_ value: String, _ result: FlutterResult) {
     guard initializeStorage(result) else { return }
-    var request = query
+    var request = itemQuery(account)
     request[kSecReturnData as String] = true
     request[kSecMatchLimit as String] = kSecMatchLimitOne
     var item: CFTypeRef?
@@ -119,7 +118,7 @@ private final class DeviceBridge: NSObject, FlutterStreamHandler, NetServiceBrow
     } else if status != errSecItemNotFound {
       result(FlutterError(code: "storage", message: "Keychain read failed", details: status)); return
     }
-    save(value, result)
+    save(value, to: account, result)
   }
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? { sink = events; return nil }

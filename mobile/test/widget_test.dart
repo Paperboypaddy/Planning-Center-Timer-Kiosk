@@ -11,6 +11,12 @@ import 'package:servicetimer/src/models.dart';
 import 'package:servicetimer/src/platform.dart';
 
 class FakeDevice implements DevicePlatform {
+  /// Local only, as chosen earlier. Null is a first launch.
+  Json? account = {};
+  @override
+  Future<Json?> loadAccount() async => account;
+  @override
+  Future<void> saveAccount(Json value) async => account = value;
   final events = StreamController<Json>.broadcast();
   List<SavedKiosk> stored = [];
   Object? readError;

@@ -31,7 +31,7 @@ abstract interface class KioskApi {
 }
 
 class HttpsKioskApi implements KioskApi {
-  static final _routes = RegExp(r'^[a-z]+(?:/[a-z]+)*$');
+  static final _routes = RegExp(r'^[a-z]+(?:[/-][a-z]+)*$');
   static bool _valid(X509Certificate cert) {
     final now = DateTime.now();
     return !now.isBefore(cert.startValidity) && !now.isAfter(cert.endValidity);

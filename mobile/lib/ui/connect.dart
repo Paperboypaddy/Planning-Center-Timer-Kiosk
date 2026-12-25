@@ -1,5 +1,58 @@
 part of '../main.dart';
 
+/// Asked once, before the app looks for kiosks.
+class _Welcome extends StatelessWidget {
+  const _Welcome(this.c);
+  final app.TimerController c;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const _Spotlight(),
+      const SizedBox(height: 16),
+      _Heading(
+        context.tr('Welcome to Service Timer'),
+        detail: context.tr('Choose how you sign in to your kiosks.'),
+      ),
+      const SizedBox(height: 28),
+      FilledButton.icon(
+        onPressed: c.busy ? null : c.signInToApp,
+        icon: const Icon(Icons.login_rounded),
+        label: Text(context.tr('Sign in with Planning Center')),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        context.tr(
+          'Control the kiosks that belong to your church with your own account.',
+        ),
+        style: _type(14, color: context.muted),
+      ),
+      const SizedBox(height: 24),
+      OutlinedButton(
+        onPressed: c.busy ? null : c.continueLocal,
+        child: Text(context.tr('Continue local only')),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        context.tr(
+          'You need the username and password of each kiosk that you control.',
+        ),
+        style: _type(14, color: context.muted),
+      ),
+      const SizedBox(height: 24),
+      Text(
+        context.tr('You can change this later in the app preferences.'),
+        style: _type(14, color: context.muted),
+      ),
+      TextButton.icon(
+        onPressed: c.busy ? null : context.session.toggleDemo,
+        icon: const Icon(Icons.play_circle_outline_rounded),
+        label: Text(context.tr('Try the demo')),
+      ),
+    ],
+  );
+}
+
 class _Discovery extends StatelessWidget {
   const _Discovery(this.c);
   final app.TimerController c;
@@ -551,6 +604,7 @@ class _LoginState extends State<_Login> {
   @override
   Widget build(BuildContext context) {
     final setup = widget.c.setupRequired;
+    final planningCenter = widget.c.canUsePlanningCenterAccount;
     if (widget.c.demoMode) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -592,10 +646,27 @@ class _LoginState extends State<_Login> {
                     'Set a username and password to manage this kiosk.',
                   )
                 : context.tr(
-                    'Use the account for this kiosk, separate from your Planning Center account.',
+                    planningCenter
+                        ? 'Use a Planning Center account from the church that this kiosk belongs to.'
+                        : widget.c.person != null
+                        ? 'An administrator must connect this kiosk to Planning Center first. Use a kiosk account for now.'
+                        : 'Use the account for this kiosk, separate from your Planning Center account.',
                   ),
           ),
           const SizedBox(height: 28),
+          if (planningCenter) ...[
+            FilledButton.icon(
+              onPressed: widget.c.busy ? null : widget.c.signInToKiosk,
+              icon: const Icon(Icons.login_rounded),
+              label: Text(context.tr('Continue with Planning Center')),
+            ),
+            const SizedBox(height: 28),
+            Text(
+              context.tr('Or use a kiosk account'),
+              style: _type(17, weight: FontWeight.w600),
+            ),
+            const SizedBox(height: 14),
+          ],
           TextField(
             controller: username,
             autofillHints: const [AutofillHints.username],

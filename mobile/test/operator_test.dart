@@ -107,6 +107,12 @@ class TestApi implements KioskApi {
 }
 
 class TestDevice implements DevicePlatform {
+  /// Local only, as chosen earlier. Null is a first launch.
+  Json? account = {};
+  @override
+  Future<Json?> loadAccount() async => account;
+  @override
+  Future<void> saveAccount(Json value) async => account = value;
   TestDevice(Kiosk kiosk)
     : records = [
         SavedKiosk(

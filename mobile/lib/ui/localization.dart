@@ -206,6 +206,43 @@ const _korean = <String, String>{
   'You can keep controlling the loaded timer. Sign in again to import or load another plan.':
       '불러온 타이머를 계속 조작할 수 있습니다. 다른 순서를 가져오거나 불러오려면 다시 로그인하세요.',
   'Sign in to Planning Center': 'Planning Center에 로그인',
+  'Welcome to Service Timer': 'Service Timer에 오신 것을 환영합니다',
+  'Choose how you sign in to your kiosks.': '키오스크에 로그인할 방법을 선택하세요.',
+  'Sign in with Planning Center': 'Planning Center로 로그인',
+  'Control the kiosks that belong to your church with your own account.':
+      '내 계정으로 우리 교회의 키오스크를 제어합니다.',
+  'Continue local only': '로컬 전용으로 계속',
+  'You need the username and password of each kiosk that you control.':
+      '제어할 키오스크마다 사용자 이름과 비밀번호가 필요합니다.',
+  'You can change this later in the app preferences.':
+      '나중에 앱 환경설정에서 바꿀 수 있습니다.',
+  'Use a Planning Center account from the church that this kiosk belongs to.':
+      '이 키오스크가 속한 교회의 Planning Center 계정을 사용하세요.',
+  'An administrator must connect this kiosk to Planning Center first. Use a kiosk account for now.':
+      '먼저 관리자가 이 키오스크를 Planning Center에 연결해야 합니다. 지금은 키오스크 계정을 사용하세요.',
+  'Continue with Planning Center': 'Planning Center로 계속',
+  'Or use a kiosk account': '또는 키오스크 계정 사용',
+  'Account': '계정',
+  'Local only': '로컬 전용',
+  'Each kiosk asks for its own username and password.':
+      '키오스크마다 사용자 이름과 비밀번호를 입력합니다.',
+  'Signed in with Planning Center': 'Planning Center로 로그인됨',
+  'Sign out and use local only': '로그아웃하고 로컬 전용으로 사용',
+  'Sign out of Planning Center?': 'Planning Center에서 로그아웃할까요?',
+  'Kiosks that you opened with this account will ask you to sign in again.':
+      '이 계정으로 연 키오스크에는 다시 로그인해야 합니다.',
+  'This kiosk belongs to another church. Use a Planning Center account from that church, or a kiosk account.':
+      '다른 교회에 속한 키오스크입니다. 해당 교회의 Planning Center 계정이나 키오스크 계정을 사용하세요.',
+  'This kiosk belongs to another church. Disconnect Planning Center first to change it.':
+      '다른 교회에 속한 키오스크입니다. 변경하려면 먼저 Planning Center 연결을 해제하세요.',
+  'This sign-in belongs to another kiosk, so it was stopped. Scan the code on the kiosk screen and try again.':
+      '다른 키오스크의 로그인이어서 중단했습니다. 키오스크 화면의 코드를 스캔한 후 다시 시도하세요.',
+  'Planning Center did not say who signed in. Try again.':
+      'Planning Center에서 로그인한 사용자를 확인하지 못했습니다. 다시 시도하세요.',
+  'Planning Center could not complete the sign-in. Check your internet connection and try again.':
+      'Planning Center 로그인을 완료하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
+  'This Planning Center sign-in has expired or is invalid. Start again.':
+      'Planning Center 로그인이 만료되었거나 올바르지 않습니다. 다시 시작하세요.',
   'Planning Center sign-in was canceled. Sign in when you are ready.':
       'Planning Center 로그인이 취소되었습니다. 준비되면 다시 로그인하세요.',
   'Planning Center sign-in was not completed. Try again.':
