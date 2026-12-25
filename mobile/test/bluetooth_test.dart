@@ -57,7 +57,11 @@ class Radio extends BluetoothPlatform {
         final socket = await Socket.connect('127.0.0.1', port);
         sockets.add(socket);
         unawaited(socket.done.then<void>((_) {}, onError: (_) {}));
-        opening?.call();
+        if (opening != null) {
+          opening!();
+          // The phone gets each message by itself, in order.
+          await Future<void>.delayed(Duration.zero);
+        }
         socket.listen(
           (bytes) => bluetoothFrames(bytes, limit).forEach(notify),
           onDone: () {
