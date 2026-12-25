@@ -74,6 +74,13 @@ class SavedKiosk {
     'cookie': cookie,
     if (planningCenter) 'planningCenter': true,
   };
+  SavedKiosk at(Uri address) => SavedKiosk(
+    id: id,
+    name: name,
+    address: address,
+    cookie: cookie,
+    planningCenter: planningCenter,
+  );
   SavedKiosk withCookie(String? value, {bool planningCenter = false}) =>
       SavedKiosk(
         id: id,

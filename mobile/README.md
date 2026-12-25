@@ -23,11 +23,26 @@ Use the signed Play testing release on devices. Because its application ID match
 ## Test on the local network
 
 1. Start a kiosk on the same network. It answers on port 8443 and announces itself as `_servicetimer._tcp`. On iOS grant Local Network permission when prompted.
-2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR** and create the administrator. Planning Center sign-in then opens by itself, followed by choosing a service. A Pi with setup hotspot enabled may first need [Wi-Fi handover](../docs/SETUP.md).
+2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR** and create the administrator. Planning Center sign-in then opens by itself, followed by choosing a service. A Linux kiosk without a network gets its Wi-Fi first; see [below](#give-a-kiosk-its-wi-fi).
 3. For a configured kiosk choose a discovered device or enter its HTTPS address. Compare the five pairing symbols with the TV and sign in.
 4. Choose or import a Planning Center service. Confirm loading. Verify start/pause, reset, back/next, arbitrary item selection, ±1 minute, schedule following, display preferences, idle and TV identification.
 5. Test loss of Wi-Fi, background/resume, multiple phones, a changed kiosk IP and certificate replacement. Confirm that playback stays on the kiosk and a changed leaf requires a new pairing.
 6. Repeat on a real Android phone and iPhone; simulator LAN and multicast behavior can differ from physical devices.
+
+## Give a kiosk its Wi-Fi
+
+A computer that is only a kiosk offers this when it has no network. The rules and the messages are in [Getting a kiosk onto a network](../docs/NETWORK-SETUP.md).
+
+- **With a screen:** tap **Scan kiosk QR**. The app connects over Bluetooth, shows the networks that the kiosk sees and asks for the password. It then continues with the administrator, Planning Center and a service. A kiosk that already has an administrator needs no password for this.
+- **Without Bluetooth:** the kiosk opens its own setup Wi-Fi. Join it with the phone's camera, then scan the second code in the app. The setup Wi-Fi closes when the kiosk joins the chosen network, so the phone has to join that network too. The app then finds the kiosk by itself. If the kiosk could not join, its setup Wi-Fi returns and the app shows why.
+- **Without a screen:** tap **Set up a kiosk without a screen** next to the kiosk. A new kiosk accepts this for 15 minutes after it starts. For a kiosk with an administrator, the app asks for that account first, and only on a phone that has used the kiosk before.
+- **A paired kiosk that does not answer:** tap it in the list to scan its code or to find it nearby.
+
+`BluetoothBridge.swift` and `BluetoothBridge.kt` carry bytes to and from the kiosk and decide nothing. `lib/src/bluetooth.dart` opens a listener on `127.0.0.1` and passes its bytes through, so the ordinary pinned TLS client in `api.dart` does the rest. That address is never saved. `lib/src/network_setup.dart` has the flow. When the phone can reach the kiosk on its network, the app closes Bluetooth.
+
+The phone asks for Bluetooth permission at the first use. Android 11 and older ask for the location instead, because they allow no Bluetooth search without it. The app never reads the location. Bluetooth hardware is optional. The app does not log or save Wi-Fi passwords or the tokens in a code.
+
+The tests cover the bridge with a fake radio and real TLS, and every step with fake kiosks. The two native bridges can only be compiled on a runner. Test them with a phone and a Linux kiosk before a release.
 
 ## Architecture
 

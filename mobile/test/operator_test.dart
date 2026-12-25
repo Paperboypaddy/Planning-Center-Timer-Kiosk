@@ -61,6 +61,7 @@ class TestApi implements KioskApi {
     String path, {
     Json? body,
     String? cookie,
+    String? networkToken,
   }) async {
     if (offline) throw StateError('Synthetic offline');
     if (path == 'auth/status') {

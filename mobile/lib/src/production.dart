@@ -28,10 +28,22 @@ class KioskOverview {
 }
 
 class PairingLocator {
-  const PairingLocator(this.id, this.addresses, {this.setupToken});
+  const PairingLocator(
+    this.id,
+    this.addresses, {
+    this.setupToken,
+    this.networkToken,
+    this.bluetooth = false,
+  });
   final String id;
   final List<Uri> addresses;
   final String? setupToken;
+
+  /// Lets its holder choose the kiosk's network, and nothing else.
+  final String? networkToken;
+
+  /// The kiosk also answers over Bluetooth, perhaps only there.
+  final bool bluetooth;
   factory PairingLocator.parse(String value) {
     if (value.length > 2048) {
       throw const FormatException('Invalid kiosk QR code.');
@@ -46,27 +58,90 @@ class PairingLocator {
       throw const FormatException('Invalid kiosk QR code.');
     }
     final fields = uri.queryParametersAll;
-    if (fields['id']?.length != 1 || (fields['setupToken']?.length ?? 0) > 1) {
-      throw const FormatException('Invalid kiosk QR code.');
+    String? token(String name) {
+      final values = fields[name];
+      if (values == null) return null;
+      if (values.length != 1 ||
+          !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(values.single)) {
+        throw const FormatException('Invalid kiosk setup code.');
+      }
+      return values.single;
     }
-    final token = uri.queryParameters['setupToken'];
-    if (token != null && !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(token)) {
-      throw const FormatException('Invalid kiosk setup code.');
+
+    if (fields['id']?.length != 1) {
+      throw const FormatException('Invalid kiosk QR code.');
     }
     final fingerprint = uri.queryParameters['id'];
     if (fingerprint == null || base64Decode(fingerprint).length != 32) {
       throw const FormatException('Invalid kiosk identity in QR code.');
     }
-    final addresses = uri.queryParametersAll['address'] ?? const [];
-    if (addresses.isEmpty || addresses.length > 5) {
+    final bluetooth = uri.queryParameters['bluetooth'] == '1';
+    final addresses = fields['address'] ?? const [];
+    if (addresses.isEmpty && !bluetooth || addresses.length > 5) {
       throw const FormatException('Invalid kiosk addresses in QR code.');
     }
     return PairingLocator(
       fingerprint,
       List.unmodifiable(addresses.map(kioskAddress).toSet()),
-      setupToken: token,
+      setupToken: token('setupToken'),
+      networkToken: token('networkToken'),
+      bluetooth: bluetooth,
     );
   }
+}
+
+/// What a kiosk says about its network.
+class KioskNetwork {
+  KioskNetwork(Json data)
+    : online = data['online'] == true,
+      mode = data['mode'] as String?,
+      ssid = data['ssid'] as String?,
+      error = data['error'] as String?,
+      networks = _networks(data['networks']),
+      addresses = _addresses(data['addresses']);
+  final bool online;
+  final String? mode, ssid, error;
+  final List<WifiNetwork> networks;
+  final List<Uri> addresses;
+
+  /// Each name once, strongest first.
+  static List<WifiNetwork> _networks(Object? value) {
+    final found = <String, WifiNetwork>{};
+    for (final entry in jsonList(value)) {
+      final network = WifiNetwork(
+        entry['ssid'] as String? ?? '',
+        (entry['signal'] as num?)?.toInt() ?? 0,
+        entry['secured'] != false,
+      );
+      final known = found[network.ssid];
+      if (network.ssid.isEmpty || (known?.signal ?? -1) >= network.signal) {
+        continue;
+      }
+      found[network.ssid] = network;
+    }
+    return found.values.toList()..sort((a, b) => b.signal - a.signal);
+  }
+
+  static List<Uri> _addresses(Object? value) {
+    final found = <Uri>{};
+    for (final entry in value is List ? value.take(5) : const []) {
+      try {
+        found.add(kioskAddress(entry as String));
+      } catch (_) {
+        // The others may still work.
+      }
+    }
+    return found.toList();
+  }
+}
+
+class WifiNetwork {
+  const WifiNetwork(this.ssid, this.signal, this.secured);
+  final String ssid;
+
+  /// From 0 to 100.
+  final int signal;
+  final bool secured;
 }
 
 class KioskLabel {

@@ -330,6 +330,7 @@ class _DemoApi implements KioskApi {
     String path, {
     Json? body,
     String? cookie,
+    String? networkToken,
   }) async {
     if (target.id != kiosk.id) {
       throw const ApiException(404, 'Demo kiosk unavailable.');

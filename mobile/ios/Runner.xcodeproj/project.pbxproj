@@ -21,6 +21,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A2B897150F15FFCD4CABCD56 /* ProductionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DC5F6F7FBC0B51C16BC6FBD /* ProductionBridge.swift */; };
+		A2B897150F15FFCD4CABCD57 /* BluetoothBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DC5F6F7FBC0B51C16BC6FBE /* BluetoothBridge.swift */; };
 		A87A2B1B5789CD1104A167B9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 09957607D73027733CB274CA /* Assets.xcassets */; };
 		A9C3CA6098747466A6AAB99D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8A7516A439E9C410D3C8B70B /* PrivacyInfo.xcprivacy */; };
 		AA39D67AFDA8D2DB50376009 /* ServiceTimerWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = FEEC525CE1B46F77923032B0 /* ServiceTimerWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -97,6 +98,7 @@
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		1DC5F6F7FBC0B51C16BC6FBD /* ProductionBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductionBridge.swift; sourceTree = "<group>"; };
+		1DC5F6F7FBC0B51C16BC6FBE /* BluetoothBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BluetoothBridge.swift; sourceTree = "<group>"; };
 		1E56D3CDE6EA0F32E801EC2A /* ServiceTimerWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ServiceTimerWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		21F4AE7EEB063928CE78FE65 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/WatchOS.platform/Developer/SDKs/WatchOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		2E63DE2A438CB994FC7E2ACD /* Runner.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
@@ -243,6 +245,7 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				2E63DE2A438CB994FC7E2ACD /* Runner.entitlements */,
 				1DC5F6F7FBC0B51C16BC6FBD /* ProductionBridge.swift */,
+				1DC5F6F7FBC0B51C16BC6FBE /* BluetoothBridge.swift */,
 				96495EB7AF804582E03BC8BF /* ServiceTimerActivityAttributes.swift */,
 				8A7516A439E9C410D3C8B70B /* PrivacyInfo.xcprivacy */,
 			);
@@ -497,6 +500,7 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				A2B897150F15FFCD4CABCD56 /* ProductionBridge.swift in Sources */,
+				A2B897150F15FFCD4CABCD57 /* BluetoothBridge.swift in Sources */,
 				3CE4212B140A53FECE7C5639 /* ServiceTimerActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

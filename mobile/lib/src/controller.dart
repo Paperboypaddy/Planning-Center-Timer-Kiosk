@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'bluetooth.dart';
 import 'models.dart';
 import 'operator.dart';
 import 'pco_account.dart';
@@ -11,7 +12,9 @@ import 'pco_sign_in.dart';
 import 'production.dart';
 import 'platform.dart';
 
-enum Page { welcome, kiosks, login, timer }
+part 'network_setup.dart';
+
+enum Page { welcome, kiosks, nearby, network, login, timer }
 
 class PairPrompt {
   PairPrompt(this.kiosk, this.id, this.symbols, this.ttl)
@@ -31,16 +34,33 @@ class TimerController extends ChangeNotifier {
     OperatorSettings? operatorSettings,
     PcoSignIn? pcoSignIn,
     PcoAccount? pcoAccount,
+    BluetoothPlatform? bluetooth,
     this.demoMode = false,
     this.rehearsalMode = false,
   }) : operatorSettings = operatorSettings ?? OperatorSettings(),
        pcoSignIn = pcoSignIn ?? PcoSignIn(),
-       pcoAccount = pcoAccount ?? PcoAccount() {
+       pcoAccount = pcoAccount ?? PcoAccount(),
+       bluetooth = bluetooth ?? BluetoothPlatform() {
     this.operatorSettings.addListener(_operatorChanged);
   }
   final OperatorSettings operatorSettings;
   final PcoSignIn pcoSignIn;
   final PcoAccount pcoAccount;
+  final BluetoothPlatform bluetooth;
+
+  /// Kiosks next to this phone that offer setup, by name.
+  List<NearbyKiosk> nearby = [];
+
+  /// What the kiosk on the network page last said about its network.
+  KioskNetwork? network;
+  NetworkStep networkStep = NetworkStep.choose;
+  String? joining;
+  BluetoothLink? _link;
+  StreamSubscription<Json>? _nearbyEvents;
+  String? _networkToken;
+  PairingLocator? _scanned;
+  bool _claiming = false, _networkAfterLogin = false, _resumeLink = false;
+  Stopwatch _handover = Stopwatch();
 
   /// The Planning Center person who uses this app, or null for local only.
   PcoPerson? person;
@@ -375,7 +395,7 @@ class TimerController extends ChangeNotifier {
           _notice(
             'Local discovery is unavailable. You can enter an address manually.',
           );
-        } else if (page == Page.kiosks && _available) {
+        } else if (_searching && _available) {
           _discoveryAvailable = true;
           try {
             _enqueue(
@@ -502,16 +522,24 @@ class TimerController extends ChangeNotifier {
       _poll?.cancel();
       _rescan?.cancel();
       _scanTimeout?.cancel();
+      // The question for permission also puts the app in the background.
+      if (page == Page.nearby && !busy) _stopNearby();
       await device.stopDiscovery().catchError((_) {});
       await device.keepAwake(false).catchError((_) {});
       return;
     }
     if (_disposed || operatorSettings.locked) return;
-    if (page == Page.kiosks && !busy) {
+    // A request may be on its way through the link. Then it waits for the end.
+    _resumeLink = busy;
+    if (!busy) await _link?.resume();
+    if (_searching && !busy) {
       await scan();
     }
+    if (page == Page.nearby && !busy) await findNearby();
     if (page == Page.timer) {
       await device.keepAwake(true).catchError((_) {});
+      // The person may have joined the kiosk's network in the meantime.
+      if (_link != null && !busy) await _action(_preferNetwork);
       _schedulePoll(Duration.zero);
     }
   }
@@ -541,6 +569,7 @@ class TimerController extends ChangeNotifier {
     unawaited(device.keepAwake(false).catchError((_) {}));
     page = Page.kiosks;
     selected = null;
+    _endNetworkSetup();
     _setupToken = null;
     // Leaving on purpose ends the scan. A failed connection or a Wi-Fi
     // handover returns here too, and the same kiosk can still continue.
@@ -564,8 +593,14 @@ class TimerController extends ChangeNotifier {
     }
   }
 
+  /// Whether kiosks on the network are being looked for: to choose one, or to
+  /// meet the one that just changed networks.
+  bool get _searching =>
+      page == Page.kiosks ||
+      page == Page.network && networkStep == NetworkStep.handover;
+
   Future<void> scan() async {
-    if (!_available || page != Page.kiosks || busy) return;
+    if (!_available || !_searching || busy) return;
     final stamp = ++_scanGeneration;
     _queue.clear();
     _seen.clear();
@@ -573,7 +608,7 @@ class TimerController extends ChangeNotifier {
     scanning = true;
     notifyListeners();
     await device.stopDiscovery().catchError((_) {});
-    if (stamp != _scanGeneration || _disposed || page != Page.kiosks) return;
+    if (stamp != _scanGeneration || _disposed || !_searching) return;
     try {
       await device.startDiscovery();
       _discoveryAvailable = true;
@@ -587,13 +622,16 @@ class TimerController extends ChangeNotifier {
     for (final entry in _manualAddresses.entries) {
       _enqueue(entry.key, entry.value);
     }
+    final moving = page == Page.network ? selected : null;
+    if (moving != null) _enqueue(moving.address, moving.name);
     _rescan?.cancel();
-    _rescan = Timer(Duration(seconds: _reconnectId == null ? 30 : 4), () {
-      if (page == Page.kiosks) unawaited(scan());
+    final soon = _reconnectId != null || moving != null;
+    _rescan = Timer(Duration(seconds: soon ? 4 : 30), () {
+      if (_searching) unawaited(scan());
     });
     _scanTimeout?.cancel();
     _scanTimeout = Timer(const Duration(seconds: 6), () {
-      if (stamp == _scanGeneration && page == Page.kiosks && !_disposed) {
+      if (stamp == _scanGeneration && _searching && !_disposed) {
         online.removeWhere((id, _) => !_candidates.containsKey(id));
         scanning = false;
         notifyListeners();
@@ -637,17 +675,14 @@ class TimerController extends ChangeNotifier {
   }
 
   void _runProbes() {
-    while (_probes < 3 &&
-        _queue.isNotEmpty &&
-        page == Page.kiosks &&
-        _available) {
+    while (_probes < 3 && _queue.isNotEmpty && _searching && _available) {
       final (address, name, manual) = _queue.removeFirst();
       final stamp = _scanGeneration;
       _probes++;
       unawaited(() async {
         try {
           final kiosk = await api.inspect(address, name);
-          if (_disposed || stamp != _scanGeneration || page != Page.kiosks) {
+          if (_disposed || stamp != _scanGeneration || !_searching) {
             return;
           }
           if (!_candidates.containsKey(kiosk.id) &&
@@ -673,6 +708,10 @@ class TimerController extends ChangeNotifier {
           notifyListeners();
           if (_reconnectId == kiosk.id && !busy) {
             await select(online[kiosk.id]!, automatic: true);
+          } else if (page == Page.network &&
+              selected?.id == kiosk.id &&
+              !busy) {
+            await _afterHandover(kiosk);
           }
         } catch (_) {
           if (stamp == _scanGeneration && page == Page.kiosks && !_disposed) {
@@ -742,7 +781,7 @@ class TimerController extends ChangeNotifier {
         saved[kiosk.id] = SavedKiosk(
           id: kiosk.id,
           name: kiosk.name,
-          address: kiosk.address,
+          address: _lasting(kiosk),
           cookie: saved[kiosk.id]?.cookie,
           planningCenter: saved[kiosk.id]?.planningCenter ?? false,
         );
@@ -861,7 +900,7 @@ class TimerController extends ChangeNotifier {
       saved[kiosk.id] = SavedKiosk(
         id: kiosk.id,
         name: entry.name,
-        address: chosen.address,
+        address: _lasting(chosen),
         cookie: saved[kiosk.id]?.cookie,
         planningCenter: saved[kiosk.id]?.planningCenter ?? false,
       );
@@ -943,7 +982,7 @@ class TimerController extends ChangeNotifier {
     final token = _setupToken;
     final kiosk = selected;
     final Json response;
-    if (setupRequired && token != null && kiosk != null) {
+    if (setupRequired && kiosk != null && (token != null || _claiming)) {
       final stamp = _generation;
       final result = await api.request(
         kiosk,
@@ -951,7 +990,7 @@ class TimerController extends ChangeNotifier {
         body: {
           'username': username.trim(),
           'password': password,
-          'setupToken': token,
+          'setupToken': ?token,
         },
       );
       if (stamp != _generation || _disposed) throw const _Superseded();
@@ -964,10 +1003,11 @@ class TimerController extends ChangeNotifier {
       saved[kiosk.id] = SavedKiosk(
         id: kiosk.id,
         name: kiosk.name,
-        address: kiosk.address,
+        address: _lasting(kiosk),
         cookie: result.cookie,
       );
       _setupToken = null;
+      _claiming = false;
       setupRequired = false;
       await _save();
       if (stamp != _generation || _disposed) throw const _Superseded();
@@ -981,10 +1021,16 @@ class TimerController extends ChangeNotifier {
     if (response['account'] is Map) {
       role = response['account']['role'] as String? ?? 'admin';
     }
+    if (_networkAfterLogin && selected != null) {
+      final state = await _readNetwork(selected!);
+      _networkAfterLogin = false;
+      return _showNetwork(selected!, state);
+    }
     await _openTimer();
   });
 
   Future<void> _openTimer() async {
+    await _preferNetwork();
     final response = await _request('state');
     services = jsonList(response['services']);
     supportsProduction =
@@ -1087,12 +1133,16 @@ class TimerController extends ChangeNotifier {
       if (stamp == _generation) {
         message = _error(
           error,
-          'Connection interrupted. Check the timer before retrying.',
+          _link == null
+              ? 'Connection interrupted. Check the timer before retrying.'
+              : bluetoothLost,
         );
       }
     } finally {
       if (stamp == _generation) {
         busy = false;
+        if (_resumeLink) unawaited(_link?.resume());
+        _resumeLink = false;
         _publishSurfaces();
         notifyListeners();
         // The sign-in browser puts the app in the background. Confirm the
@@ -1106,6 +1156,7 @@ class TimerController extends ChangeNotifier {
     if (_failedPolls > 0) {
       return Duration(seconds: [1, 2, 4, 8, 15][_failedPolls.clamp(1, 5) - 1]);
     }
+    if (_link != null) return const Duration(seconds: 4);
     if (timer?.running == true) return const Duration(milliseconds: 800);
     return timer?.items.isNotEmpty == true
         ? const Duration(seconds: 2)
@@ -1236,17 +1287,26 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<Kiosk?> verifyPairingLocator(PairingLocator locator) async {
-    if (busy || !_available || page != Page.kiosks || demoMode) return null;
+    final from = page;
+    if (busy || !_available || demoMode) return null;
+    if (from != Page.kiosks && from != Page.network) return null;
     Kiosk? matching;
     await _action(() async {
       for (final address in locator.addresses) {
         try {
-          final candidate = await api.inspect(address, address.host);
+          final candidate = await api.inspect(
+            address,
+            from == Page.network || address == _link?.address
+                ? bluetoothName(locator.id)
+                : address.host,
+          );
           if (candidate.id != locator.id) continue;
-          if (!_available || page != Page.kiosks) return;
+          if (!_available || page != from) return;
           matching = candidate;
-          online[candidate.id] = candidate;
-          _candidates[candidate.id] = [candidate];
+          if (address != _link?.address) {
+            online[candidate.id] = candidate;
+            _candidates[candidate.id] = [candidate];
+          }
           return;
         } catch (_) {
           /* Try the next locator address. */
@@ -1260,18 +1320,26 @@ class TimerController extends ChangeNotifier {
     return matching;
   }
 
-  /// First-run QR pairing. Until the TV accepts its one-time setup token,
-  /// this is only a verified candidate. No session or token is persisted.
+  /// First-run setup with a code, or next to a kiosk without a screen. Until
+  /// the kiosk accepts the new administrator this is only a verified candidate.
+  /// No session or token is persisted.
   Future<void> connectSetupLocator(PairingLocator locator) async {
-    if (locator.setupToken == null) return;
+    if (locator.setupToken == null && !_claiming) return;
+    final from = page;
     final kiosk = await verifyPairingLocator(locator);
-    if (kiosk == null || page != Page.kiosks || !_available) return;
+    if (kiosk == null || page != from || !_available) return;
     await _action(() async {
       final stamp = _generation;
       final result = await api.request(kiosk, 'auth/status');
       if (stamp != _generation || _disposed || !_available) return;
+      if (_claiming && result.json['nearbySetup'] != true) {
+        throw const ApiException(
+          409,
+          'The time to set up this kiosk without a code is over. Turn the kiosk off and on, then start again.',
+        );
+      }
       if (result.json['setupRequired'] != true ||
-          result.json['setupTokenRequired'] != true) {
+          !_claiming && result.json['setupTokenRequired'] != true) {
         throw const ApiException(
           409,
           'This setup QR is no longer valid. Scan the TV again.',
@@ -1567,6 +1635,7 @@ class TimerController extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _scanGeneration++;
+    _endNetworkSetup();
     _poll?.cancel();
     _rescan?.cancel();
     _scanTimeout?.cancel();

@@ -26,6 +26,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterFragmentActivity() {
     private var production: ProductionBridge? = null
+    private var bluetooth: BluetoothBridge? = null
     private val handler = Handler(Looper.getMainLooper())
     private var events: EventChannel.EventSink? = null
     private var discovery: NsdManager.DiscoveryListener? = null
@@ -43,6 +44,8 @@ class MainActivity : FlutterFragmentActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         production?.dispose()
         production = ProductionBridge(this, messenger)
+        bluetooth?.dispose()
+        bluetooth = BluetoothBridge(this, messenger)
         EventChannel(messenger, "servicetimer/discovery").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink }
             override fun onCancel(arguments: Any?) { events = null; stopDiscovery() }
@@ -243,7 +246,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         production?.permissionResult(requestCode)
+        bluetooth?.permissionResult(requestCode)
     }
 
-    override fun onDestroy() { production?.dispose(); production = null; stopDiscovery(); events = null; super.onDestroy() }
+    override fun onDestroy() { production?.dispose(); production = null; bluetooth?.dispose(); bluetooth = null; stopDiscovery(); events = null; super.onDestroy() }
 }

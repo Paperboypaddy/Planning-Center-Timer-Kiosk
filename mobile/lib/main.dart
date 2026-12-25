@@ -20,6 +20,7 @@ part 'ui/console.dart';
 part 'ui/sheets.dart';
 part 'ui/preferences.dart';
 part 'ui/localization.dart';
+part 'ui/network.dart';
 part 'ui/plans.dart';
 part 'ui/production.dart';
 
@@ -338,7 +339,14 @@ class _Home extends StatelessWidget {
                           Expanded(
                             flex: 11,
                             child: SingleChildScrollView(
-                              key: ValueKey(c.page),
+                              // A new step or problem starts at the top.
+                              key: ValueKey((
+                                c.page,
+                                c.networkStep,
+                                (c.page == app.Page.nearby ||
+                                        c.page == app.Page.network) &&
+                                    c.message != null,
+                              )),
                               keyboardDismissBehavior:
                                   ScrollViewKeyboardDismissBehavior.onDrag,
                               padding: const EdgeInsets.fromLTRB(
@@ -356,6 +364,8 @@ class _Home extends StatelessWidget {
                                   switch (c.page) {
                                     app.Page.welcome => _Welcome(c),
                                     app.Page.kiosks => _Discovery(c),
+                                    app.Page.nearby => _Nearby(c),
+                                    app.Page.network => _Network(c),
                                     app.Page.login => _Login(
                                       c,
                                       key: ValueKey(c.selected?.id),
@@ -414,7 +424,10 @@ class _Header extends StatelessWidget {
         ? context.tr('Reconnecting…')
         : [
             context.tr(connected ? 'TV connected' : 'TV offline'),
-            if (c.roundTripTime != null) signal,
+            if (c.overBluetooth)
+              context.tr('Bluetooth')
+            else if (c.roundTripTime != null)
+              signal,
           ].join(' · ');
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),

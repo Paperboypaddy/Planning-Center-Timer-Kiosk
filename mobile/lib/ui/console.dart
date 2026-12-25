@@ -944,14 +944,22 @@ Future<void> _setupWifi(BuildContext context, app.TimerController c) async {
 }
 
 class _VenueNetwork extends StatefulWidget {
-  const _VenueNetwork();
+  const _VenueNetwork({
+    this.ssid,
+    this.detail = 'The setup network will disconnect. Join the new Wi-Fi on your phone, then reopen the kiosk.',
+  });
+
+  /// A network that the kiosk found, or null to type its name.
+  final String? ssid;
+  final String detail;
   @override
   State<_VenueNetwork> createState() => _VenueNetworkState();
 }
 
 class _VenueNetworkState extends State<_VenueNetwork> {
-  final name = TextEditingController();
+  late final name = TextEditingController(text: widget.ssid);
   final password = TextEditingController();
+  bool hidden = true;
   @override
   void dispose() {
     name.dispose();
@@ -959,38 +967,57 @@ class _VenueNetworkState extends State<_VenueNetwork> {
     super.dispose();
   }
 
+  bool get ready =>
+      name.text.trim().isNotEmpty &&
+      (widget.ssid == null || password.text.isNotEmpty);
+  void submit() {
+    if (ready) Navigator.pop(context, (name.text, password.text));
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Text(
-        context.tr(
-          'The setup network will disconnect. Join the new Wi-Fi on your phone, then reopen the kiosk.',
-        ),
-      ),
+      Text(context.tr(widget.detail)),
       const SizedBox(height: 12),
+      if (widget.ssid == null) ...[
+        TextField(
+          controller: name,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(labelText: context.tr('Wi-Fi name')),
+        ),
+        const SizedBox(height: 12),
+      ],
       TextField(
-        controller: name,
+        controller: password,
+        autofocus: widget.ssid != null,
+        obscureText: hidden,
         autocorrect: false,
         enableSuggestions: false,
         onChanged: (_) => setState(() {}),
-        decoration: InputDecoration(labelText: context.tr('Wi-Fi name')),
-      ),
-      const SizedBox(height: 12),
-      TextField(
-        controller: password,
-        obscureText: true,
-        autocorrect: false,
-        enableSuggestions: false,
+        onSubmitted: (_) => submit(),
         decoration: InputDecoration(
-          labelText: context.tr('Wi-Fi password (optional)'),
+          labelText: context.tr(
+            widget.ssid == null
+                ? 'Wi-Fi password (optional)'
+                : 'Wi-Fi password',
+          ),
+          suffixIcon: IconButton(
+            tooltip: context.tr(hidden ? 'Show password' : 'Hide password'),
+            onPressed: () => setState(() => hidden = !hidden),
+            icon: Icon(
+              hidden
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+            ),
+          ),
         ),
       ),
       const SizedBox(height: 16),
       FilledButton(
-        onPressed: name.text.trim().isEmpty
-            ? null
-            : () => Navigator.pop(context, (name.text, password.text)),
+        onPressed: ready ? submit : null,
         child: Text(context.tr('Connect kiosk to Wi-Fi')),
       ),
     ],
