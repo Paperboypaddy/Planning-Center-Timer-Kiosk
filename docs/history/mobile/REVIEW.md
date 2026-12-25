@@ -1,5 +1,8 @@
 # Flutter mobile rebuild and independent review
 
+> [!NOTE]
+> Old record. The Express server it names is gone.
+
 ## Review record
 
 Repository branch `codex/local-service-timer`, base commit `b5a0c7de125ffd3cfaed925ba517bca76c6da2ba`. Claude Code 2.1.353, Sonnet, authenticated using the existing Claude Max plan. Both reviews were read-only and received scoped project source or a correction diff. All test data sent to the provider was synthetic; no real kiosk credentials, test private keys, account details or live system access were included.

@@ -1,5 +1,8 @@
 # Service Timer production suite
 
+> [!NOTE]
+> Old record for version 0.7 of the phone app.
+
 The v0.7 follow-up is based on merged mobile v0.6.0 (`cb60161`). The kiosk owns the live clock and service state; phone/watch clients must use the existing certificate-verified session path and revision-checked commands. No production rollout is part of this work.
 
 | # | Capability | Acceptance evidence |

@@ -76,7 +76,8 @@ Macros are the main choice. One macro can change looks, clear layers and
 trigger slides, and the ProPresenter operator keeps control of what it does.
 
 This interface has no encryption, so the native hosts need a second, narrow
-network path. Today they may only reach Planning Center over HTTPS. The new
+network path. Today they may only reach Planning Center over HTTPS, and on Linux
+GitHub for updates. The new
 `cueHttp` bridge method allows one saved private network address and only the
 paths above. It never carries kiosk or Planning Center credentials.
 
@@ -113,7 +114,7 @@ New routes stay behind the normal sign-in: `cues`, `cues/connections`,
 
 1. `cues.js` with `due()` and tests for every rule, using a fake output.
 2. ProPresenter macros and stage messages, tested against a fake server.
-3. Setup pages on the phone, Mac, Windows and web controls.
+3. Setup pages on the phone and in the Linux, Mac and Windows apps.
 4. MIDI output on macOS and Windows, then Linux and the TVs.
 5. MIDI input, only after the outputs have been used in real services.
 

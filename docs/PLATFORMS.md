@@ -18,7 +18,7 @@ Related: [SETUP.md](SETUP.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [README](../R
 | Android TV | Android app | |
 | iPhone, Android | | Flutter app with watch companions |
 
-A TV can also [follow another kiosk](NATIVE-TV.md) instead of hosting. Every
+A TV can also [follow another kiosk](TV.md#follow-another-kiosk) instead of hosting. Every
 kiosk also has its own **Settings**, so a remote is never required.
 
 ## Differences
@@ -78,8 +78,7 @@ pages.
 ## NixOS
 
 Enable the module to run the kiosk without a screen of its own. Phones control
-it, and an Apple TV or Android TV can show it. See
-[the native display guide](NATIVE-TV.md).
+it, and an Apple TV or Android TV can [follow it](TV.md#follow-another-kiosk).
 
 For a TV connected to this computer, also set
 `services.planningcenter-timer-kiosk.localDisplay = true`. The app then fills
@@ -89,7 +88,8 @@ that screen under Cage.
 phones. The kiosk now answers on 8443 as well as on `panelPort`. Caddy and the
 web panel are gone. Remove your own settings for them, if any.
 
-**Releases:** pin a published GitHub release tag (same tags as Windows/Linux).
+**Releases:** pin a published GitHub release tag (same tags as Windows/Linux). Use
+one that is newer than 2026.8.5-beta.2, the last with the older kiosk.
 There is no separate Nix binary — the tag *is* the flake ref. CI runs
 `nix flake check` on `x86_64-linux` and `aarch64-linux` for every PR, push to
 `main`, and published release.
@@ -97,7 +97,7 @@ There is no separate Nix binary — the tag *is* the flake ref. CI runs
 ```nix
 {
   # Prefer a release tag in production:
-  inputs.kiosk.url = "github:Paperboypaddy/Planning-Center-Timer-Kiosk/2026.8.5";
+  inputs.kiosk.url = "github:Paperboypaddy/Planning-Center-Timer-Kiosk/YYYY.M.D";
   # Or follow main while developing:
   # inputs.kiosk.url = "github:Paperboypaddy/Planning-Center-Timer-Kiosk";
 
@@ -142,6 +142,12 @@ module).
 
 See [WINDOWS.md](WINDOWS.md). Installing over the older Electron version keeps
 the kiosk's identity, accounts and services, so paired phones stay paired.
+
+---
+
+## Apple TV and Android TV
+
+See [TV.md](TV.md).
 
 ---
 

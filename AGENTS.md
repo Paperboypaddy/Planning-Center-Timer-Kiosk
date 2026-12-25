@@ -10,9 +10,12 @@ before changing behavior.
 Service Timer runs a local clock from imported Planning Center Services plans.
 A kiosk hosts the timer and shows it. Phones and remotes control it. Every kiosk uses the same timer, sign-in, pairing and screen logic.
 
-See [platforms](docs/PLATFORMS.md), [setup](docs/SETUP.md), [TV hosts](docs/TV-HOST-MODE.md)
-and [local acceptance](docs/LOCAL-ACCEPTANCE.md). The original proposals
-record design intent and historical status. Cloud management remains optional.
+[DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how the kiosks are built and tested.
+The [README](README.md#docs) lists every guide. Files in `docs/history/` are old
+records, not instructions. Cloud management is only a plan and stays optional.
+
+When you change behavior, change its guide in the same commit. Keep each fact in
+one guide and link to it from the others.
 
 ---
 
@@ -30,6 +33,10 @@ record design intent and historical status. Cloud management remains optional.
 | `tvos/` | Apple TV app |
 | `windows/` | Windows kiosk and remote (WinUI 3) |
 | `mobile/` | Flutter phone app, watch companions and the Android TV app |
+| `nix/` | NixOS package and module |
+| `installer/` | Windows installers |
+| `tools/` | A kiosk with synthetic data, and the Apple TV check |
+| `android/` | The first Android app, in Java. Kept only to test moving its data to the Flutter app |
 
 Three rules keep the platforms alike:
 
@@ -49,7 +56,7 @@ Three rules keep the platforms alike:
   `serviceTimerDispatchLocal` for the app's own windows. The network listener
   must never call it.
 - **Timer** — `server/timer.js` owns playback, holds and timing modes.
-  Phones send revision-checked commands.
+  Phones send revision-checked commands. See [countdown modes](docs/COUNTDOWN-MODES.md).
 - **Linux scheduler** (`tv-host/linux/scheduler.js`) — turns the TV on before the
   next service or rehearsal, and restarts the computer on a cron schedule.
 - **Linux commands** (`linux/src/host/commands.rs`) — the complete list of
@@ -78,16 +85,31 @@ Auth lives **inside the bundle** on every platform, in `server/auth.js`:
 
 ---
 
-## Config (`config.json`)
+## Config and versions
 
-Linux only: `/var/lib/kiosk/config.json`, or `~/.local/share/service-timer` on a
+`config.json` is on Linux only: `/var/lib/kiosk/config.json`, or `~/.local/share/service-timer` on a
 desktop. `tv-host/linux/config.js` reads files from every older release and
 drops what it does not know. Add a new field there, with a test in
 `test/linux-config.test.js`. Saves replace the file in one step.
 
-Versions are date-based (`YYYY.M.D` / `YYYY.M.D-beta`). Updater uses `/releases/latest` unless
-`includePrereleases` is on. `release.yml` attaches the Linux, Windows and
-Mac apps and the source tarball when a release is published.
+### Releases
+
+Versions are date-based (`YYYY.M.D` or `YYYY.M.D-beta`). Phone, watch and TV apps
+have their own version numbers.
+
+1. Set the same version in `package.json`, `package-lock.json`, `nix/package.nix`,
+   `linux/Cargo.toml`, `linux/Cargo.lock`, `windows/Directory.Build.props`,
+   `installer/windows/kiosk.iss`, `installer/windows/remote.iss` and the macOS
+   project. `test/packaging.test.js` checks this.
+2. Publish the release by hand on GitHub, with the version as its tag. The updater
+   refuses a version that does not match.
+3. `release.yml` attaches the Linux packages, the Windows installers, the Mac
+   apps, the source tarball and the checksums.
+
+Dedicated Linux kiosks install updates from their settings. They see betas only with
+**Offer beta versions** on. Windows, macOS and desktop Linux are updated by hand. On
+NixOS, change the flake input. `mobile/tool/build-release.sh` builds the unsigned
+phone, watch and TV apps for the stores.
 
 ---
 
@@ -110,6 +132,7 @@ screens.
 | --- | --- |
 | `ci.yml` | Node tests, and the Nix package and module |
 | `linux.yml` | Linux kiosk: tests, a full run through the real app, and the `.deb` packages |
+| `linux-radio.yml` | Network setup over real BlueZ and NetworkManager with virtual radios |
 | `install-test.yml` | `kiosk/install.sh` over an older kiosk on Ubuntu |
 | `apple.yml` | Mac kiosk, Mac remote and Apple TV |
 | `windows.yml` | Windows kiosk, remote and installers |
@@ -142,18 +165,15 @@ accessibility, so keep button names stable or change them there too.
   restarts (in-memory).
 - Planning Center sign-in uses the phone browser callback. A computer kiosk
   does not require a signed-in browser profile for local playback.
-- Version strings must match in `package.json`, `nix/package.nix`,
-  `linux/Cargo.toml`, `linux/Cargo.lock`, `installer/windows/` and the macOS project. Covered by `test/packaging.test.js`.
 - `release.yml` must keep attaching `planningcenter-timer-kiosk.tar.gz` and a
   `checksums.txt` that lists only that file. Linux kiosks on 2026.8 and older
   update from them.
 - Linux must build with GTK 4.14 and libadwaita 1.5 (Ubuntu 24.04).
 - Never start the Windows kiosk elevated. Its installer and app stay
   non-elevated so that files belong to the signed-in user.
-- Debug builds of the Mac and Linux apps accept `SERVICE_TIMER_QA_DATA=<folder>`, which
-  replaces the keychain or the data folder and keeps the listener on this computer, and
-  `SERVICE_TIMER_QA_SYNTHETIC_PCO=1`, which replaces Planning Center. Release
-  builds have neither.
+- Test builds accept `SERVICE_TIMER_QA_*` variables, for example for synthetic
+  data. Release builds must have none of them. The list is in
+  [DEVELOPMENT.md](docs/DEVELOPMENT.md#test-without-a-church-or-a-real-network).
 
 ---
 
@@ -165,9 +185,10 @@ accessibility, so keep button names stable or change them there too.
 | **NixOS** | `nix/` module `services.planningcenter-timer-kiosk` — pin a release tag, `nixos-rebuild switch`. |
 | **Windows** | See [WINDOWS.md](docs/WINDOWS.md). |
 | **macOS** | `macos/ServiceTimerMac.xcodeproj`, schemes `ServiceTimer` and `ServiceTimerRemote`. |
+| **TVs** | See [DEVELOPMENT.md](docs/DEVELOPMENT.md#build-the-tv-apps). |
 
 ## Unattended work and owner decisions
 
 Work independently within authorized scope. Reuse prior decisions, investigate missing facts, choose sensible reversible defaults and resolve routine failures without prompting. Ask only when essential information, a material choice or required permission genuinely needs the owner. Continue independent work while waiting. Pass this rule to subagents and handoffs.
 
-Route all necessary owner questions and approval requests through **Adminifender Inbox**. Use the authenticated project route in `/Volumes/Ugreen/Adminifender/docs/PRODUCER-HANDOFF.md` on the owner’s Mac. Include the decision, recommended option and impact. Combine related questions and exclude secrets and private data. Use the actual project and track the original request through its receipt. If routing is unavailable, retain the pending decision and retry safely. Never duplicate a request or infer consent from silence. Honor required platform permission checks separately.
+Route all necessary owner questions and approval requests through **Adminifender Inbox**. On the owner’s Mac, use the `ask_owner` tool of the `adminifender` MCP server, or `~/bin/adminifender ask` where that tool is missing. Include the decision, recommended option and impact. Combine related questions and exclude secrets and private data. Use the actual project name and keep the question id until it is answered. If routing is unavailable, retain the pending decision and retry safely. Never duplicate a request or infer consent from silence. Honor required platform permission checks separately.

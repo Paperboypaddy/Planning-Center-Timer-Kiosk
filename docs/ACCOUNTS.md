@@ -10,6 +10,41 @@ A kiosk accepts two kinds of account.
 Setup always creates one kiosk administrator. It keeps working when Planning
 Center or the internet does not.
 
+| Role | Can do |
+| --- | --- |
+| Viewer | See the timer, its history and the loaded plan |
+| Operator | Also run the timer, load services from Planning Center and show the pairing code |
+| Administrator | Everything, including accounts, displays, Planning Center and the kiosk's settings |
+
+## Pairing
+
+The code on a kiosk screen is a link that only the Service Timer app reads:
+
+`servicetimer://pair?address=…&id=…&setupToken=…`
+
+| Field | Meaning |
+| --- | --- |
+| `address` | An `https://` address of the kiosk. Up to five |
+| `id` | SHA-256 of the kiosk's certificate, in standard base64 with padding |
+| `setupToken` | Only until there is an administrator. 43 characters, replaced after three minutes |
+
+A Linux kiosk without a network adds [two more](NETWORK-SETUP.md#the-code-on-the-screen).
+
+- **First phone.** It checks the certificate against `id`. `POST /api/auth/setup`
+  needs the token, so only someone who can see the screen can create the
+  administrator. The kiosk's own window needs no token. Nor does a phone right
+  beside [a new kiosk without a screen](NETWORK-SETUP.md#a-kiosk-without-a-screen).
+- **Every other phone.** The phone and the kiosk each work out five symbols from the
+  certificate and a random number. The person compares them. They stay for 30
+  seconds, for one phone at a time, and at most five times in two minutes.
+- Pairing only identifies the kiosk. The phone must still sign in.
+- A kiosk with a new certificate must be paired again. Two kiosks must never share
+  a certificate.
+
+Kiosks also announce `_servicetimer._tcp` on the network, so apps find them without a
+code. Guest Wi-Fi and separate VLANs often block this. An address can be typed in
+instead.
+
 ## The kiosk's church
 
 The first time an administrator connects a kiosk to Planning Center, the kiosk
@@ -21,6 +56,26 @@ stores that church's id. From then on:
 
 A kiosk that was connected before this existed must be connected once more
 before people can use their Planning Center accounts.
+
+### How a kiosk gets connected
+
+An administrator does this from a phone or remote, or on the kiosk itself.
+
+1. `POST /api/pco/oauth/start` returns `{ url, expiresAt }`. The kiosk keeps the PKCE
+   verifier.
+2. The app listens on its own `127.0.0.1:3001` and opens the address in the system
+   browser.
+3. `POST /api/pco/oauth/finish` with `{ code, state }`, from the same account and
+   within ten minutes. The kiosk trades the code for tokens itself.
+
+- The Planning Center app is a public one, so there is no client secret. The code is
+  useless without the kiosk's verifier.
+- Access tokens last two hours. The kiosk refreshes them before that, one refresh at
+  a time, and saves the new refresh token before it uses the access token.
+- After 90 days without a refresh, someone must sign in again. A kiosk that is
+  switched on refreshes by itself.
+- **Disconnect** (`DELETE /api/pco/oauth`) revokes the tokens and deletes them.
+- An API key from an older setup works until someone signs in.
 
 ## First launch of a remote
 
@@ -34,7 +89,7 @@ The choice can be changed later in the app's settings. A kiosk that is not
 connected to Planning Center asks for a kiosk account in either case, and the
 sign-in screen always offers one.
 
-## How a Planning Center sign-in works
+## Signing in to a kiosk with Planning Center
 
 The app never receives a Planning Center token from a kiosk, and never gives
 one to a kiosk. It only carries the one-time code from the browser.

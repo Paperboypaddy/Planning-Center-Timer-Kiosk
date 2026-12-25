@@ -1,7 +1,8 @@
 # Cloud-managed option: SaaS plan
 
-Status: proposal, 23 Dec 2026. Nothing here is built.
-First-time kiosk setup is in [KIOSK-SETUP-PLAN.md](KIOSK-SETUP-PLAN.md).
+Status: proposal, 23 Dec 2026, updated 25 Dec 2026. Nothing here is built.
+It builds on [pairing and sign-in](ACCOUNTS.md) and
+[network setup](NETWORK-SETUP.md), which work today without a cloud.
 
 ## Goal
 
@@ -59,6 +60,8 @@ Browser / mobile app
 
 ## Kiosk link
 
+Offered after local setup, never required.
+
 ### Pairing
 
 1. A local admin chooses **Connect to cloud** in the kiosk's
@@ -115,14 +118,15 @@ app owns its own network code. The connector splits the same way.
   personal tokens, for software used by many churches. The cloud will need its
   `https` callback added.
 - Request the `services` scope, with PKCE.
-- For the cloud connection, `PcoBroker` holds the tokens and is the only thing that refreshes them.
-  Access tokens last 2 hours. Refresh tokens lapse after 90 days, so refresh
-  idle connections on a schedule.
-- Kiosks sign in for themselves (see the setup plan) and never receive cloud
-  tokens. On the cloud connection, they ask the cloud for plan data through
-  a read-only list of allowed calls.
+- For the cloud connection, `PcoBroker` holds the tokens and is the only thing that
+  refreshes them. Refresh idle connections on a schedule, or they lapse. The token
+  rules are in [ACCOUNTS.md](ACCOUNTS.md#how-a-kiosk-gets-connected).
+- Kiosks keep their own sign-in and never receive cloud tokens. An admin can
+  switch a kiosk to the cloud connection. It then asks the cloud for plan data
+  through a read-only list of allowed calls. It keeps its own sign-in, so
+  unlinking never stops it from loading plans.
 - Push upcoming plans to each kiosk so a cloud outage does not block loading.
-- A locally entered key keeps working and is never uploaded.
+- An API key from an older setup keeps working and is never uploaded.
 - The connection acts as the person who authorized it. Warn when it breaks.
 - Planning Center asks for a `User-Agent` with a contact URL or email. Kiosks
   already send one (`server/pco.js`). The cloud must send its own.
@@ -212,7 +216,8 @@ free-form ones. On the device, each is an entry in the app's fixed command list
   grants access, which expires. Every command goes in the audit log.
 - With no internet, the TV shows the problem in plain words and a QR code. The
   phone app collects the same diagnostics over the local network.
-- Wi-Fi changes stay local, because a mistake cuts the device off.
+- Wi-Fi changes stay local, because a mistake cuts the device off. A phone next to
+  the device can make them: see [network setup](NETWORK-SETUP.md).
 
 If real cases need a shell, consider Cloudflare Tunnel with Access. It would be
 off until someone approves it on the device, end after an hour and be logged.

@@ -1,6 +1,6 @@
 # Service Timer mobile
 
-Flutter controller for Android and iOS. The local kiosk server owns the service order, timer and Planning Center credentials. The Java controller in `../android` remains the reference during migration.
+Flutter controller for Android and iOS. The kiosk owns the service order, timer and Planning Center credentials. The older Java app in `../android` is kept only to test moving its data to this app.
 
 ## Build and test
 
@@ -47,7 +47,7 @@ The automated suite uses fake controllers, plus loopback TLS tests with syntheti
 
 ## Simulator integration test
 
-The real kiosk host can be exercised with a synthetic Planning Center and TV simulator. From the repository root, install the server dependencies using `npm ci`, then run `node mobile/tool/simulator_kiosk.js` in a terminal. It binds only to loopback and keeps its settings in memory.
+The real kiosk host can be exercised with a synthetic Planning Center and TV simulator. From the repository root, run `npm ci`, then run `node mobile/tool/simulator_kiosk.js` in a terminal. It binds only to loopback and keeps its settings in memory.
 
 In a second terminal, from `mobile/`:
 
@@ -58,7 +58,7 @@ adb -s <emulator-id> reverse --remove tcp:18443
 flutter test integration_test/simulator_test.dart -d <ios-simulator-id>
 ```
 
-Stop the synthetic kiosk with Ctrl-C when finished. The fixture creates an administrator on loopback before the test starts. Restart it for fresh pairing and plan import. Run `flutter test tool/computer_contract_test.dart` separately for the first-claim flow against the Node server. The test uses the native Keystore/Keychain and verifies pairing, login, persistence, import, scheduling, playback, display settings, logout and unpairing.
+Stop the synthetic kiosk with Ctrl-C when finished. The fixture creates an administrator on loopback before the test starts. Restart it for fresh pairing and plan import. Run `flutter test tool/computer_contract_test.dart` separately for the first-claim flow with a computer kiosk, a kiosk on its setup hotspot and a TV. The test uses the native Keystore/Keychain and verifies pairing, login, persistence, import, scheduling, playback, display settings, logout and unpairing.
 
 To exercise migration on a disposable Android emulator, install a debug Service Timer APK first and run `python3 tool/seed_legacy_test.py <emulator-id>`. With the synthetic kiosk running and `adb reverse` configured, run `flutter test integration_test/simulator_test.dart -d <emulator-id> --dart-define=VERIFY_LEGACY_MIGRATION=true`. The seed uses only synthetic values and refuses to overwrite an existing nonempty Java store. The Flutter integration runner may uninstall its test app during teardown.
 
@@ -79,7 +79,7 @@ The [Mobile workflow](../.github/workflows/mobile.yml) runs the analyzer and tes
 
 ## Production suite (v0.7.0)
 
-Use **Production tools** for the grouped multi-kiosk dashboard, pre-service readiness checks, operator activity, service history, reminders, control layout, diagnostic export and companion preferences. Set each saved kiosk's custom name and group from the connection screen. The matching kiosk version adds administrator, operator and viewer accounts, schedule variance, exact countdowns, emergency hold, stage messages, revision-checked undo and plan-change detection. Review a plan before loading it or start an isolated rehearsal that leaves the live kiosk untouched. The idle TV displays a pairing QR code. Scanning it still requires matching the certificate identity and five TV symbols.
+Use **Production tools** for the grouped multi-kiosk dashboard, pre-service readiness checks, operator activity, service history, reminders, control layout, diagnostic export and companion preferences. Set each saved kiosk's custom name and group from the connection screen. The matching kiosk version adds administrator, operator and viewer accounts, schedule variance, exact countdowns, emergency hold, stage messages, revision-checked undo and plan-change detection. Review a plan before loading it or start an isolated rehearsal that leaves the live kiosk untouched. The idle kiosk screen shows a pairing QR code. On a kiosk that already has an administrator, a new phone still compares the five symbols after scanning it.
 
 Phone notifications and companion apps require explicit enablement. The watch receives the last verified countdown from its paired phone through WatchConnectivity or Wear OS Data Layer. Its Start/Pause and Back/Next commands require a reachable, active and unlocked phone with a fresh matching timer snapshot and operator privileges. Lock-screen countdowns display the most recent synchronization time and estimate the remaining time locally in the background. The app refreshes when foregrounded. Android reminders are inexact wakeup alarms and are restored after reboot. iOS uses local notifications. Delivery follows operating-system notification settings.
 
@@ -93,4 +93,4 @@ flutter build appbundle --release
 
 Both delivered apps must be signed with the same key, and their package identifier must match for Wear OS Data Layer communication. For Apple simulators, create an iPhone/watch simulator pair and run `flutter build ios --simulator -d <iphone-udid>`. The iPhone Runner app embeds the watch app and the Live Activity widget extension. Physical Apple installations require owner-team signing and provisioning, including the existing App Group.
 
-See [production-suite acceptance criteria](../docs/PRODUCTION-SUITE.md) for the full feature list and verification evidence.
+The [production-suite record](../docs/history/PRODUCTION-SUITE.md) has the original feature list and test evidence for version 0.7.

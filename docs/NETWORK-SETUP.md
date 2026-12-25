@@ -32,7 +32,7 @@ code and "No network" below it. Without a service the code is large.
 
 ## The code on the screen
 
-`servicetimer://pair?…` as in [ACCOUNTS.md](ACCOUNTS.md), with these changes:
+`servicetimer://pair?…` as in [ACCOUNTS.md](ACCOUNTS.md#pairing), with these changes:
 
 | Field | Meaning |
 | --- | --- |
