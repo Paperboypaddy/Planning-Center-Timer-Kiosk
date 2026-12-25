@@ -16,18 +16,24 @@ const CABLE = { device: 'eth0', address: '198.51.100.7', prefix: 24 };
 // Bluetooth works, which saved networks are in reach and which password is right.
 function start({ setup = 'auto', headless = false, addresses = [], bluetooth = false, saved = [], config } = {}) {
   const radio = { uptime: 0, addresses, bluetooth };
-  const world = { reach: false, password: 'venue-secret', saved: [...saved], stations: '', managed: true };
+  const world = { reach: false, password: 'venue-secret', stations: '', managed: true,
+    saved: saved.map((ssid, i) => ({ id: `known-${i}`, name: ssid, ssid, password: 'venue-secret' })) };
+  const escaped = text => text.replace(/[\\:]/g, '\\$&');
   const join = () => { radio.addresses = [...radio.addresses.filter(({ device }) => device !== HALL.device), HALL]; };
   const fixture = createKiosk({ radio, config, device: { wifi: true, setup, headless }, commands: {
     'wifi-devices': () => ({ ok: true, out: `wifi:${world.managed ? 'disconnected' : 'unmanaged'}::wlan0\nethernet:unavailable::eth0\n` }),
     'wifi-list': () => ({ ok: true, out: ' :Hall:60:WPA2\n :Hall:80:WPA2\n :Guests:40:\n' }),
     'wifi-current': () => ({ ok: true, out: '*:Hall\n' }),
-    'wifi-saved': () => ({ ok: true, out: ['0:802-3-ethernet:Wired', ...world.saved.map(id => `${id}:802-11-wireless:${id}`)].join('\n') }),
-    'wifi-forget': ({ id }) => { world.saved = world.saved.filter(other => other !== id); return { ok: true }; },
-    'wifi-resume': () => { if (world.reach) join(); return { ok: true }; },
+    'wifi-saved': () => ({ ok: true, out: ['0:802-3-ethernet:Wired', ...world.saved.map(({ id, name }) => `${id}:802-11-wireless:${escaped(name)}`)].join('\n') }),
+    'wifi-ssid': ({ id }) => ({ ok: true, out: escaped(world.saved.find(other => other.id === id).ssid) + '\n' }),
+    'wifi-forget': ({ id }) => { world.saved = world.saved.filter(other => other.id !== id); return { ok: true }; },
+    'wifi-resume': () => { if (world.reach && world.saved.some(({ password }) => password === world.password)) join(); return { ok: true }; },
     'hotspot-phones': () => ({ ok: true, out: world.stations }),
-    'wifi-connect': ({ ssid, password }) => {
-      world.saved.push(ssid);
+    'wifi-connect': ({ ssid, password, profile }) => {
+      // As nmcli does it: the password goes into a profile that it already has.
+      const known = world.saved.find(other => profile ? other.name === profile : other.ssid === ssid);
+      if (known) known.password = password;
+      else world.saved.push({ id: `new-${fixture.ran.length}`, name: profile || ssid, ssid, password });
       if (password !== world.password) return { ok: false, error: `No answer with ${password}` };
       join();
       return { ok: true };
@@ -154,7 +160,7 @@ test('a phone joins a network over Bluetooth and reads the result there', async 
 
   const failed = await phone('network/join', { ssid: 'Hall', password: 'wrong-secret' }, allowed);
   assert.deepEqual([failed.status, failed.data.error, failed.data.online], [502, 'No answer with ***', false]);
-  assert.deepEqual(world.saved, ['Old'], 'a network that does not work is forgotten');
+  assert.deepEqual(world.saved.map(({ ssid }) => ssid), ['Old'], 'a network that does not work is forgotten');
   assert.match(kiosk.display().view.detail, /did not work/);
   assert.equal((await phone('network/join', { ssid: 'x'.repeat(33) }, allowed)).status, 400);
 
@@ -163,6 +169,33 @@ test('a phone joins a network over Bluetooth and reads the result there', async 
   assert.deepEqual([joined.status, second.status], [200, 409]);
   assert.deepEqual([joined.data.online, joined.data.ssid, joined.data.error, joined.data.addresses], [true, 'Hall', null, ['https://192.0.2.4:8443']]);
   assert.doesNotMatch(JSON.stringify([...fixture.storage]), /venue-secret|wrong-secret/);
+});
+
+test('a wrong password leaves a known network as it was, and a new one replaces it', async () => {
+  const hall = 'Hall: \\5 GHz', names = [hall, 'Hall', hall + ' 2'];
+  for (const bluetooth of [true, false]) {
+    const { kiosk, radio, world, pass, code } = start({ bluetooth, config: claimed, saved: names });
+    const phone = kiosk.phone(bluetooth ? 'bluetooth' : '10.42.0.20', bluetooth ? 'bluetooth' : undefined);
+    const join = async password => {
+      const { status } = await phone('network/join', { ssid: hall, password }, token(code().get('networkToken')));
+      await waitFor(() => !kiosk.display().network.joining);
+      return status;
+    };
+    await pass(35 * SECOND);
+    const before = structuredClone(world.saved);
+    assert.equal(await join('wrong-secret'), bluetooth ? 502 : 202);
+    assert.deepEqual(world.saved, before);
+    world.reach = true;
+    await pass(20 * MINUTE);
+    assert.equal(kiosk.display().network.offline, false, 'it comes back by itself');
+
+    world.password = 'new-secret';
+    radio.addresses = [];
+    await pass(70 * SECOND);
+    assert.equal(await join('new-secret'), bluetooth ? 200 : 202);
+    assert.deepEqual(world.saved.map(({ ssid, password }) => [ssid, password]),
+      [['Hall', 'venue-secret'], [hall + ' 2', 'venue-secret'], [hall, 'new-secret']]);
+  }
 });
 
 test('a phone on the hotspot gets its answer before the hotspot closes', async () => {

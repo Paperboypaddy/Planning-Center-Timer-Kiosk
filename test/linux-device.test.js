@@ -63,7 +63,9 @@ test('Wi-Fi lists networks and joins one without keeping its password', async ()
   assert.equal((await kiosk.local('wifi/connect', { ssid: 'ChurchWiFi', password: 'hunter2' })).status, 200);
   const refused = await kiosk.local('wifi/connect', { ssid: 'Church: Guest "5GHz"\\Net', password: 'p a s s \u2014 x:y' });
   assert.deepEqual([refused.status, refused.data.error], [502, 'bad secret ***']);
-  assert.deepEqual(fixture.ran.findLast(({ name }) => name === 'wifi-connect'), { name: 'wifi-connect', ssid: 'Church: Guest "5GHz"\\Net', password: 'p a s s \u2014 x:y' });
+  const { profile, ...command } = fixture.ran.findLast(({ name }) => name === 'wifi-connect');
+  assert.match(profile, /^Church: Guest "5GHz"\\Net [0-9a-f]{8}$/);
+  assert.deepEqual(command, { name: 'wifi-connect', ssid: 'Church: Guest "5GHz"\\Net', password: 'p a s s \u2014 x:y' });
   assert.doesNotMatch(JSON.stringify([...fixture.storage]), /hunter2/);
 
   const wired = createKiosk().boot();

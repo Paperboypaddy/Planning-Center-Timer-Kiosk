@@ -107,6 +107,8 @@ join failed. `addresses` are the kiosk's `https://` addresses.
   the network does not work, the hotspot returns and `error` says why.
 
 The password goes to NetworkManager. The kiosk never logs, returns or saves it.
+A join that fails changes nothing about the networks that the kiosk knows. One
+that works replaces what the kiosk had for the same network name.
 
 `GET /api/auth/status` adds `"networkSetup": true` while setup is offered, and
 `"nearbySetup": true` when the next section applies.

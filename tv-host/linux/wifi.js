@@ -3,6 +3,8 @@
 // Wi-Fi through NetworkManager. The app builds every command itself; this module
 // names the command and reads its output. A password goes to NetworkManager and
 // is never saved, logged or returned.
+const { randomBytes } = require('node:crypto');
+
 const PROFILE = 'ServiceTimer-FirstRun'; // Our own hotspot. Also in linux/src/host/commands.rs.
 
 // nmcli -t separates fields with ':' and escapes ':' and '\' inside a value.
@@ -24,6 +26,8 @@ function sanitizeError(message, secret) {
 function createWifi({ run, enabled }) {
   let device = null; // Only a Wi-Fi that NetworkManager runs.
   const unsupported = { ok: false, error: 'Wi-Fi settings are not available on this computer.' };
+  const profiles = async () => rows((await run('wifi-saved')).out)
+    .filter(([, type, name]) => type === '802-11-wireless' && name !== PROFILE).map(([id, , name]) => ({ id, name }));
   return {
     supported: () => device !== null,
     device: () => device,
@@ -34,10 +38,7 @@ function createWifi({ run, enabled }) {
       device = list.find(([type, state]) => type === 'wifi' && !['unmanaged', 'unavailable'].includes(state))?.[3] ?? null;
       return list.some(([type, state, name]) => ['wifi', 'ethernet'].includes(type) && /^connected/.test(state) && name !== PROFILE);
     },
-    // The ids of the networks it knows.
-    async saved() {
-      return rows((await run('wifi-saved')).out).filter(([, type, name]) => type === '802-11-wireless' && name !== PROFILE).map(([id]) => id);
-    },
+    knowsNetworks: async () => (await profiles()).length > 0,
     async networks() {
       if (device === null) return unsupported;
       const result = await run('wifi-list');
@@ -52,7 +53,15 @@ function createWifi({ run, enabled }) {
     },
     async connect(ssid, password) {
       if (device === null) return unsupported;
-      const result = await run('wifi-connect', { ssid, password });
+      // Always a new profile: nmcli would write this password into the one it
+      // has, and a typo would lose a network that works.
+      const profile = `${ssid} ${randomBytes(4).toString('hex')}`;
+      const result = await run('wifi-connect', { ssid, password, profile });
+      // Only the profile that works stays.
+      for (const { id, name } of await profiles()) {
+        const remove = result.ok ? name !== profile && rows((await run('wifi-ssid', { id })).out)[0]?.[0] === ssid : name === profile;
+        if (remove) await run('wifi-forget', { id });
+      }
       return result.ok ? { ok: true } : { ok: false, error: sanitizeError(result.error, password) || 'Could not connect.' };
     },
   };
