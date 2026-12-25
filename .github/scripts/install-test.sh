@@ -47,6 +47,7 @@ for _ in $(seq 1 40); do
 done
 systemctl is-active --quiet service-timer-kiosk || fail "the kiosk is not running"
 [[ ! -e /etc/systemd/system/kiosk-control.service && ! -e /opt/kiosk ]] || fail "the old release is still there"
+grep -qx 'SERVICE_TIMER_SETUP=auto' /etc/default/service-timer || fail "an old choice about the hotspot was not understood"
 grep -q '"setupRequired":false' /tmp/status.json || fail "the old account was lost: $(cat /tmp/status.json)"
 
 echo "==> Both ports use the old certificate"

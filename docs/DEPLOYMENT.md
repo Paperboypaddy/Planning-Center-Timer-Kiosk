@@ -57,10 +57,12 @@ Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
 - [ ] The computer is reserved for the kiosk. The installer turns the login screen
       off and takes the display.
 
-### Wi-Fi (Raspberry Pi only)
+### Network setup
 
-- [ ] Wi-Fi section appears only on Pi hardware with NetworkManager (`nmcli`) —
-      default on Raspberry Pi OS Bookworm+. Hidden elsewhere.
+- [ ] The installer did not say that NetworkManager leaves the Wi-Fi alone. If it
+      did, set up the Wi-Fi in the system or use a cable.
+- [ ] Turn the router off. After a minute the screen shows a code, and a phone can
+      choose another network. Turn it on: the code goes away by itself.
 - [ ] Passwords go to NetworkManager only (never stored/echoed by the kiosk);
       nmcli errors are scrubbed. Note: password is briefly visible in `ps`
       while `nmcli` runs. Connecting can drop the kiosk's network — operator

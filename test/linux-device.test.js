@@ -1,17 +1,16 @@
 'use strict';
 
 // TV power, Wi-Fi, restarts and updates on the bundled Linux host. The app's
-// commands are recorded instead of started.
+// commands are recorded instead of started. linux-network.test.js has the rest
+// of the network.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { startMockPco } = require('./helpers/mock-pco');
-const { waitFor } = require('./helpers/util');
 const { createKiosk } = require('./helpers/kiosk');
 const { compareVersions, getUpdateInfo } = require('../tv-host/linux/update');
-const { createHotspot, createWifi, parseFields, sanitizeError, validNetwork } = require('../tv-host/linux/wifi');
+const { parseFields, sanitizeError, validNetwork } = require('../tv-host/linux/wifi');
 
 const owner = { username: 'owner', password: 'synthetic-password' };
-const settled = () => new Promise(resolve => setTimeout(resolve, 20));
 
 test('TV power goes through fixed commands', async () => {
   const fixture = createKiosk({ device: { cec: true }, commands: { tv: ({ command }) => ({ ok: true, out: command === 'status' ? 'opening\npower status: standby\n' : '' }) } });
@@ -49,12 +48,14 @@ test('settings are checked, saved and need an administrator', async () => {
 
 test('Wi-Fi lists networks and joins one without keeping its password', async () => {
   const commands = {
+    'wifi-devices': () => ({ ok: true, out: 'wifi:connected:ChurchWiFi:wlan0\n' }),
     'wifi-list': () => ({ ok: true, out: '*:ChurchWiFi:92:WPA2\n::40:\n:My\\:Network:75:\n' }),
     'wifi-current': () => ({ ok: true, out: ':Other\n*:ChurchWiFi\n' }),
     'wifi-connect': ({ password }) => password === 'hunter2' ? { ok: true } : { ok: false, error: `bad secret ${password}` },
   };
-  const fixture = createKiosk({ device: { wifi: true }, commands });
+  const fixture = createKiosk({ device: { wifi: true, setup: 'auto' }, commands });
   const kiosk = fixture.boot();
+  await kiosk.watch();
   assert.deepEqual((await kiosk.local('state')).data.wifi, { supported: true });
   assert.deepEqual((await kiosk.local('wifi/networks')).data.networks, [
     { inUse: true, ssid: 'ChurchWiFi', signal: 92, security: 'WPA2' }, { inUse: false, ssid: 'My:Network', signal: 75, security: '--' }]);
@@ -62,7 +63,7 @@ test('Wi-Fi lists networks and joins one without keeping its password', async ()
   assert.equal((await kiosk.local('wifi/connect', { ssid: 'ChurchWiFi', password: 'hunter2' })).status, 200);
   const refused = await kiosk.local('wifi/connect', { ssid: 'Church: Guest "5GHz"\\Net', password: 'p a s s \u2014 x:y' });
   assert.deepEqual([refused.status, refused.data.error], [502, 'bad secret ***']);
-  assert.deepEqual(fixture.ran.at(-1), { name: 'wifi-connect', ssid: 'Church: Guest "5GHz"\\Net', password: 'p a s s \u2014 x:y' });
+  assert.deepEqual(fixture.ran.findLast(({ name }) => name === 'wifi-connect'), { name: 'wifi-connect', ssid: 'Church: Guest "5GHz"\\Net', password: 'p a s s \u2014 x:y' });
   assert.doesNotMatch(JSON.stringify([...fixture.storage]), /hunter2/);
 
   const wired = createKiosk().boot();
@@ -79,74 +80,6 @@ test('network names and passwords have limits', () => {
   assert.deepEqual(parseFields(''), ['']);
   assert.equal(sanitizeError('hunter2 appears twice: hunter2', 'hunter2'), '*** appears twice: ***');
   assert.equal(sanitizeError('', 'hunter2'), '');
-});
-
-test('the setup hotspot skips wired or claimed kiosks, retries a failed handover and forgets secrets', async () => {
-  let claimed = false, wired = true, success = false, pending = false, wake;
-  const ran = [];
-  const run = async (name, args) => {
-    ran.push(name);
-    if (name === 'wifi-devices') return { ok: true, out: wired ? 'ethernet:connected:Wired\nwifi:disconnected:' : 'wifi:disconnected:' };
-    if (name === 'sleep') return new Promise(resolve => { wake = resolve; });
-    if (name === 'wifi-connect') { assert.deepEqual(args, { ssid: 'Venue', password: 'synthetic-password' }); return { ok: success }; }
-    return { ok: true };
-  };
-  const marker = { exists: () => pending, set: () => { pending = true; }, clear: () => { pending = false; } };
-  const create = enabled => createHotspot({ run, wifi: createWifi({ run, supported: true }), marker, enabled, claimed: () => claimed });
-  const hotspot = create(true);
-  await hotspot.start();
-  assert.equal(hotspot.screen(), null, 'a cable is enough');
-  wired = false;
-  await create(false).start();
-  assert.ok(!ran.includes('hotspot-start'));
-  await hotspot.start();
-  const original = hotspot.screen().qr;
-  assert.match(original, /^WIFI:T:WPA;S:ServiceTimer-[0-9a-f]{8};P:[0-9a-f]{24};;$/);
-  assert.equal(pending, true);
-  claimed = true;
-  assert.ok(hotspot.handover('Venue', 'synthetic-password'));
-  assert.deepEqual(hotspot.screen(), { switching: true });
-  assert.equal(hotspot.handover('Venue', 'duplicate'), false);
-  wake(); await settled();
-  assert.notEqual(hotspot.screen().qr, original, 'a new hotspot starts after a failure');
-  const resumed = create(true);
-  await resumed.start();
-  assert.ok(resumed.active(), 'setup continues after a restart');
-  success = true;
-  assert.ok(resumed.handover('Venue', 'synthetic-password'));
-  wake(); await settled();
-  assert.equal(resumed.active(), false);
-  assert.equal(pending, false);
-  await resumed.start();
-  assert.equal(resumed.screen(), null);
-});
-
-test('the kiosk screen shows the hotspot until the phone hands over', async () => {
-  let release;
-  const commands = {
-    sleep: ({ ms }) => ms === 30000 ? undefined : new Promise(resolve => { release = resolve; }),
-    'wifi-devices': () => ({ ok: true, out: 'wifi:disconnected:' }),
-  };
-  const fixture = createKiosk({ device: { wifi: true, hotspot: true }, commands });
-  const kiosk = fixture.boot();
-  await waitFor(() => kiosk.display().wifi);
-  const { wifi, view } = kiosk.display();
-  assert.match(wifi.qr, /^WIFI:/);
-  assert.equal(view.screen, 'setup');
-  assert.equal((await kiosk.local('state')).data.wifi.setupHotspot, true);
-  const phone = kiosk.phone();
-  assert.equal((await phone('wifi/handover', { ssid: 'Hall', password: 'x' })).status, 401);
-  await kiosk.local('auth/setup', owner);
-  await phone('auth/login', owner);
-  assert.equal((await phone('wifi/handover', { ssid: 'Hall\u0000', password: 'x' })).status, 400);
-  assert.equal((await phone('wifi/handover', { ssid: 'Hall', password: 'venue-secret' })).status, 202);
-  assert.equal((await phone('wifi/handover', { ssid: 'Hall', password: 'venue-secret' })).status, 409);
-  assert.deepEqual(kiosk.display().wifi, { switching: true });
-  await waitFor(() => release);
-  release();
-  await waitFor(() => !kiosk.display().wifi);
-  assert.equal(fixture.storage.has('host.wifi'), false);
-  assert.doesNotMatch(JSON.stringify([...fixture.storage]), /venue-secret/);
 });
 
 test('the TV turns on once before the next service', async t => {

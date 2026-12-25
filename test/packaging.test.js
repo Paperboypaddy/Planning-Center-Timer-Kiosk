@@ -54,6 +54,9 @@ test('the Linux kiosk account can start one updater only', () => {
   assert.equal(ask(units, 'service-timer-update@1.2.3.service', 'stop'), 'ask');
   assert.equal(ask(units, 'service-timer-update@1.2.3.service', 'start', 'other'), 'ask');
   assert.equal(ask('org.freedesktop.login1.power-off'), 'ask');
+  // Wi-Fi and the kiosk's own hotspot, but not the rest of NetworkManager.
+  for (const id of ['network-control', 'wifi.share.open', 'wifi.share.protected']) assert.equal(ask('org.freedesktop.NetworkManager.' + id), 'yes', id);
+  for (const id of ['settings.modify.hostname', 'settings.modify.global-dns', 'enable-disable-network', 'reload']) assert.equal(ask('org.freedesktop.NetworkManager.' + id), 'ask', id);
 });
 
 test('generated kiosk colors match design/tokens.json', () => {

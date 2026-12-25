@@ -210,8 +210,10 @@ impl Kiosk {
 
     fn show(&self, snapshot: Value) {
         let screen = snapshot["view"]["screen"].as_str().unwrap_or_default();
-        // Signing in needs the internet, which the setup hotspot does not have.
-        self.sign_in.set_visible(matches!(screen, "setup" | "signin") && snapshot["wifi"].is_null());
+        // Without a network, only a new kiosk has a use for this: its first
+        // administrator can then choose a network in the settings.
+        let useful = snapshot["network"]["offline"] != true || snapshot["setupRequired"] == true;
+        self.sign_in.set_visible(matches!(screen, "setup" | "signin") && useful);
         if screen == "timer"
             && let Some(setup) = self.setup.take()
         {

@@ -46,6 +46,9 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     },
     peer: req => req.peer,
     trusted: req => req.local === true, // Only dispatchLocal sets this.
+    // Beside a kiosk without a screen, which has no place to show a code.
+    nearby: req => !!device?.network.nearby(req),
+    network: req => device?.network.status(req),
     setup,
     church,
     fingerprint: () => fingerprint,
@@ -121,19 +124,20 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   const dispatchLocal = ({ method, path, body, query }) => desktop
     ? handle({ method, path, body, query, peer: 'local', headers: { 'content-type': 'application/json' } }, true)
     : Promise.resolve(response(403, { error: 'This kiosk has no settings window.' }));
-  async function handle({ method, path, headers = {}, body, peer, query = {} }, local) {
+  async function handle({ method, path, headers = {}, body, peer, via, query = {} }, local) {
     const key = `${method} ${path}`;
     if (headers.origin) return response(403, { error: 'Use the Service Timer app.' });
     if (method !== 'GET' && method !== 'DELETE' && !/^application\/json(?:\s*;|$)/i.test(headers['content-type'] || '')) return response(415, { error: 'Expected JSON.' });
     const route = routes.get(key);
     if (!route) return response(404, { error: 'Unknown kiosk route.' });
-    const req = { method, path: path.slice(4), headers, body, peer, query, local };
+    const req = { method, path: path.slice(4), headers, body, peer, query, local,
+      via: local ? 'local' : via === 'bluetooth' ? via : 'network' };
     req.actor = local ? { username: 'This kiosk', role: 'admin', local: true } : auth.getSession(auth.sessionToken(req), scope);
     const result = response(200, {});
     const res = { status(code) { result.status = code; return this; }, set(name, value) { result.headers[name] = value; return this; },
       setHeader(name, value) { return this.set(name, value); }, json(value) { result.body = value; return this; } };
     try {
-      if (!publicRoutes.has(key)) {
+      if (!publicRoutes.has(key) && !device?.network.allows(key, req)) {
         if (!req.actor) return response(401, { error: 'Sign in first.' });
         let allowed = false;
         if (key === 'GET /api/pco/status') allowed = true;
@@ -152,7 +156,9 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   }
 
   function snapshot({ local }) {
-    return displaySnapshot({ timer, setup, pairing, location: { addresses, fingerprint }, wifi: device?.screen() || null, setupRequired: !config.admin,
+    const network = local && device?.network.screen() || null;
+    return displaySnapshot({ timer, setup, pairing, location: { addresses, fingerprint }, network, setupRequired: !config.admin,
+      offline: !demo && (network ? network.offline : !addresses.length),
       pcoConnected, organization: demo ? 'Demo auditorium' : config.organization, localSignIn: local && desktop,
       // TVs that follow a Linux kiosk may be its only screens, so they show the pairing symbols too.
       prompts: local || !!linux });
@@ -188,7 +194,8 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     }
     return invoke('POST', body);
   }
-  return { dispatch, dispatchLocal, display, demoAction, refresh: async () => { if (!demo) await setup.credential(); await pcoStatus(); }, tick: async () => { await device?.tick(); }, pcoStatus };
+  return { dispatch, dispatchLocal, display, demoAction, refresh: async () => { if (!demo) await setup.credential(); await pcoStatus(); }, tick: async () => { await device?.tick(); },
+    watch: async () => { await device?.network.watch(); }, pcoStatus };
 }
 
 module.exports = { createHost };

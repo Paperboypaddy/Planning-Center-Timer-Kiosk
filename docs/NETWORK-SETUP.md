@@ -19,8 +19,8 @@ desktop has its own network settings.
   kiosk opens its own Wi-Fi hotspot.
 - Setup ends by itself once a network is up again. In Bluetooth mode the system
   keeps looking for its known networks. In hotspot mode the radio is busy, so the
-  kiosk closes the hotspot for a short time every few minutes, unless a phone
-  is connected, and looks for them. A router that starts slower than the kiosk
+  kiosk closes the hotspot for a short time every few minutes and looks for
+  them. A connected phone puts this off, for at most 15 minutes. A router that starts slower than the kiosk
   must never leave it in setup.
 - A new kiosk with Bluetooth also offers it while it is online and has no
   administrator, so that a phone on another network can set it up.
@@ -61,9 +61,11 @@ so the radio link needs no trust, and every request, limit and rule stays the sa
 - `7b1e0002-…` (write with response): phone to kiosk.
 - `7b1e0003-…` (notify): kiosk to phone.
 - The first byte of each value is its kind: `1` open a new connection, `2` data,
-  `3` closed. The rest is data, only for kind `2`. Values fit the negotiated MTU.
+  `3` closed. The rest is data, only for kind `2`. Values fit the negotiated MTU
+  and are never longer than 512 bytes, the most that Bluetooth allows.
 - One phone at a time, and one connection at a time. Opening a new one ends the
-  one before. A phone that sends nothing for 60 seconds is disconnected.
+  one before. The phone ignores what arrives before its write of kind `1` is
+  confirmed: that still belongs to the last connection. A phone that sends nothing for 60 seconds is disconnected.
 
 The kiosk gives these requests `via: "bluetooth"`. Every other request has
 `via: "network"`. The transport sets this; a header cannot.
@@ -118,10 +120,12 @@ for the Bluetooth service, or uses the hotspot's own address.
   the administrator with no code, for 15 minutes after each start of the kiosk.
   Nearby means over Bluetooth or on the kiosk's own hotspot, never over the
   building's network. The app shows the kiosk's name and asks first. Turning the
-  kiosk off and on opens the 15 minutes again.
+  kiosk off and on opens the 15 minutes again. On the hotspot, the phone creates
+  the administrator before it sends the network, because the hotspot closes then.
 - **With an administrator:** the phone signs in with a kiosk administrator's
   username and password first. Planning Center accounts need the internet, so
   they cannot help here. The app sends a password only to a kiosk whose
   certificate this phone already knows. Otherwise: use an Ethernet cable or connect a screen.
 
-A kiosk that has a screen always asks for the code.
+A kiosk has a screen when a display was connected at its start or since. Then it
+always asks for the code.

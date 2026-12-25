@@ -1,11 +1,9 @@
 'use strict';
 
-const { randomBytes } = require('node:crypto');
-
-// Wi-Fi through NetworkManager, on a Raspberry Pi only. The app builds every
-// command itself; this module names the command and reads its output. A password
-// goes to NetworkManager and is never saved, logged or returned.
-const PROFILE = 'ServiceTimer-FirstRun'; // Also in linux/src/commands.rs.
+// Wi-Fi through NetworkManager. The app builds every command itself; this module
+// names the command and reads its output. A password goes to NetworkManager and
+// is never saved, logged or returned.
+const PROFILE = 'ServiceTimer-FirstRun'; // Our own hotspot. Also in linux/src/host/commands.rs.
 
 // nmcli -t separates fields with ':' and escapes ':' and '\' inside a value.
 function parseFields(line) {
@@ -23,24 +21,37 @@ function sanitizeError(message, secret) {
   return secret ? String(message || '').split(secret).join('***') : String(message || '');
 }
 
-function createWifi({ run, supported }) {
+function createWifi({ run, enabled }) {
+  let device = null; // Only a Wi-Fi that NetworkManager runs.
   const unsupported = { ok: false, error: 'Wi-Fi settings are not available on this computer.' };
   return {
-    supported,
+    supported: () => device !== null,
+    device: () => device,
+    // Finds the Wi-Fi, and says whether Wi-Fi or Ethernet is connected.
+    async look() {
+      if (!enabled) return false;
+      const list = rows((await run('wifi-devices')).out);
+      device = list.find(([type, state]) => type === 'wifi' && !['unmanaged', 'unavailable'].includes(state))?.[3] ?? null;
+      return list.some(([type, state, name]) => ['wifi', 'ethernet'].includes(type) && /^connected/.test(state) && name !== PROFILE);
+    },
+    // The ids of the networks it knows.
+    async saved() {
+      return rows((await run('wifi-saved')).out).filter(([, type, name]) => type === '802-11-wireless' && name !== PROFILE).map(([id]) => id);
+    },
     async networks() {
-      if (!supported) return unsupported;
+      if (device === null) return unsupported;
       const result = await run('wifi-list');
       if (!result.ok) return { ok: false, error: result.error || 'Could not look for networks.' };
       return { ok: true, networks: rows(result.out).filter(([, ssid]) => ssid).map(([inUse, ssid, signal, security]) =>
         ({ inUse: inUse === '*', ssid, signal: Number(signal) || 0, security: security || '--' })) };
     },
     async status() {
-      if (!supported) return { supported: false, connectedSsid: null };
+      if (device === null) return { supported: false, connectedSsid: null };
       const result = await run('wifi-current');
       return { supported: true, connectedSsid: rows(result.out).find(([inUse]) => inUse === '*')?.[1] || null };
     },
     async connect(ssid, password) {
-      if (!supported) return unsupported;
+      if (device === null) return unsupported;
       const result = await run('wifi-connect', { ssid, password });
       return result.ok ? { ok: true } : { ok: false, error: sanitizeError(result.error, password) || 'Could not connect.' };
     },
@@ -54,51 +65,4 @@ function validNetwork(ssid, password) {
   return bytes <= 32 && !/[\0-\x1f\x7f]/.test(ssid + password);
 }
 
-// The setup hotspot, on a prepared Pi that asked for it. `marker` survives a
-// restart between creating the administrator and joining the venue's Wi-Fi. It
-// holds no secret.
-function createHotspot({ run, wifi, marker, enabled, claimed }) {
-  let network = null, switching = false;
-  const remove = () => run('hotspot-stop');
-  const clear = () => { network = null; marker.clear(); };
-
-  async function start() {
-    if (!enabled || !wifi.supported || (claimed() && !marker.exists())) return;
-    const devices = await run('wifi-devices');
-    if (!devices.ok) return;
-    const list = rows(devices.out);
-    const previous = list.some(([type, , name]) => type === 'wifi' && name === PROFILE);
-    if (list.some(([type, state, name]) => ['wifi', 'ethernet'].includes(type) && state === 'connected' && name !== PROFILE)) {
-      if (marker.exists()) { await remove(); clear(); }
-      return;
-    }
-    if (!previous && !list.some(([type, state]) => type === 'wifi' && state === 'disconnected')) return;
-    if (marker.exists()) await remove();
-    marker.set();
-    const ssid = 'ServiceTimer-' + randomBytes(4).toString('hex');
-    const password = randomBytes(12).toString('hex');
-    if (!(await run('hotspot-start', { ssid, password })).ok) return;
-    if (!(await run('hotspot-manual')).ok) { await remove(); return; }
-    network = { ssid, qr: `WIFI:T:WPA;S:${ssid};P:${password};;` };
-  }
-
-  function handover(ssid, password) {
-    if (switching || !network || ssid === network.ssid) return false;
-    switching = true;
-    // Answer the phone over the pinned connection before Wi-Fi drops.
-    void (async () => {
-      try {
-        await run('sleep', { ms: 1500 });
-        await remove();
-        network = null;
-        if ((await wifi.connect(ssid, password)).ok) clear();
-        else await start();
-      } catch { network = null; }
-      finally { switching = false; }
-    })();
-    return true;
-  }
-  return { start, handover, active: () => !!network || switching, screen: () => switching ? { switching: true } : network };
-}
-
-module.exports = { createHotspot, createWifi, parseFields, sanitizeError, validNetwork };
+module.exports = { createWifi, parseFields, sanitizeError, validNetwork };

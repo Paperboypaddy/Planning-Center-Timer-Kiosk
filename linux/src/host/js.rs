@@ -1,6 +1,6 @@
 //! Runs the shared JavaScript host on its own thread. Everything goes through
 //! one queue, so the bundle never sees two calls at once.
-use super::{Result, commands, http::Client, identity::{Identity, hex, sha256}, storage::Storage};
+use super::{Host, Result, bluetooth::Bluetooth, commands, http::Client, identity::{Identity, hex, sha256}, server, storage::Storage};
 use aws_lc_rs::{constant_time, rand};
 use base64::{Engine, prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD}};
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Runtime};
@@ -9,9 +9,9 @@ use std::{
     collections::HashMap,
     cell::RefCell,
     rc::Rc,
-    sync::{Arc, mpsc::{Receiver, Sender}},
+    sync::{Arc, Once, OnceLock, Weak, mpsc::{Receiver, Sender}},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/host.js"));
@@ -52,6 +52,10 @@ pub struct Bridge {
     pub client: Client,
     pub device: Value,
     pub synthetic: bool,
+    pub bluetooth: Bluetooth,
+    pub started: Instant,
+    /// Set once the listener is open.
+    pub host: OnceLock<Weak<Host>>,
 }
 
 fn random(count: usize) -> Result<Vec<u8>> {
@@ -61,6 +65,23 @@ fn random(count: usize) -> Result<Vec<u8>> {
 }
 
 impl Bridge {
+    fn host(&self) -> Option<Arc<Host>> {
+        self.host.get()?.upgrade()
+    }
+
+    /// Phones find a scanned kiosk by this name.
+    fn start_bluetooth(&self) -> Result<()> {
+        let host = self.host.get().ok_or("still starting")?.clone();
+        if host.upgrade().is_some_and(|host| host.pretends_bluetooth()) {
+            return Ok(());
+        }
+        let identity = self.identity.clone();
+        let name = format!("Service Timer {}", identity.fingerprint_hex()[..4].to_uppercase());
+        self.bluetooth.start(name, move |stream| {
+            let _ = server::serve(stream, "bluetooth", "bluetooth", &identity, server::answer(&host));
+        })
+    }
+
     /// Answers at once, on the host's thread.
     fn call(&self, method: &str, args: &Value) -> Result<Value> {
         let text = |name: &str| args[name].as_str().ok_or("missing text");
@@ -95,6 +116,19 @@ impl Bridge {
             }
             "fingerprint" => json!(self.identity.fingerprint()),
             "fingerprintHex" => json!(self.identity.fingerprint_hex()),
+            // Milliseconds that no change of the clock can move.
+            "uptime" => json!(self.started.elapsed().as_millis() as u64),
+            "addresses" => {
+                let Some(host) = self.host() else { return Ok(json!([])) };
+                let found = host.addresses();
+                json!(found.iter().map(|found| json!({
+                    "device": found.device, "address": found.address.to_string(), "prefix": found.prefix, "url": host.url(found.address),
+                })).collect::<Vec<_>>())
+            }
+            "bluetooth" => {
+                let (running, phone) = self.bluetooth.state();
+                json!({ "running": running || self.host().is_some_and(|host| host.pretends_bluetooth()), "phone": phone })
+            }
             "symbols" => json!(self.identity.symbols(&BASE64_STANDARD.decode(text("nonce")?)?)),
             _ => return Err("unknown call".into()),
         })
@@ -111,6 +145,19 @@ impl Bridge {
             }
             "sleep" => {
                 thread::sleep(Duration::from_millis(args["ms"].as_u64().unwrap_or(0).min(60_000)));
+                Value::Null
+            }
+            "bluetooth-start" => match self.start_bluetooth() {
+                Ok(()) => json!({ "ok": true }),
+                Err(error) => {
+                    // It is tried again every minute.
+                    static SAID: Once = Once::new();
+                    SAID.call_once(|| eprintln!("Bluetooth is not available: {error}"));
+                    json!({ "ok": false })
+                }
+            },
+            "bluetooth-stop" => {
+                self.bluetooth.stop();
                 Value::Null
             }
             _ => commands::run(name, args),

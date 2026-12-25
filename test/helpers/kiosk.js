@@ -72,17 +72,36 @@ function nativeCalls({ storage, identity, other }) {
 
 // A Linux kiosk. Options:
 //   config    an existing config file, in any older format
-//   device    what the computer has: cec, wifi, hotspot, headless, canReboot...
+//   device    what the computer has: cec, wifi, setup, headless, canReboot...
 //   commands  { [name]: args => ({ ok, out, error }) } for the app's commands
 //   pcoBase   a mock Planning Center Services API; releases(url) mocks GitHub
 //   people    { [code]: identity claims }. Without it every code signs in.
 //   now       the clock
-function createKiosk({ config, device, commands = {}, pcoBase, releases, people, accessToken = 'synthetic-access', now = Date.now } = {}) {
+//   radio     the network cards, which a test may change at any time:
+//               addresses  [{ device, address, prefix }], up now
+//               bluetooth  whether the adapter works; `running` and `phone` follow
+//               uptime     milliseconds; a kiosk that sleeps moves it on
+function createKiosk({ config, device, commands = {}, pcoBase, releases, people, accessToken = 'synthetic-access', now = Date.now, radio } = {}) {
   const storage = new Map(config ? [['host.config', config]] : []);
   const identity = certificate();
   const ran = [], tokenRequests = [];
-  const info = { version: '2026.8.5', updateRepo: 'example/kiosk', headless: false, cec: false, wifi: false, hotspot: false,
+  const info = { version: '2026.8.5', updateRepo: 'example/kiosk', headless: false, cec: false, wifi: false, setup: null,
     canUpdate: false, canReboot: false, legacyKey: null, ...device };
+
+  const cards = radio || { addresses: [{ device: 'eth0', address: '192.0.2.4', prefix: 24 }], uptime: 0 };
+  const addresses = () => cards.addresses.map(card => ({ ...card, url: `https://${card.address}:8443` }));
+  const hotspot = up => {
+    cards.addresses = cards.addresses.filter(({ address }) => address !== '10.42.0.1');
+    if (up) cards.addresses.push({ device: 'wlan0', address: '10.42.0.1', prefix: 24 });
+    return { ok: true, out: '' };
+  };
+  const radios = {
+    'bluetooth-start': () => ({ ok: cards.running = !!cards.bluetooth }),
+    'bluetooth-stop': () => { cards.running = false; },
+    'hotspot-start': () => hotspot(true),
+    'hotspot-stop': () => hotspot(false),
+    sleep: ({ ms }) => { cards.uptime += ms; },
+  };
 
   async function request({ method, url, headers, body }) {
     const reply = (status, data) => ({ status, body: data === undefined ? '' : JSON.stringify(data), headers: {} });
@@ -111,7 +130,7 @@ function createKiosk({ config, device, commands = {}, pcoBase, releases, people,
       case 'verify': value = await bcrypt.compare(args.password, args.hash); break;
       default:
         ran.push({ name, ...args });
-        value = commands[name] ? await commands[name](args) : { ok: true, out: '' };
+        value = commands[name] || radios[name] ? await (commands[name] || radios[name])(args) : { ok: true, out: '' };
     }
     return JSON.stringify({ ok: true, value });
   }
@@ -120,6 +139,9 @@ function createKiosk({ config, device, commands = {}, pcoBase, releases, people,
     const context = vm.createContext({ setTimeout, clearTimeout, TVNativeDemo: false, TVNativeDesktop: true,
       TVNative: { run, call: nativeCalls({ storage, identity, other: method => {
         if (method === 'device') return info;
+        if (method === 'uptime') return cards.uptime;
+        if (method === 'addresses') return addresses();
+        if (method === 'bluetooth') return { running: !!cards.running, phone: !!cards.phone };
         throw new Error('Unknown native call ' + method);
       } }) } });
     vm.runInContext('Date', context).now = now;
@@ -133,17 +155,18 @@ function createKiosk({ config, device, commands = {}, pcoBase, releases, people,
       dispatch,
       tick: () => context.serviceTimerTick(),
       refresh: () => context.serviceTimerRefresh(),
-      display: (addresses = ['https://192.0.2.4:8443']) => JSON.parse(context.serviceTimerDisplay(JSON.stringify(addresses))),
+      watch: () => context.serviceTimerNetwork(),
+      display: (shown = addresses().map(({ url }) => url)) => JSON.parse(context.serviceTimerDisplay(JSON.stringify(shown))),
       // The kiosk's own window.
       async local(route, body, method) {
         const { status, body: data } = JSON.parse(await context.serviceTimerDispatchLocal(JSON.stringify(parse(route, body, method))));
         return { status, data };
       },
       // One paired phone with its own session.
-      phone(peer = '192.0.2.10') {
+      phone(peer = '192.0.2.10', via) {
         let cookie;
         return async (route, body, { method, headers } = {}) => {
-          const reply = await dispatch({ ...parse(route, body, method), peer, headers: { 'content-type': 'application/json', ...(cookie && { cookie }), ...headers } });
+          const reply = await dispatch({ ...parse(route, body, method), peer, via, headers: { 'content-type': 'application/json', ...(cookie && { cookie }), ...headers } });
           if (reply.headers['Set-Cookie']) cookie = reply.headers['Set-Cookie'].split(';')[0];
           return { status: reply.status, data: reply.body, headers: reply.headers };
         };

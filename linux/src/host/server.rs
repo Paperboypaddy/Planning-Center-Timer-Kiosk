@@ -1,10 +1,11 @@
-//! Pinned TLS connections from phones, TVs and remotes. One request each, only
-//! below /api, with the same limits as apple/Host/HostRuntime.swift.
-use super::{Host, identity::Identity};
+//! Pinned TLS connections from phones, TVs and remotes, over the network or over
+//! Bluetooth. One request each, only below /api, with the same limits as
+//! apple/Host/HostRuntime.swift.
+use super::{Answer, Host, identity::Identity};
 use serde_json::{Map, Value, json};
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, Shutdown, TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     sync::{Arc, Weak, atomic::{AtomicUsize, Ordering}},
     thread,
     time::{Duration, Instant},
@@ -16,28 +17,47 @@ const TOTAL: usize = 80_000;
 const HEADERS: usize = 16_384;
 const BODY: usize = 65_536;
 
-/// A socket that gives up when the whole connection has taken too long.
-struct Timed {
-    stream: TcpStream,
+/// What carries a connection.
+pub trait Transport: Read + Write {
+    /// How long the next read or write may take.
+    fn limit(&mut self, left: Duration) -> io::Result<()>;
+    /// Everything is written.
+    fn finish(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Transport for TcpStream {
+    fn limit(&mut self, left: Duration) -> io::Result<()> {
+        self.set_read_timeout(Some(left))?;
+        self.set_write_timeout(Some(left))
+    }
+    fn finish(&mut self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+    }
+}
+
+/// Gives up when the whole connection has taken too long.
+struct Timed<S> {
+    stream: S,
     deadline: Instant,
 }
-impl Timed {
-    fn left(&self) -> io::Result<Option<Duration>> {
+impl<S: Transport> Timed<S> {
+    fn left(&self) -> io::Result<Duration> {
         match self.deadline.checked_duration_since(Instant::now()) {
-            Some(left) if !left.is_zero() => Ok(Some(left)),
+            Some(left) if !left.is_zero() => Ok(left),
             _ => Err(io::ErrorKind::TimedOut.into()),
         }
     }
 }
-impl Read for Timed {
+impl<S: Transport> Read for Timed<S> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.stream.set_read_timeout(self.left()?)?;
+        self.stream.limit(self.left()?)?;
         self.stream.read(buffer)
     }
 }
-impl Write for Timed {
+impl<S: Transport> Write for Timed<S> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.stream.set_write_timeout(self.left()?)?;
+        self.stream.limit(self.left()?)?;
         self.stream.write(bytes)
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -128,14 +148,9 @@ fn response(status: u16, body: &Value, headers: Option<&Map<String, Value>>) -> 
     (head + "\r\n" + &body).into_bytes()
 }
 
-fn serve(stream: TcpStream, identity: &Identity, answer: impl FnOnce(Value, Duration) -> (u16, Value, Option<Map<String, Value>>)) -> io::Result<()> {
-    let peer = match stream.peer_addr()?.ip() {
-        IpAddr::V6(address) => address.to_canonical().to_string(),
-        address => address.to_string(),
-    };
+/// `via` says what carried the request. Nothing in the request can change it.
+pub fn serve(stream: impl Transport, peer: &str, via: &str, identity: &Identity, answer: impl FnOnce(Value, Duration) -> Answer) -> io::Result<()> {
     let mut stream = Timed { stream, deadline: Instant::now() + CONNECTION };
-    stream.stream.set_nodelay(true)?;
-
     let mut acceptor = rustls::server::Acceptor::default();
     let accepted = loop {
         if acceptor.read_tls(&mut stream)? == 0 {
@@ -157,12 +172,12 @@ fn serve(stream: TcpStream, identity: &Identity, answer: impl FnOnce(Value, Dura
     let mut bytes = Vec::new();
     let mut chunk = [0; 8192];
     let (status, body, headers) = loop {
-        match parse(&bytes, &peer) {
+        match parse(&bytes, peer) {
             Request::Incomplete => {}
             Request::Refused(status, message) => break (status, json!({ "error": message }), None),
-            Request::Ready(request) => {
-                let left = tls.sock.left()?.unwrap_or_default();
-                break answer(request, left);
+            Request::Ready(mut request) => {
+                request["via"] = via.into();
+                break answer(request, tls.sock.left()?);
             }
         }
         match tls.read(&mut chunk)? {
@@ -173,7 +188,7 @@ fn serve(stream: TcpStream, identity: &Identity, answer: impl FnOnce(Value, Dura
     tls.write_all(&response(status, &body, headers.as_ref()))?;
     tls.conn.send_close_notify();
     tls.flush()?;
-    tls.sock.stream.shutdown(Shutdown::Write)
+    tls.sock.stream.finish()
 }
 
 /// Accepts connections until the host is gone.
@@ -189,25 +204,36 @@ pub fn listen(listener: TcpListener, host: Weak<Host>, identity: Arc<Identity>) 
                 thread::sleep(Duration::from_millis(200));
                 continue;
             };
-            if open.load(Ordering::Acquire) >= CONNECTIONS {
-                continue;
-            }
-            open.fetch_add(1, Ordering::AcqRel);
-            let guard = Open(open.clone());
+            let Some(guard) = Open::below(&open, CONNECTIONS) else { continue };
             let (host, identity) = (host.clone(), identity.clone());
             let _ = thread::Builder::new().name("host-connection".into()).spawn(move || {
                 let _guard = guard;
-                let _ = serve(stream, &identity, |request, left| match host.upgrade() {
-                    Some(host) => host.dispatch(&request, left),
-                    None => (503, json!({ "error": super::STARTING }), None),
-                });
+                let Ok(peer) = stream.peer_addr() else { return };
+                let _ = stream.set_nodelay(true);
+                let _ = serve(stream, &peer.ip().to_canonical().to_string(), "network", &identity, answer(&host));
             });
         }
     })?;
     Ok(())
 }
 
-struct Open(Arc<AtomicUsize>);
+/// Hands a request to the bundle.
+pub fn answer(host: &Weak<Host>) -> impl FnOnce(Value, Duration) -> Answer {
+    move |request, left| match host.upgrade() {
+        Some(host) => host.dispatch(&request, left),
+        None => (503, json!({ "error": super::STARTING }), None),
+    }
+}
+
+/// One of the connections that may be open at the same time.
+pub struct Open(Arc<AtomicUsize>);
+impl Open {
+    pub fn below(open: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
+        // The guard also takes itself off again when there are too many.
+        let guard = Self(open.clone());
+        (open.fetch_add(1, Ordering::AcqRel) < limit).then_some(guard)
+    }
+}
 impl Drop for Open {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
@@ -215,13 +241,13 @@ impl Drop for Open {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::host::tests::folder;
     use rustls::{
-        ClientConfig, ClientConnection, NamedGroup, SignatureScheme, StreamOwned,
+        ClientConfig, ClientConnection, NamedGroup, SignatureScheme, StreamOwned, SupportedProtocolVersion,
         client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        crypto::aws_lc_rs,
+        crypto::{CryptoProvider, aws_lc_rs},
         pki_types::{CertificateDer, ServerName, UnixTime},
     };
 
@@ -291,6 +317,16 @@ mod tests {
         }
     }
 
+    /// A phone's side of the connection.
+    pub fn client<S: Read + Write>(socket: S) -> StreamOwned<ClientConnection, S> {
+        connect(socket, aws_lc_rs::default_provider(), rustls::ALL_VERSIONS)
+    }
+    fn connect<S: Read + Write>(socket: S, provider: CryptoProvider, versions: &[&'static SupportedProtocolVersion]) -> StreamOwned<ClientConnection, S> {
+        let config = ClientConfig::builder_with_provider(provider.into()).with_protocol_versions(versions).unwrap()
+            .dangerous().with_custom_certificate_verifier(Arc::new(Pinned)).with_no_client_auth();
+        StreamOwned::new(ClientConnection::new(Arc::new(config), ServerName::try_from("kiosk.local").unwrap()).unwrap(), socket)
+    }
+
     #[test]
     fn phones_get_a_post_quantum_group_whenever_they_offer_one() {
         use NamedGroup::{X25519, X25519MLKEM768, secp256r1};
@@ -300,7 +336,7 @@ mod tests {
         let ours = identity.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
-                serve(stream.unwrap(), &ours, |request, _| (200, json!({ "path": request["path"] }), None)).unwrap();
+                serve(stream.unwrap(), "192.0.2.1", "network", &ours, |request, _| (200, json!({ "path": request["path"] }), None)).unwrap();
             }
         });
         for (offered, expected, versions) in [
@@ -312,10 +348,7 @@ mod tests {
         ] {
             let mut provider = aws_lc_rs::default_provider();
             provider.kx_groups = offered.iter().map(|name| *aws_lc_rs::ALL_KX_GROUPS.iter().find(|group| group.name() == *name).unwrap()).collect();
-            let config = ClientConfig::builder_with_provider(provider.into()).with_protocol_versions(versions).unwrap()
-                .dangerous().with_custom_certificate_verifier(Arc::new(Pinned)).with_no_client_auth();
-            let connection = ClientConnection::new(Arc::new(config), ServerName::try_from("kiosk.local").unwrap()).unwrap();
-            let mut tls = StreamOwned::new(connection, TcpStream::connect(address).unwrap());
+            let mut tls = connect(TcpStream::connect(address).unwrap(), provider, versions);
             tls.write_all(b"GET /api/state HTTP/1.1\r\nHost: kiosk\r\n\r\n").unwrap();
             let mut reply = String::new();
             tls.read_to_string(&mut reply).unwrap();

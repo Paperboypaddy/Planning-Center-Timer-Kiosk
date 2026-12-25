@@ -1,24 +1,20 @@
 'use strict';
 
-// What only a Linux kiosk manages itself: TV power over HDMI, Wi-Fi, the
+// What only a Linux kiosk manages itself: TV power over HDMI, its network, the
 // restart schedule and updates. Every other kiosk leaves these to its own OS.
 const pco = require('../../server/pco');
 const { cronFromTime, parseCron } = require('./cron');
 const { normalize } = require('./config');
+const { createNetwork } = require('./network');
 const { createScheduler } = require('./scheduler');
 const { getUpdateInfo, readProgress, releasesUrl } = require('./update');
-const { createHotspot, createWifi, validNetwork } = require('./wifi');
+const { createWifi } = require('./wifi');
 
 // call(method, args) answers at once. run(command, args) starts one of the
 // app's fixed commands and resolves with { ok, out, error }.
 function createLinux({ call, run, now = Date.now }) {
   const info = call('device', {});
-  const wifi = createWifi({ run, supported: info.wifi });
-  const file = name => ({
-    exists: () => call('exists', { name }),
-    set: () => call('writeText', { name, text: 'pending\n' }),
-    clear: () => call('remove', { name }),
-  });
+  const wifi = createWifi({ run, enabled: info.wifi });
   async function power(command) {
     if (!info.cec) return { ok: false, error: 'Install cec-client to control the TV.' };
     const result = await run('tv', { command });
@@ -26,7 +22,8 @@ function createLinux({ call, run, now = Date.now }) {
   }
 
   function mount(api, { config, save, credential, claimed }) {
-    const hotspot = createHotspot({ run, wifi, marker: file('host.wifi'), enabled: info.hotspot, claimed });
+    const network = createNetwork({ call, run, wifi, setup: info.setup, headless: info.headless, claimed });
+    network.mount(api);
     const scheduler = createScheduler({ config, saveServices: services => save({ services }), pco, credential, now,
       powerOn: () => power('on'), reboot: async () => { if (info.canReboot) await run('reboot'); } });
     const updates = () => getUpdateInfo({ repo: info.updateRepo, version: info.version, includePrereleases: config().update.includePrereleases });
@@ -61,27 +58,6 @@ function createLinux({ call, run, now = Date.now }) {
       res.json({ ok: true });
     });
 
-    api.get('/api/wifi/status', async (req, res) => res.json(await wifi.status()));
-    api.get('/api/wifi/networks', async (req, res) => {
-      const { ok, networks, error } = await wifi.networks();
-      if (!ok) return res.status(502).json({ error });
-      res.json({ supported: true, networks });
-    });
-    api.post('/api/wifi/connect', async (req, res) => {
-      const { ssid, password = '' } = req.body || {};
-      if (!validNetwork(ssid, password)) return res.status(400).json({ error: 'Enter a valid Wi-Fi name and password.' });
-      const { ok, error } = await wifi.connect(ssid, password);
-      if (!ok) return res.status(502).json({ error });
-      res.json({ ok: true });
-    });
-    // From a phone that joined the setup hotspot.
-    api.post('/api/wifi/handover', (req, res) => {
-      const { ssid, password = '' } = req.body || {};
-      if (!validNetwork(ssid, password)) return res.status(400).json({ error: 'Enter a valid Wi-Fi name and password.' });
-      if (!claimed() || !hotspot.handover(ssid, password)) return res.status(409).json({ error: 'The setup hotspot is unavailable or busy.' });
-      res.status(202).json({ accepted: true });
-    });
-
     api.get('/api/update/status', async (req, res) => {
       try { res.json({ ...await updates(), canApplyUpdate: info.canUpdate }); }
       catch { res.status(502).json({ error: 'Could not check for updates. Check the internet connection.' }); }
@@ -98,17 +74,14 @@ function createLinux({ call, run, now = Date.now }) {
       res.json({ ok: true, version: offer.latestVersion });
     });
 
-    // A network needs a moment after start-up before a hotspot makes sense.
-    if (info.hotspot) void run('sleep', { ms: 30000 }).then(hotspot.start).catch(() => {});
-
     return {
       tick: scheduler.tick,
-      screen: hotspot.screen,
+      network,
       state: () => ({
         version: info.version,
         tv: { available: info.cec, ...config().tv },
         reboot: { supported: info.canReboot, ...config().reboot },
-        wifi: { supported: wifi.supported, ...(hotspot.active() && { setupHotspot: true }) },
+        wifi: { supported: wifi.supported() },
         updatePrereleases: config().update.includePrereleases,
         canApplyUpdate: info.canUpdate,
       }),

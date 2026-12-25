@@ -18,10 +18,6 @@ pub fn find(program: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?).map(|dir| dir.join(program)).find(|path| path.is_file())
 }
 
-pub fn is_raspberry_pi() -> bool {
-    fs::read_to_string("/proc/device-tree/model").is_ok_and(|model| model.to_ascii_lowercase().contains("raspberry pi"))
-}
-
 fn text(args: &Value, name: &str, limit: usize) -> Result<String, String> {
     let value = args[name].as_str().ok_or("Missing value.")?;
     if value.len() > limit || value.chars().any(char::is_control) {
@@ -36,6 +32,13 @@ fn network(args: &Value) -> Result<(String, String), String> {
         return Err("Enter a valid Wi-Fi name and password.".into());
     }
     Ok((ssid, password))
+}
+
+/// A network card, or the id of a saved network.
+fn word(args: &Value, name: &str) -> Result<String, String> {
+    let value = text(args, name, 36)?;
+    let plain = value.starts_with(|c: char| c.is_ascii_alphanumeric()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    if plain { Ok(value) } else { Err("Invalid value.".into()) }
 }
 
 pub fn valid_version(version: &str) -> bool {
@@ -78,23 +81,38 @@ fn plan(name: &str, args: &Value) -> Result<Plan, String> {
             seconds: 12,
             secret: String::new(),
         },
-        "wifi-list" => nmcli(30, &["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "yes"]),
-        "wifi-current" => nmcli(15, &["-t", "-f", "IN-USE,SSID", "device", "wifi"]),
-        "wifi-devices" => nmcli(20, &["-t", "-f", "TYPE,STATE,CONNECTION", "device", "status"]),
+        "wifi-list" => nmcli(16, &["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "yes"]),
+        "wifi-current" => nmcli(15, &["-t", "-f", "IN-USE,SSID", "device", "wifi", "list", "--rescan", "no"]),
+        "wifi-devices" => nmcli(20, &["-t", "-f", "TYPE,STATE,CONNECTION,DEVICE", "device", "status"]),
+        "wifi-saved" => nmcli(15, &["-t", "-f", "UUID,TYPE,NAME", "connection", "show"]),
+        "wifi-forget" => nmcli(20, &["connection", "delete", "uuid", &word(args, "id")?]),
+        // Also lets NetworkManager try a network again after it gave up.
+        "wifi-resume" => nmcli(15, &["--wait", "0", "device", "connect", &word(args, "device")?]),
         "wifi-connect" => {
             let (ssid, password) = network(args)?;
-            let mut list = vec!["device", "wifi", "connect", &ssid];
+            // A phone over Bluetooth waits for this, and it has 50 seconds.
+            let mut list = vec!["--wait", "28", "device", "wifi", "connect", &ssid];
             if !password.is_empty() {
                 list.extend(["password", &password]);
             }
-            Plan { secret: password.clone(), ..nmcli(60, &list) }
+            Plan { secret: password.clone(), ..nmcli(30, &list) }
         }
-        "hotspot-start" => {
-            let (ssid, password) = network(args)?;
-            let list = ["device", "wifi", "hotspot", "con-name", HOTSPOT, "ssid", &ssid, "password", &password];
-            Plan { secret: password.clone(), ..nmcli(20, &list) }
+        // Never saved, so a restart does not bring it back.
+        "hotspot-add" => {
+            let (device, (ssid, password)) = (word(args, "device")?, network(args)?);
+            let mut list = vec!["connection", "add", "save", "no", "type", "wifi", "ifname", &device, "con-name", HOTSPOT, "autoconnect", "no", "ssid", &ssid,
+                "802-11-wireless.mode", "ap", "802-11-wireless.band", "bg", "ipv4.method", "shared", "ipv6.method", "disabled"];
+            if !password.is_empty() {
+                list.extend(["802-11-wireless-security.key-mgmt", "wpa-psk", "802-11-wireless-security.proto", "rsn", "802-11-wireless-security.pairwise", "ccmp",
+                    "802-11-wireless-security.group", "ccmp", "802-11-wireless-security.pmf", "1", "802-11-wireless-security.psk", &password]);
+            }
+            Plan { secret: password.clone(), ..nmcli(15, &list) }
         }
-        "hotspot-manual" => nmcli(20, &["connection", "modify", HOTSPOT, "connection.autoconnect", "no"]),
+        "hotspot-start" => nmcli(30, &["--wait", "25", "connection", "up", "id", HOTSPOT]),
+        "hotspot-phones" => {
+            let args = ["dev", &word(args, "device")?, "station", "dump"].map(String::from).into();
+            Plan { program: "iw", args, input: "", seconds: 10, secret: String::new() }
+        }
         "hotspot-stop" => nmcli(20, &["connection", "delete", "id", HOTSPOT]),
         "reboot" => Plan { program: "systemctl", args: vec!["reboot".into()], input: "", seconds: 20, secret: String::new() },
         "update" => {
@@ -190,12 +208,21 @@ mod tests {
             ("wifi-connect", json!({ "ssid": "--ask", "password": "" })),
             ("wifi-connect", json!({ "ssid": "a\nb", "password": "" })),
             ("wifi-connect", json!({ "ssid": "x".repeat(33), "password": "" })),
+            ("wifi-forget", json!({ "id": "a b" })),
+            ("wifi-resume", json!({ "device": "--help" })),
+            ("hotspot-phones", json!({})),
+            ("hotspot-add", json!({ "device": "wlan0", "ssid": "-a", "password": "" })),
         ] {
             assert!(plan(name, &args).is_err(), "{name} {args}");
             assert_eq!(run(name, &args)["ok"], false);
         }
         let connect = plan("wifi-connect", &json!({ "ssid": "Hall $(x)", "password": "synthetic pass" })).unwrap();
-        assert_eq!(connect.args, ["device", "wifi", "connect", "Hall $(x)", "password", "synthetic pass"]);
+        assert_eq!(connect.args, ["--wait", "28", "device", "wifi", "connect", "Hall $(x)", "password", "synthetic pass"]);
+        let hotspot = |password: &str| plan("hotspot-add", &json!({ "device": "wlan0", "ssid": "Service Timer A1B2", "password": password })).unwrap();
+        assert!(hotspot("").args.windows(2).any(|pair| pair == ["ssid", "Service Timer A1B2"]));
+        assert!(!hotspot("").args.concat().contains("security"), "an open network has no security settings");
+        assert_eq!(hotspot("synthetic-pass").args.last().unwrap(), "synthetic-pass");
+        assert_eq!(hotspot("synthetic-pass").secret, "synthetic-pass");
         assert_eq!(plan("update", &json!({ "version": "2026.8.5-beta.2" })).unwrap().args[2], "service-timer-update@2026.8.5-beta.2.service");
     }
 

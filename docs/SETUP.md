@@ -39,11 +39,11 @@ sudo apt install ./service-timer_*.deb
 | Option for `install.sh` | Effect |
 | --- | --- |
 | `KIOSK_PANEL_PORT=443` | Also answer on this port. The kiosk always answers on 8443 |
-| `KIOSK_PI_SETUP=1` | A Raspberry Pi without a network offers a Wi-Fi hotspot for its first setup |
+| `KIOSK_SETUP=hotspot` | How a phone gives the kiosk its Wi-Fi: `auto`, `bluetooth`, `hotspot` or `off`. See [below](#give-the-kiosk-a-network) |
 | `KIOSK_VERSION=2026.8.5` | Install this release and not the newest |
 | `KIOSK_STAGE_IMAGE=1` | Prepare a disk image. See [below](#prepare-a-disk-image) |
 
-Put the option before `bash`, for example `sudo KIOSK_PI_SETUP=1 bash install.sh`.
+Put the option before `bash`, for example `sudo KIOSK_PANEL_PORT=443 bash install.sh`.
 The choices are kept in `/etc/default/service-timer`.
 
 ## 2. Sign in
@@ -51,7 +51,8 @@ The choices are kept in `/etc/default/service-timer`.
 The kiosk screen shows a code.
 
 **With a phone:** Install Service Timer on an iPhone or Android phone and join
-the kiosk's network. Choose **Scan kiosk QR** in the app and scan the screen.
+the kiosk's network. (If the kiosk has no network yet, [the phone can choose
+one](#give-the-kiosk-a-network).) Choose **Scan kiosk QR** in the app and scan the screen.
 Create the administrator with a password of at least eight characters.
 Planning Center sign-in then opens by itself. A code works for three minutes,
 and the screen shows a new one when it expires.
@@ -94,21 +95,38 @@ sudo apt purge caddy nodejs lightdm matchbox-window-manager unclutter
 
 - The installer no longer sets up Tailscale. An existing Tailscale keeps working.
 
-## Wi-Fi hotspot for the first setup
+## Give the kiosk a network
 
-This is a pilot for the Raspberry Pi with NetworkManager. Turn it on with
-`KIOSK_PI_SETUP=1`. If a new kiosk has no network for 30 seconds, it starts a
-temporary one:
+An Ethernet cable is the simplest way. For Wi-Fi, a phone can choose the network,
+at the first setup and whenever the network goes away. The kiosk waits 30 seconds
+after its start, or a minute later on, and then shows a code.
 
-1. Join it with the phone's camera and the first code on the screen.
+**With Bluetooth.** Turn Bluetooth on in the phone. Scan the code in Service
+Timer and choose the network.
+
+**Without Bluetooth,** the kiosk opens its own Wi-Fi and shows two codes:
+
+1. Scan the first code with the phone's camera to join the kiosk.
 2. Stay connected without internet. Scan the second code in Service Timer and
-   create the administrator.
-3. Choose **Connect kiosk to Wi-Fi** and enter the network of the building.
-4. Join that network with the phone, open the kiosk again and sign in to
-   Planning Center.
+   choose the network. The phone goes back to its own Wi-Fi.
 
-If that network does not work, the kiosk makes a new hotspot. If no code
-appears, use an Ethernet cable.
+If the network does not work, the code comes back. If the old network returns,
+the kiosk uses it again and the code goes away. A timer keeps running all the
+time, with a small code below it.
+
+Anyone who can read the screen can choose the network of a kiosk that has none.
+They cannot see or change anything else.
+
+**A kiosk without a screen.** Choose **Set up a kiosk without a screen** in
+Service Timer and stand near the kiosk. A new kiosk needs no code for 15 minutes
+after it starts. Later, turn it off and on, or sign in with a kiosk
+administrator's username and password.
+
+This needs NetworkManager for the Wi-Fi, which Raspberry Pi OS and Ubuntu Desktop
+have. Ubuntu Server uses something else. The installer says so and changes
+nothing: set up the Wi-Fi there, or use a cable. To choose Bluetooth or the
+hotspot only, or neither, change `SERVICE_TIMER_SETUP` in
+`/etc/default/service-timer` to `bluetooth`, `hotspot` or `off`.
 
 ## Prepare a disk image
 

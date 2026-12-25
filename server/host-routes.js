@@ -7,6 +7,8 @@
 //   sessions   current(req), issue(req, res, account), end(req, res), revoke(name),
 //              revokePeople() ends every Planning Center session
 //   peer(req)  address used for login throttling; trusted(req) is this machine
+//   nearby(req)  may set up a new kiosk without a code; network(req) adds to the
+//              sign-in status. Only Linux has these two. See NETWORK-SETUP.md
 //   setup      createSetup() instance; credential() resolves an API credential
 //   services   list(), save(list) (throws)
 //   organization  get(), set(name)
@@ -47,6 +49,7 @@ function accountFor(accounts, username) {
 // Reachable before signing in.
 function mountAuth(api, host) {
   const { accounts, sessions, setup } = host;
+  const codeless = req => host.trusted(req) || !!host.nearby?.(req);
   const throttled = (req, res) => {
     const peer = host.peer(req);
     if (host.trusted(req) || !auth.loginLockedOut(peer)) return false;
@@ -59,15 +62,15 @@ function mountAuth(api, host) {
     const session = sessions.current(req);
     const setupRequired = !accounts.admin();
     res.json({ authenticated: !!session, setupRequired,
-      ...(setupRequired && !host.trusted(req) && { setupTokenRequired: true }),
-      planningCenter: !setupRequired && !!host.church.get(),
+      ...(setupRequired && !codeless(req) && { setupTokenRequired: true }),
+      planningCenter: !setupRequired && !!host.church.get(), ...host.network?.(req),
       ...(session && { account: publicAccount(session) }) });
   }));
 
   api.post('/api/auth/setup', guard(async (req, res) => {
     if (throttled(req, res)) return;
     const body = req.body || {};
-    const account = host.trusted(req)
+    const account = codeless(req)
       ? await setup.createLocalAdmin(body)
       : await setup.createAdmin(body);
     auth.clearLoginFailures(host.peer(req));

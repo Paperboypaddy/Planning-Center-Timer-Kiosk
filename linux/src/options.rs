@@ -15,7 +15,8 @@ Environment:
   SERVICE_TIMER_DATA         folder for settings, accounts and the certificate
   SERVICE_TIMER_PORTS        ports to listen on; phones are told the first (8443)
   SERVICE_TIMER_DEDICATED    1 on a computer that is only a kiosk
-  SERVICE_TIMER_PI_SETUP     1 to offer a Wi-Fi hotspot for the first setup
+  SERVICE_TIMER_SETUP        how a phone gives such a computer its network: auto,
+                             bluetooth, hotspot or off
   SERVICE_TIMER_UPDATE_REPO  GitHub repository with releases, as owner/name";
 
 #[derive(Clone, Debug)]
@@ -25,7 +26,8 @@ pub struct Options {
     pub windowed: bool,
     /// The app owns the whole computer: restarts, updates and its own session.
     pub dedicated: bool,
-    pub pi_setup: bool,
+    /// auto, bluetooth, hotspot or off. See docs/NETWORK-SETUP.md.
+    pub setup: &'static str,
     pub ports: Vec<u16>,
     pub update_repo: String,
     /// A key from an older installation, used until someone signs in.
@@ -34,12 +36,17 @@ pub struct Options {
 }
 
 /// Test switches. A release build ignores the variables behind them.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Qa {
     /// Loopback only and not announced on the network.
     pub loopback: bool,
     /// Planning Center answers from the bundle's own synthetic church.
     pub planning_center: bool,
+    /// While this file exists, its lines are the only addresses. A line
+    /// `bluetooth` stands for a Bluetooth adapter that works.
+    pub network: Option<PathBuf>,
+    /// A network card that does not count, so that a runner can lose its network.
+    pub without: Option<String>,
 }
 
 fn text(name: &str) -> Option<String> {
@@ -52,6 +59,15 @@ fn flag(name: &str) -> bool {
 pub fn parse_ports(list: &str) -> Option<Vec<u16>> {
     let ports: Option<Vec<u16>> = list.split(',').map(|port| port.trim().parse().ok().filter(|port| *port > 0)).collect();
     ports.filter(|ports| ports.len() <= 4)
+}
+
+/// Anything else, also from an older installation, means auto.
+fn parse_setup(value: Option<&str>) -> &'static str {
+    let known = ["auto", "bluetooth", "hotspot", "off"].into_iter().find(|known| value.is_none_or(|value| value == *known));
+    known.unwrap_or_else(|| {
+        eprintln!("SERVICE_TIMER_SETUP must be auto, bluetooth, hotspot or off. Using auto.");
+        "auto"
+    })
 }
 
 fn valid_repo(repo: &str) -> bool {
@@ -100,11 +116,16 @@ impl Options {
             headless,
             windowed,
             dedicated: flag("SERVICE_TIMER_DEDICATED"),
-            pi_setup: flag("SERVICE_TIMER_PI_SETUP"),
+            setup: parse_setup(text("SERVICE_TIMER_SETUP").as_deref()),
             ports: parse_ports(&ports).ok_or("SERVICE_TIMER_PORTS must list up to four port numbers.")?,
             update_repo,
             legacy_key: text("KIOSK_PCO_API_KEY"),
-            qa: Qa { loopback: test_data.is_some(), planning_center: test_build && flag("SERVICE_TIMER_QA_SYNTHETIC_PCO") },
+            qa: Qa {
+                loopback: test_data.is_some(),
+                planning_center: test_build && flag("SERVICE_TIMER_QA_SYNTHETIC_PCO"),
+                network: text("SERVICE_TIMER_QA_NETWORK").filter(|_| test_build).map(PathBuf::from),
+                without: text("SERVICE_TIMER_QA_WITHOUT").filter(|_| test_build),
+            },
         }))
     }
 }
@@ -119,6 +140,7 @@ mod tests {
         for bad in ["", "0", "65536", "443;1", "1,2,3,4,5"] {
             assert_eq!(parse_ports(bad), None, "{bad}");
         }
+        assert_eq!([None, Some("hotspot"), Some("off"), Some("1"), Some("Bluetooth")].map(parse_setup), ["auto", "hotspot", "off", "auto", "auto"]);
         assert!(valid_repo("example/kiosk-1.x"));
         for bad in ["example", "example/kiosk/..", "../x", "a/b?c", "/b"] {
             assert!(!valid_repo(bad), "{bad}");

@@ -35,7 +35,7 @@ Maintainer: Service Timer <noreply@github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, ca-certificates, fonts-noto-color-emoji, fonts-inter
 Recommends: dbus-user-session, cec-utils
-Suggests: cage, network-manager
+Suggests: cage, network-manager, bluez, dnsmasq-base, iw
 Section: misc
 Priority: optional
 Homepage: https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk

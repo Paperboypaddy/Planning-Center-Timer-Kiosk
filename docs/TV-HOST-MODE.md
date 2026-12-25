@@ -22,9 +22,9 @@ kiosk needs no Node.js.
 
 | Folder | Role |
 | --- | --- |
-| `linux/src/host/` | Runs the bundle with QuickJS on its own thread, and gives it storage, TLS, HTTPS, mDNS and time |
+| `linux/src/host/` | Runs the bundle with QuickJS on its own thread, and gives it storage, TLS, HTTPS, Bluetooth, mDNS and time |
 | `linux/src/ui/` | The kiosk screen and the settings, with GTK 4 and libadwaita |
-| `tv-host/linux/` | TV power, restart schedule, Wi-Fi and updates, only in the Linux bundle |
+| `tv-host/linux/` | TV power, restart schedule, network setup and updates, only in the Linux bundle |
 | `linux/data/` | Desktop entry, systemd units, session script and polkit rules |
 
 - `node tv-host/build.js <file> linux` builds the Linux bundle. Without `linux`
@@ -36,14 +36,21 @@ kiosk needs no Node.js.
 - The listener has the same limits as `apple/Host/HostRuntime.swift`. It passes
   only `/api/` requests to `serviceTimerDispatch`. The settings window uses
   `serviceTimerDispatchLocal`, which the listener cannot reach.
+- `tv-host/linux/network.js` decides when a phone may choose the network. The
+  rules are in [NETWORK-SETUP.md](NETWORK-SETUP.md). Bluetooth carries the same
+  TLS connection as the network, so a request takes the same way through
+  `linux/src/host/server.rs` with the same limits.
 - TLS uses rustls with AWS-LC. It picks X25519MLKEM768 whenever a client offers
   it, in any position. Outgoing HTTPS offers it first.
 - Files keep the names of older releases (`config.json`,
   `config.json.pco-credentials`, `config.json.timer.json`, `tls/`). All are
   readable by the kiosk's account only.
 - Debug builds, and builds with the `qa` feature, accept
-  `SERVICE_TIMER_QA_DATA=<folder>` (listens on this computer only) and
-  `SERVICE_TIMER_QA_SYNTHETIC_PCO=1` (a synthetic church). Releases have neither.
+  `SERVICE_TIMER_QA_DATA=<folder>` (listens on this computer only),
+  `SERVICE_TIMER_QA_SYNTHETIC_PCO=1` (a synthetic church),
+  `SERVICE_TIMER_QA_NETWORK=<file>` (its lines, such as `wlan0 192.0.2.4`, stand
+  in for the network cards) and `SERVICE_TIMER_QA_WITHOUT=<card>` (that card does
+  not count). Releases have none of them.
 
 ## Local builds
 
@@ -55,7 +62,10 @@ Open `tvos/ServiceTimerTV.xcodeproj` and build the `ServiceTimerTV` scheme. The 
 
 - `.github/workflows/linux.yml` tests the Linux host over real TLS, then drives
   the real app with `linux/qa/drive.py`: setup, sign-in on the computer, the
-  timer and every settings page. It uploads the pictures.
+  timer, every settings page and a kiosk without a network. It uploads the
+  pictures.
+- `.github/workflows/linux-radio.yml` sets up a kiosk over real BlueZ and
+  NetworkManager with virtual radios: `linux/qa/radio.py`.
 - `node --test test/tv-host-setup.test.js test/tv-host-runtime.test.js` tests token lifetime, admin setup, PKCE, state and refresh rotation, revocation, and the exact bundled route/timer runtime using synthetic data.
 - `cd mobile && flutter test` tests the phone's QR identity check, token persistence boundaries and the actual loopback HTTP callback using a simulated browser callback, along with existing controller/UI tests.
 - The native host test uses a debug-only synthetic Planning Center fixture: Android launches the TV QA Activity with `--ez qaSyntheticPco true`. tvOS launches the simulator with `SIMCTL_CHILD_SERVICE_TIMER_QA_LOCAL_HOST=1` and `SIMCTL_CHILD_SERVICE_TIMER_QA_SYNTHETIC_PCO=1`. The fixture has separate credential/config/timer storage and cannot be enabled in a release build. Scan the displayed QR, verify the actual server certificate pin, and create a synthetic administrator. The fixture accepts code `fixture-code` with the state returned by OAuth start, returns a synthetic organization and service, and allows testing load and timer actions without contacting Planning Center. The two native emulator/simulator workflows were exercised through their local TLS listeners, including control commands, restart and retained identity/state.

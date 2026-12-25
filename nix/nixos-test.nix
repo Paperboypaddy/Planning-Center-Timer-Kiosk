@@ -39,7 +39,9 @@ let
           services.planningcenter-timer-kiosk = {
             localDisplay = true;
             panelPort = 8443;
+            setup = "hotspot";
           };
+          networking.networkmanager.enable = true;
         }
       ];
     }).config;
@@ -53,6 +55,9 @@ assert headless.serviceConfig.User == "kiosk";
 assert lib.hasSuffix "/bin/service-timer --headless" headless.serviceConfig.ExecStart;
 assert headless.environment.SERVICE_TIMER_DATA == "/var/lib/kiosk-test";
 assert headless.environment.SERVICE_TIMER_PORTS == "8443,443";
+assert headless.environment.SERVICE_TIMER_SETUP == "auto";
+assert cfg.hardware.bluetooth.enable;
+assert !(builtins.elem 67 cfg.networking.firewall.allowedUDPPorts);
 assert headless.serviceConfig.AmbientCapabilities == [ "CAP_NET_BIND_SERVICE" ];
 assert
   cfg.networking.firewall.allowedTCPPorts == [
@@ -65,6 +70,9 @@ assert hdmi.services.cage.enable;
 assert hdmi.services.cage.user == "kiosk";
 assert lib.hasSuffix "/bin/service-timer" hdmi.services.cage.program;
 assert hdmi.services.cage.environment.SERVICE_TIMER_PORTS == "8443";
+assert hdmi.services.cage.environment.SERVICE_TIMER_SETUP == "hotspot";
+assert !hdmi.hardware.bluetooth.enable;
+assert builtins.elem 67 hdmi.networking.firewall.allowedUDPPorts;
 assert !(hdmi.systemd.services ? planningcenter-timer-kiosk);
 assert screen.serviceConfig.AmbientCapabilities == [ ];
 assert screen.serviceConfig.Restart == "always";

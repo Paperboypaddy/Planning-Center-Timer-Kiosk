@@ -1,4 +1,6 @@
-//! The kiosk itself: the shared host, its files and its network listener.
+//! The kiosk itself: the shared host, its files, its network listener and
+//! Bluetooth.
+mod bluetooth;
 mod commands;
 mod http;
 mod identity;
@@ -14,7 +16,8 @@ use std::{
     fs::File,
     net::{Ipv4Addr, SocketAddr, TcpListener},
     os::unix::fs::OpenOptionsExt,
-    sync::{Arc, Mutex, Weak, mpsc},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -34,16 +37,20 @@ pub struct Host {
     port: u16,
     loopback: bool,
     announcement: Mutex<Option<network::Announcement>>,
+    /// Stands in for the network cards while the screens are photographed.
+    pretend: Option<PathBuf>,
+    without: Option<String>,
+    bridge: Arc<Bridge>,
     // Held until exit, so two copies never write the same files.
     _lock: File,
 }
 
 fn device(options: &Options) -> Value {
-    let wifi = commands::is_raspberry_pi() && commands::find("nmcli").is_some();
-    let unit = ["/usr/lib/systemd/system", "/lib/systemd/system"].iter().any(|dir| std::path::Path::new(dir).join(commands::UPDATE_UNIT).exists());
+    let unit = ["/usr/lib/systemd/system", "/lib/systemd/system"].iter().any(|dir| Path::new(dir).join(commands::UPDATE_UNIT).exists());
     json!({
         "version": VERSION, "updateRepo": options.update_repo, "headless": options.headless, "cec": commands::find("cec-client").is_some(),
-        "wifi": wifi, "hotspot": wifi && options.pi_setup, "canUpdate": options.dedicated && unit, "canReboot": options.dedicated,
+        // A desktop has its own network settings.
+        "wifi": options.dedicated && commands::find("nmcli").is_some(), "setup": options.dedicated.then_some(options.setup), "canUpdate": options.dedicated && unit, "canReboot": options.dedicated,
         "legacyKey": options.legacy_key,
     })
 }
@@ -60,13 +67,16 @@ impl Host {
             client: http::Client::new(&options.update_repo),
             device: device(options),
             synthetic: options.qa.planning_center,
+            bluetooth: Default::default(),
+            started: Instant::now(),
+            host: OnceLock::new(),
         });
 
         let (queue, messages) = mpsc::channel();
         let (started, ready) = mpsc::channel();
-        let own = queue.clone();
+        let (own, theirs) = (queue.clone(), bridge.clone());
         thread::Builder::new().name("host".into()).stack_size(8 * 1024 * 1024).spawn(move || {
-            js::run(bridge, own, messages, move |result| drop(started.send(result)));
+            js::run(theirs, own, messages, move |result| drop(started.send(result)));
         })?;
         ready.recv_timeout(Duration::from_secs(20))??;
 
@@ -85,7 +95,11 @@ impl Host {
         }
         let port = listeners[0].local_addr()?.port();
         let announcement = if options.qa.loopback { None } else { network::Announcement::new(port) };
-        let host = Arc::new(Self { queue: Mutex::new(queue), port, loopback: options.qa.loopback, announcement: Mutex::new(announcement), _lock: lock });
+        let host = Arc::new(Self {
+            queue: Mutex::new(queue), port, loopback: options.qa.loopback, announcement: Mutex::new(announcement),
+            pretend: options.qa.network.clone(), without: options.qa.without.clone(), bridge: bridge.clone(), _lock: lock,
+        });
+        let _ = bridge.host.set(Arc::downgrade(&host));
         for listener in listeners {
             server::listen(listener, Arc::downgrade(&host), identity.clone())?;
         }
@@ -94,7 +108,7 @@ impl Host {
         Ok(host)
     }
 
-    /// The schedules and the announcement, away from the screen's own loop.
+    /// The schedules, the network and the announcement, away from the screen's own loop.
     fn keep_time(self: &Arc<Self>) -> Result<()> {
         let host: Weak<Self> = Arc::downgrade(self);
         thread::Builder::new().name("host-clock".into()).spawn(move || {
@@ -102,8 +116,9 @@ impl Host {
             loop {
                 let Some(host) = host.upgrade() else { return };
                 if let Some(announcement) = lock(&host.announcement).as_mut() {
-                    announcement.update(&network::addresses());
+                    announcement.update(&host.addresses().iter().map(|found| found.address).collect::<Vec<_>>());
                 }
+                host.call("serviceTimerNetwork", String::new(), Box::new(drop));
                 if Instant::now() >= tick {
                     tick = Instant::now() + Duration::from_secs(30);
                     host.call("serviceTimerTick", String::new(), Box::new(drop));
@@ -122,6 +137,22 @@ impl Host {
     /// Before the app ends: tells the network that this kiosk is gone.
     pub fn leave(&self) {
         lock(&self.announcement).take();
+        self.bridge.bluetooth.stop();
+    }
+
+    /// How this computer is reached now, its own hotspot included.
+    fn addresses(&self) -> Vec<network::Address> {
+        match &self.pretend {
+            Some(file) if file.exists() => network::pretend(file),
+            _ if self.loopback => vec![network::Address { device: "lo".into(), address: Ipv4Addr::LOCALHOST, prefix: 8 }],
+            _ => network::addresses().into_iter().filter(|found| self.without.as_ref() != Some(&found.device)).collect(),
+        }
+    }
+    fn pretends_bluetooth(&self) -> bool {
+        self.pretend.as_ref().is_some_and(|file| std::fs::read_to_string(file).is_ok_and(|text| text.lines().any(|line| line == "bluetooth")))
+    }
+    fn url(&self, address: Ipv4Addr) -> String {
+        format!("https://{address}:{}", self.port)
     }
 
     fn call(&self, function: &'static str, argument: String, reply: Reply) {
@@ -131,7 +162,7 @@ impl Host {
     }
 
     /// A request that came over the network.
-    fn dispatch(&self, request: &Value, wait: Duration) -> (u16, Value, Option<Map<String, Value>>) {
+    fn dispatch(&self, request: &Value, wait: Duration) -> Answer {
         let (sender, receiver) = mpsc::sync_channel(1);
         self.call("serviceTimerDispatch", request.to_string(), Box::new(move |reply| drop(sender.try_send(reply))));
         let failed = |message: &str| (502, json!({ "error": message }), None);
@@ -163,11 +194,7 @@ impl Host {
 
     /// Everything the kiosk screen shows now.
     pub async fn display(&self) -> Option<Value> {
-        let addresses: Vec<_> = if self.loopback {
-            vec![format!("https://127.0.0.1:{}", self.port)]
-        } else {
-            network::addresses().iter().map(|address| format!("https://{address}:{}", self.port)).collect()
-        };
+        let addresses: Vec<_> = self.addresses().iter().map(|found| self.url(found.address)).collect();
         serde_json::from_str(&self.ask("serviceTimerDisplay", json!(addresses).to_string()).await?).ok()
     }
 }
@@ -183,9 +210,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Status, body and headers of a reply from the bundle.
-type Parts = (u16, Value, Option<Map<String, Value>>);
+type Answer = (u16, Value, Option<Map<String, Value>>);
 
-fn reply_parts(text: &str) -> Option<Parts> {
+fn reply_parts(text: &str) -> Option<Answer> {
     let mut reply: Value = serde_json::from_str(text).ok()?;
     let status = u16::try_from(reply["status"].as_u64()?).ok()?;
     let body = reply["body"].take();
@@ -212,8 +239,8 @@ pub mod tests {
 
     fn options(data: PathBuf) -> Options {
         Options {
-            data, headless: false, windowed: false, dedicated: false, pi_setup: false, ports: vec![], update_repo: "example/kiosk".into(),
-            legacy_key: None, qa: Qa { loopback: true, planning_center: true },
+            data, headless: false, windowed: false, dedicated: false, setup: "auto", ports: vec![], update_repo: "example/kiosk".into(),
+            legacy_key: None, qa: Qa { loopback: true, planning_center: true, ..Default::default() },
         }
     }
     fn wait<T>(future: impl Future<Output = T>) -> T {

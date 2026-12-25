@@ -61,7 +61,7 @@ function nativeDisplays(app, { store, secure: isSecure, trusted, fingerprint, ad
     if (!display) return res.status(401).json({ error: 'Display enrollment required.' });
     prune();
     seen.set(display.id, now());
-    const { locator, wifi, symbols, symbolsTtl, ...snapshot } = screen();
+    const { locator, network, symbols, symbolsTtl, ...snapshot } = screen();
     res.json({ ...snapshot, pairing: symbols ? { emojis: symbols, ttl: symbolsTtl } : {}, qr: qrRows(locator), display: display.name });
   }));
   return {

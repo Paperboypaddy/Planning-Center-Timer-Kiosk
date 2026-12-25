@@ -114,10 +114,13 @@ On Linux with HDMI-CEC (`cec-utils`):
 - **Auto-on** before the next service or rehearsal (requires a Planning Center connection)
 - **Reboot schedule** at a time of day or with a 5-field cron expression
 
-### Wi-Fi (Raspberry Pi)
+### Network setup with a phone (Linux kiosks)
 
-Scan and connect from the settings when NetworkManager (`nmcli`) is available.
-Passwords go straight to NetworkManager and are never stored by the kiosk.
+A kiosk without a network shows a code. A phone gives it the Wi-Fi over
+Bluetooth, or over a hotspot that the kiosk opens. This also works for a kiosk
+without a screen. See
+[SETUP.md](docs/SETUP.md#give-the-kiosk-a-network). Passwords go straight to
+NetworkManager and are never stored by the kiosk.
 
 ### Import from Planning Center
 
@@ -134,7 +137,7 @@ A dedicated kiosk reads `/etc/default/service-timer`. Restart it to use a change
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SERVICE_TIMER_PORTS` | `8443` | Ports to answer on. Phones are told the first |
-| `SERVICE_TIMER_PI_SETUP` | `0` | `1` offers a Wi-Fi hotspot for the first setup of a Raspberry Pi |
+| `SERVICE_TIMER_SETUP` | `auto` | How a phone gives the kiosk its Wi-Fi: `auto` (Bluetooth, or else a hotspot), `bluetooth`, `hotspot` or `off` |
 | `SERVICE_TIMER_DATA` | `/var/lib/kiosk` | Settings, accounts and the certificate |
 | `KIOSK_PCO_API_KEY` | — | Deprecated. Used only until someone signs in to Planning Center |
 
@@ -155,7 +158,8 @@ power, Wi-Fi, restarts and updates.
 | `GET` / `POST` | `/api/pco/*` | Status, sign-in, plans, import |
 | `PUT` | `/api/settings` | TV, restart and update preferences (Linux) |
 | `GET` / `POST` | `/api/tv/status` · `/on` · `/off` | HDMI-CEC TV power (Linux) |
-| `GET` / `POST` | `/api/wifi/*` | Status, scan, connect (Raspberry Pi) |
+| `GET` / `POST` | `/api/network`, `/api/network/join` | Network setup. See [NETWORK-SETUP.md](docs/NETWORK-SETUP.md) |
+| `GET` / `POST` | `/api/wifi/*` | Status, scan, connect, where NetworkManager runs the Wi-Fi |
 | `GET` | `/api/update/progress` | Update progress (Linux, public across restarts) |
 
 </details>

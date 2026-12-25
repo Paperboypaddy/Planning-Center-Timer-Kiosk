@@ -19,7 +19,18 @@ from gi.repository import Atspi, GLib  # noqa: E402
 app, pictures = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 os.makedirs(pictures, exist_ok=True)
 data = tempfile.mkdtemp(prefix="service-timer-ui-")
+new = tempfile.mkdtemp(prefix="service-timer-new-")
+tools = tempfile.mkdtemp(prefix="service-timer-tools-")
+cards = os.path.join(tools, "cards")
 password = "synthetic-pass-1"
+# Stand-ins for a TV and for a Wi-Fi card that has its own hotspot.
+CEC = "cat > /dev/null; echo 'power status: standby'"
+NMCLI = """case "$*" in
+  *TYPE,STATE,CONNECTION,DEVICE*) echo wifi:disconnected::wlan0 ;;
+  *IN-USE,SSID,SIGNAL,SECURITY*) echo ' :Example Hall:80:WPA2' ;;
+  *"connection up"*) echo wlan0 10.42.0.1 > "$SERVICE_TIMER_QA_NETWORK" ;;
+  *"connection delete"*) sed -i /wlan0/d "$SERVICE_TIMER_QA_NETWORK" ;;
+esac"""
 
 
 def nodes(root=None, depth=0):
@@ -92,8 +103,8 @@ def picture(name):
     print("picture", name)
 
 
-def start(*args, **extra):
-    env = {**os.environ, "SERVICE_TIMER_QA_DATA": data, "SERVICE_TIMER_QA_SYNTHETIC_PCO": "1", "SERVICE_TIMER_PORTS": "18443", **extra}
+def start(*args, folder=data, **extra):
+    env = {**os.environ, "SERVICE_TIMER_QA_DATA": folder, "SERVICE_TIMER_QA_SYNTHETIC_PCO": "1", "SERVICE_TIMER_PORTS": "18443", **extra}
     return subprocess.Popen([app, *args], env=env)
 
 
@@ -105,6 +116,12 @@ def stop(process):
 def settings(action):
     subprocess.run(["xdotool", "search", "--name", "^Service Timer Settings$", action], check=True)
     time.sleep(1)
+
+
+def network(*lines):
+    """What the kiosk finds instead of this computer's network cards."""
+    with open(cards, "w") as file:
+        file.writelines(line + "\n" for line in lines)
 
 
 def page(name):
@@ -187,11 +204,13 @@ try:
 
     # A restart keeps the sign-in, the service and the hold.
     # As a dedicated kiosk with a TV and an updater, using stand-ins for both.
-    tools = tempfile.mkdtemp(prefix="service-timer-tools-")
-    with open(os.path.join(tools, "cec-client"), "w") as file:
-        file.write("#!/bin/sh\ncat > /dev/null\necho 'power status: standby'\n")
-    os.chmod(os.path.join(tools, "cec-client"), 0o755)
-    kiosk = start(SERVICE_TIMER_DEDICATED="1", PATH=tools + ":" + os.environ["PATH"])
+    for name, script in (("cec-client", CEC), ("nmcli", NMCLI)):
+        with open(os.path.join(tools, name), "w") as file:
+            file.write("#!/bin/sh\n" + script + "\n")
+        os.chmod(os.path.join(tools, name), 0o755)
+    dedicated = {"SERVICE_TIMER_DEDICATED": "1", "SERVICE_TIMER_QA_NETWORK": cards, "PATH": tools + ":" + os.environ["PATH"]}
+    network("eth0 192.0.2.4")
+    kiosk = start(**dedicated)
     look("Emergency hold", exact=False)
     keys("Escape")
     press("Settings")
@@ -199,8 +218,65 @@ try:
     look("The TV is off", exact=False)
     look("Restart at", exact=False)
     picture("18-dedicated-computer")
+
+    # The network goes away while a service runs.
+    page("Timer")
+    press("Release Hold…")
+    press("Release Hold")
+    press("Start")
+    look("Pause", BUTTONS)
+    settings("windowminimize")
+    network("bluetooth")
+    look("No network", exact=False, seconds=90)
+    look("Code to scan", exact=False, seconds=90)
+    time.sleep(6)
+    picture("19-running-without-network")
+    # Bluetooth stops too, so the kiosk opens its hotspot.
+    network()
+    time.sleep(10)
+    picture("20-running-with-hotspot")
+    network("eth0 192.0.2.4")
+    look("Connected", exact=False)
+    stop(kiosk)
+
+    # A new kiosk with no network.
+    network("bluetooth")
+    kiosk = start(folder=new, **dedicated)
+    look("Looking for a network", exact=False)
+    look("Bluetooth must be on", exact=False, seconds=60)
+    picture("21-new-kiosk-bluetooth")
+    network()
+    look("Scan the first code", exact=False)
+    picture("22-new-kiosk-hotspot")
+    press("Sign In on This Computer")
+    look("Create the administrator")
+    write("Username", "admin")
+    write("Password (at least 8 characters)", password)
+    write("Confirm password", password)
+    press("Continue")
+    press("Not Now")
+    look("No network", exact=False)
+    time.sleep(6)
+    picture("23-no-network-hotspot")
+    stop(kiosk)
+    network("bluetooth")
+    kiosk = start(folder=new, **dedicated)
+    look("Bluetooth must be on", exact=False, seconds=60)
+    time.sleep(6)
+    picture("24-no-network-bluetooth")
+    stop(kiosk)
+    network()
+    kiosk = start(folder=new, SERVICE_TIMER_SETUP="off", **dedicated)
+    look("Connect an Ethernet cable", exact=False)
+    picture("25-no-network-no-setup")
+    stop(kiosk)
+    # Every other computer has its own settings for this.
+    kiosk = start(folder=new, SERVICE_TIMER_QA_NETWORK=cards)
+    look("system settings", exact=False)
+    picture("26-desktop-no-network")
     stop(kiosk)
     print("The app works.")
 finally:
     kiosk.kill()
-    shutil.rmtree(data, ignore_errors=True)
+    for folder in (data, new, tools):
+        shutil.rmtree(folder, ignore_errors=True)
