@@ -9,7 +9,7 @@
 #     services.planningcenter-timer-kiosk.enable = true;
 #   }
 #
-# Or copy this file and adjust hostname / secrets.
+# Or copy this file and adjust the host name.
 
 { ... }:
 
@@ -22,7 +22,7 @@
     # localDisplay = true;
   };
 
-  # First boot: scan the code on the screen with the phone app, or open
-  # https://kiosk.local, then sign in to Planning Center. Updates: bump the flake input tag + nixos-rebuild — not
-  # the panel.
+  # First start: scan the code on the screen with the Service Timer app, or
+  # choose "Sign In on This Computer". To update, change the flake input's tag
+  # and run nixos-rebuild.
 }

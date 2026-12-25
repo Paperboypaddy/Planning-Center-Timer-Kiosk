@@ -2,12 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const http = require('node:http');
 const { once } = require('node:events');
-const { createApp } = require('../server/app');
-const { loadConfig } = require('../server/config');
+const { createKiosk } = require('./helpers/kiosk');
 const { transition, scheduled } = require('../server/timer');
 
 test('deadline, overtime, adjustments, reset and scheduled start', () => {
@@ -41,11 +38,6 @@ test('service start follows pre-roll, skips exclusions and untimed rows, then ho
 });
 
 test('import, operate offline, reject stale commands and recover on restart', async t => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'timer-'));
-  const configPath = path.join(dir, 'config.json');
-  const config = loadConfig(configPath);
-  config.services = [{ id:'a', name:'Morning', serviceTypeId:'11', serviceId:'12' }];
-  config.pco.apiKey = 'test';
   const mock = http.createServer((req, res) => {
     const attrs = req.url.includes('/items?') ? [
       { title:'Talk', sequence:2, length:900 }, { item_type:'header' },
@@ -54,33 +46,21 @@ test('import, operate offline, reject stale commands and recover on restart', as
     res.end(JSON.stringify({ data:attrs.map(attributes => ({ attributes })) }));
   }).listen(0, '127.0.0.1');
   await once(mock, 'listening');
-  process.env.KIOSK_PCO_API_BASE = 'http://127.0.0.1:' + mock.address().port;
-  t.after(() => {
-    delete process.env.KIOSK_PCO_API_BASE;
-    mock.close();
-    fs.rmSync(dir, { recursive:true });
-  });
-  let url;
-  async function boot() {
-    const { app } = createApp({ config, configPath });
-    const server = app.listen(0, '127.0.0.1');
-    t.after(() => { server.close(); });
-    await once(server, 'listening');
-    url = 'http://127.0.0.1:' + server.address().port + '/api/timer';
-  }
-  await boot();
-  const post = (revision, action) => fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' },
-    body: JSON.stringify({ action, revision, id:'a' }) });
-  const initial = await (await fetch(url)).json();
-  const plan = await (await post(initial.revision, 'load')).json();
+  t.after(() => { mock.close(); mock.closeAllConnections(); });
+  const fixture = createKiosk({ pcoBase: 'http://127.0.0.1:' + mock.address().port,
+    config: { pco: { apiKey: 'test' }, services: [{ id:'a', name:'Morning', serviceTypeId:'11', serviceId:'12' }] } });
+  let kiosk = fixture.boot();
+  const post = (revision, action) => kiosk.local('timer', { action, revision, id:'a' });
+  const initial = (await kiosk.local('timer')).data;
+  const plan = (await post(initial.revision, 'load')).data;
   assert.deepEqual(plan.items, [{ title:'Welcome', seconds:60 }, { title:'Talk', seconds:900 }]);
   assert.equal(plan.times.length, 1);
-  mock.close();
-  const running = await (await post(plan.revision, 'start')).json();
+  mock.close(); mock.closeAllConnections();
+  const running = (await post(plan.revision, 'start')).data;
   assert.ok(running.deadline > Date.now());
   assert.equal((await post(plan.revision, 'pause')).status, 409);
-  await boot();
-  assert.equal((await (await fetch(url)).json()).deadline, running.deadline);
+  kiosk = fixture.boot();
+  assert.equal((await kiosk.local('timer')).data.deadline, running.deadline);
 });
 
 test('manual end-item timing keeps the published deadline across early, on-time and late starts', () => {

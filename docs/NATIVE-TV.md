@@ -12,11 +12,11 @@ receive snapshots over HTTPS and use a display-only credential.
 
 ## Pair a TV
 
-1. Open the settings of the kiosk that hosts the timer, or its web panel or remote control app, as an administrator.
-2. In **Phones and displays**, choose a name and generate a setup code. The panel displays the server address, SHA-256 certificate fingerprint and single-use five-minute code. Use this trusted administrator panel when transferring the values to the TV.
+1. Open the settings of the kiosk that hosts the timer, or a remote control app, as an administrator.
+2. In **Phones and displays**, choose a name and generate a setup code. It shows the server address, SHA-256 certificate fingerprint and single-use five-minute code. Read the values from this trusted screen when you enter them on the TV.
 3. Launch Service Timer TV. Enter the HTTPS address and fingerprint, or use **Find servers** to discover the address when `_servicetimer._tcp` is advertised. Enter the setup code and select **Connect** using the TV remote. The TV verifies the certificate before sending its code. It stores only its own display credential in platform-protected storage.
 4. Open the existing Service Timer phone app and select the same server via discovery or manual address. The TV displays the existing phone-pairing symbols and QR prompt. Load a service from the phone and choose Full item length, End item on time, or automatic schedule. The display shows the current item and countdown, next item, emergency hold, overtime and stage cues. After approximately ten seconds without a verified snapshot it hides the stale countdown and reports the connection loss.
-5. Use the panel to review connected displays and revoke access for a retired TV. Forgetting locally removes the TV credential from the device; revoke the server enrollment as well. Certificate rotation requires a new verified enrollment.
+5. Use the same page to review connected displays and revoke access for a retired TV. Forgetting locally removes the TV credential from the device; revoke the server enrollment as well. Certificate rotation requires a new verified enrollment.
 
 TV display credentials cannot operate the timer or view operator accounts, the Planning Center credentials, or history. The server stores credential hashes; setup codes expire and are one-use. Existing browser display pairing and browser/kiosk behavior remain available.
 

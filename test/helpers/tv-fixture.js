@@ -1,42 +1,20 @@
 'use strict';
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
 const { idToken } = require('../../tv-host/qa-pco');
+const { bundle, nativeCalls } = require('./kiosk');
 
-function tvFixture(dir, identity = 'synthetic') {
-  const bundleFile = path.join(dir, 'host.js');
-  execFileSync(process.execPath, [path.join(__dirname, '../../tv-host/build.js'), bundleFile]);
-  const bundle = fs.readFileSync(bundleFile, 'utf8');
+// An Apple TV, Android TV, Mac or Windows kiosk with one synthetic person.
+function tvFixture(identity = 'synthetic') {
   const storage = new Map();
   const calls = [];
   const person = {}; // Claims for the next Planning Center sign-in.
   const startTime = new Date().toISOString();
   const response = (data) => ({ status: 200, body: JSON.stringify(data), headers: {} });
-  function call(method, raw) {
-    const args = JSON.parse(raw);
+  const call = nativeCalls({ storage, identity, other(method, args) {
     let value;
     switch (method) {
-      case 'qaPco': value = false; break;
-      case 'read': value = storage.get(args.name) || null; break;
-      case 'save': storage.set(args.name, args.value); break;
-      case 'remove': storage.delete(args.name); break;
-      case 'exists': value = storage.has(args.name); break;
-      case 'readText': value = storage.get(args.name); break;
-      case 'writeText': storage.set(args.name, args.text); break;
-      case 'rename': storage.set(args.to, storage.get(args.from)); storage.delete(args.from); break;
-      case 'randomBytes': value = [...crypto.randomBytes(args.count)]; break;
-      case 'randomToken': value = crypto.randomBytes(32).toString('base64url'); break;
-      case 'challenge': value = crypto.createHash('sha256').update(args.text).digest('base64url'); break;
-      case 'sha256Hex': value = crypto.createHash('sha256').update(args.text).digest('hex'); break;
-      case 'equal': value = args.a === args.b; break;
-      case 'uuid': value = crypto.randomUUID(); break;
-      case 'fingerprint': value = crypto.createHash('sha256').update(identity).digest('base64'); break;
-      case 'fingerprintHex': value = crypto.createHash('sha256').update(identity).digest('hex'); break;
-      case 'symbols': value = '🍎 🍌 🍇 🍉 🍍'; break;
       case 'http': {
         const url = new URL(args.url);
         assert.equal(url.host, 'api.planningcenteronline.com');
@@ -61,15 +39,15 @@ function tvFixture(dir, identity = 'synthetic') {
       }
       default: throw new Error(`Missing test operation ${method}`);
     }
-    return JSON.stringify({ ok: true, value: value ?? null });
-  }
+    return value;
+  } });
   function boot({ demo = false, desktop = false } = {}) {
     const demoCall = (method, raw) => {
       assert.ok(!['http','read','save','remove','exists','readText','writeText','rename'].includes(method), `Demo attempted platform access: ${method}`);
       return call(method, raw);
     };
     const context = vm.createContext({ TVNative: { call: demo ? demoCall : call }, TVNativeDemo: demo, TVNativeDesktop: desktop, setTimeout, clearTimeout });
-    vm.runInContext(bundle, context);
+    bundle().runInContext(context);
     return context;
   }
   return { boot, storage, calls, person };

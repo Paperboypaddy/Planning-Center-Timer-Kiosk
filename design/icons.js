@@ -4,9 +4,10 @@
 // every size the desktop apps need, with no dependencies:
 //   icon.ico              Windows executable and tray
 //   AppIcon.icns          macOS app
+//   48x48/apps/*.png      Linux icon theme, with "linux"
 // The remote control apps use the same mark on a violet plate.
 //
-// Usage: node design/icons.js <outputFolder> [remote]
+// Usage: node design/icons.js <outputFolder> [remote | linux]
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -134,9 +135,17 @@ function icns(back) {
 }
 
 function main(out, kind) {
-  if (!out) throw new Error('Usage: node design/icons.js <outputFolder> [remote]');
+  if (!out) throw new Error('Usage: node design/icons.js <outputFolder> [remote | linux]');
   const back = kind === 'remote' ? REMOTE_BACK : BACK;
   fs.mkdirSync(out, { recursive: true });
+  if (kind === 'linux') {
+    for (const size of [32, 48, 64, 128, 256, 512]) {
+      const folder = path.join(out, `${size}x${size}`, 'apps');
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, 'com.paperboypaddy.ServiceTimer.png'), png(size, render(size, { margin: 40, radius: 200, back })));
+    }
+    return;
+  }
   fs.writeFileSync(path.join(out, 'icon.ico'), ico([256, 64, 48, 32, 24, 16], back));
   fs.writeFileSync(path.join(out, 'AppIcon.icns'), icns(back));
 }

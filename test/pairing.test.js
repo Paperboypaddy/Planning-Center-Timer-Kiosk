@@ -1,48 +1,43 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const express = require('express');
-const fs = require('node:fs');
-const path = require('node:path');
-const { once } = require('node:events');
-const { mountPairing, symbols } = require('../server/pairing');
+const { certificate, createKiosk, symbols } = require('./helpers/kiosk');
 
-test('only the local display sees the random sequence, and matching, cancel and expiry clear it', async t => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'emoji-'));
-  t.after(() => fs.rmSync(dir, { recursive:true }));
-  const file = path.join(dir, 'kiosk.pem');
-  const { cert } = await require('selfsigned').generate([{name:'commonName',value:'kiosk.local'}]);
-  fs.writeFileSync(file,cert);
-  let clock = 0;
-  const app = express();
-  app.use(express.json());
-  const pairing = mountPairing(app, { file, now:()=>clock });
-  const server = app.listen(0,'127.0.0.1');
-  await once(server,'listening');
-  t.after(()=>{ server.close(); server.closeAllConnections(); });
-  const base = 'http://127.0.0.1:' + server.address().port + '/api/pairing/';
-  const post = (route,body={})=>fetch(base+route,{method:'POST',
-    headers:{'Content-Type':'application/json','X-Forwarded-For':'192.168.1.7'},body:JSON.stringify(body)});
-  const display = async()=> pairing.display();
-  const first = await (await post('start')).json();
-  assert.equal(first.emojis,undefined);
-  assert.equal((await post('start')).status,409);
-  assert.equal((await fetch(base+'display')).status,404);
-  const prompt = await display();
-  assert.equal(new Set(prompt.emojis.split(' ')).size,5);
-  assert.equal(prompt.emojis,symbols(new (require('crypto').X509Certificate)(cert),Buffer.from(first.nonce,'base64')));
-  assert.equal((await post('finish',{id:'wrong'})).status,409);
-  assert.equal((await post('finish',{id:first.id,confirm:true})).status,200);
-  assert.deepEqual(await display(),{});
-  assert.equal((await post('start')).status,429);
+test('every platform derives the same symbols', () => {
+  assert.equal(symbols(Buffer.from('certificate'), Buffer.alloc(32, 7)), '🦊 🎩 🍇 🍉 🍩');
+});
+
+test('only the kiosk screen shows the symbols, and matching, cancel and expiry clear them', async () => {
+  let clock = Date.now();
+  const kiosk = createKiosk({ now: () => clock }).boot();
+  const phone = kiosk.phone();
+  const start = () => phone('pairing/start', {});
+  const finish = (id, confirm) => phone('pairing/finish', { id, confirm });
+  assert.equal((await start()).status, 409, 'a new kiosk is set up with its code instead');
+  await kiosk.local('auth/setup', { username: 'owner', password: 'synthetic-password' });
+
+  const first = (await start()).data;
+  assert.equal(first.emojis, undefined);
+  assert.equal((await start()).status, 409);
+  assert.equal((await finish(first.id, true)).status, 409, 'nobody has seen the symbols yet');
   clock += 5000;
-  const next = await (await post('start')).json();
-  assert.notEqual(next.nonce,first.nonce);
-  assert.equal((await post('finish',{id:next.id,confirm:false})).status,200);
-  assert.deepEqual(await display(),{});
+  const seen = (await start()).data;
+  const shown = kiosk.display().symbols;
+  assert.equal(new Set(shown.split(' ')).size, 5);
+  assert.equal(shown, symbols(certificate(), Buffer.from(seen.nonce, 'base64')));
+  assert.equal((await finish('wrong', true)).status, 409);
+  assert.equal((await finish(seen.id, true)).status, 200);
+  assert.equal(kiosk.display().symbols, null);
+  assert.equal((await start()).status, 429);
+
   clock += 5000;
-  const last = await (await post('start')).json();
+  const next = (await start()).data;
+  assert.notEqual(next.nonce, first.nonce);
+  assert.equal((await finish(next.id, false)).status, 200);
+  assert.equal(kiosk.display().symbols, null);
+  clock += 5000;
+  const last = (await start()).data;
   clock += 30000;
-  assert.deepEqual(await display(),{});
-  assert.equal((await post('finish',{id:last.id,confirm:true})).status,409);
+  assert.equal(kiosk.display().symbols, null);
+  assert.equal((await finish(last.id, true)).status, 409);
 });

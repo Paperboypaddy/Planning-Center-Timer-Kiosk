@@ -7,6 +7,9 @@ result-*
 .env
 .env.*
 
+# Rust
+linux/target/
+
 # Xcode
 xcuserdata/
 DerivedData/

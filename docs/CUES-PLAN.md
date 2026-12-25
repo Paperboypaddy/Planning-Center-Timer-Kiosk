@@ -42,7 +42,7 @@ flowchart LR
 ```
 
 `server/cues.js` is a new shared module, like `server/timer.js`. Every kiosk
-runs it: Linux in Node, the others inside the native host bundle.
+runs it, inside the native host bundle.
 
 - **Manual changes** all pass through `commit()` in `server/timer.js`. It gets
   one `onCommit(state, action)` callback.

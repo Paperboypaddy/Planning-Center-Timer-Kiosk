@@ -15,37 +15,52 @@ let
     types
     ;
 
-  stateDir = cfg.stateDir;
-  controlPort = 3001;
+  # Phones use 8443. Phones and TVs that paired with an older release remember
+  # the panel port, so the kiosk answers there too.
+  ports = lib.unique [
+    8443
+    cfg.panelPort
+  ];
 
-  caddy = config.services.caddy;
-  hostName = config.networking.hostName;
-  certHost = "${hostName}.local";
+  environment = {
+    SERVICE_TIMER_DATA = cfg.stateDir;
+    SERVICE_TIMER_PORTS = lib.concatMapStringsSep "," toString ports;
+    SERVICE_TIMER_DEDICATED = "1";
+    SERVICE_TIMER_PI_SETUP = if cfg.piSetup then "1" else "0";
+  };
 
-  certFile = "${stateDir}/tls/kiosk-cert.pem";
-  keyFile = "${stateDir}/tls/kiosk-key.pem";
-
-  browserWrapper = pkgs.writeShellScript "planningcenter-timer-kiosk-cage" ''
-    set -euo pipefail
-    # Cage starts the client with cwd=/; Chromium hangs unless we cd first.
-    cd "$HOME"
-    ${lib.getExe pkgs.curl} --fail --silent --show-error --output /dev/null \
-      --retry 20 --retry-connrefused --retry-max-time 30 --max-time 2 "$KIOSK_URL"
-    exec ${lib.getExe' cfg.package "planningcenter-timer-kiosk-browser"} --kiosk
+  # Older releases gave the certificate to Caddy. The kiosk reads it itself now.
+  ownFiles = pkgs.writeShellScript "service-timer-own-files" ''
+    ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArg cfg.stateDir}
+    ${pkgs.coreutils}/bin/chown -hR ${lib.escapeShellArg "${cfg.user}:${cfg.group}"} ${lib.escapeShellArg cfg.stateDir}
+    ${pkgs.coreutils}/bin/chmod 0700 ${lib.escapeShellArg cfg.stateDir}
   '';
+
+  serviceConfig = {
+    ExecStartPre = "+${ownFiles}";
+    EnvironmentFile = lib.optional (cfg.pcoApiKeyFile != null) cfg.pcoApiKeyFile;
+    AmbientCapabilities = lib.optional (cfg.panelPort < 1024) "CAP_NET_BIND_SERVICE";
+    UMask = "0077";
+    Restart = lib.mkForce "always";
+    RestartSec = "5";
+  };
+
+  path =
+    lib.optional cfg.enableCec pkgs.libcec
+    ++ lib.optional config.networking.networkmanager.enable pkgs.networkmanager;
 in
 {
   options.services.planningcenter-timer-kiosk = {
-    enable = mkEnableOption "Service Timer control server and HTTPS panel";
+    enable = mkEnableOption "the Service Timer kiosk";
 
-    localDisplay = mkEnableOption "the local HDMI timer display using Cage and Chromium";
+    localDisplay = mkEnableOption "the kiosk screen on this computer's own display, using Cage";
 
     package = mkPackageOption pkgs "planningcenter-timer-kiosk" { };
 
     user = mkOption {
       type = types.str;
       default = "kiosk";
-      description = "User that runs the control server and the Cage/Chromium session.";
+      description = "User that runs the kiosk.";
     };
 
     group = mkOption {
@@ -57,31 +72,40 @@ in
     stateDir = mkOption {
       type = types.path;
       default = "/var/lib/planningcenter-timer-kiosk";
-      description = "Persistent state (config.json, Chromium profile, TLS certs).";
+      description = "Folder for settings, accounts and the kiosk's certificate.";
     };
 
     panelPort = mkOption {
       type = types.port;
       default = 443;
-      description = "HTTPS port for the control panel (Caddy).";
+      description = ''
+        A port to answer on besides 8443. Phones and TVs that paired with an
+        older release use it. Set it to 8443 for no second port.
+      '';
     };
 
     openFirewall = mkOption {
       type = types.bool;
       default = true;
-      description = "Open the panel port in the firewall.";
+      description = "Open the kiosk's ports in the firewall, and mDNS so that phones find it.";
     };
 
     enableAvahi = mkOption {
       type = types.bool;
       default = true;
-      description = "Enable Avahi so the panel is reachable at https://<hostname>.local.";
+      description = "Enable Avahi so that the computer is reachable as <hostname>.local.";
     };
 
     enableCec = mkOption {
       type = types.bool;
       default = true;
-      description = "Install libcec (cec-client) and add the kiosk user to the video group for HDMI-CEC TV power.";
+      description = "Let the kiosk turn a TV on and off over HDMI-CEC.";
+    };
+
+    piSetup = mkOption {
+      type = types.bool;
+      default = false;
+      description = "On a Raspberry Pi with NetworkManager, offer a Wi-Fi hotspot for the first setup.";
     };
 
     pcoApiKeyFile = mkOption {
@@ -112,120 +136,52 @@ in
       group = cfg.group;
       home = "/home/${cfg.user}";
       createHome = true;
-      extraGroups = lib.optionals cfg.enableCec [ "video" ];
+      extraGroups = lib.optionals cfg.enableCec [
+        "video"
+        "dialout"
+      ];
     };
     users.groups.${cfg.group} = { };
 
-    # Immutable store: panel GitHub apply-updates are disabled (empty script).
-    # Check-for-updates still works; apply via nixos-rebuild / flake bump.
-    systemd.services.planningcenter-timer-kiosk = {
-      description = "Planning Center Timer Kiosk control server";
-      after = [
-        "network.target"
-        "planningcenter-timer-kiosk-cert.service"
-      ];
-      requires = [ "planningcenter-timer-kiosk-cert.service" ];
-      wantedBy = [ "multi-user.target" ];
-      serviceConfig = {
-        Type = "simple";
-        User = cfg.user;
-        Group = cfg.group;
-        WorkingDirectory = stateDir;
-        ExecStart = lib.getExe cfg.package;
-        Restart = "always";
-        RestartSec = "5";
-        PrivateTmp = true;
-        # Scheduled reboot uses `sudo -n systemctl reboot` (narrow sudoers rule).
-        Environment = [
-          "KIOSK_PORT=${toString controlPort}"
-          "KIOSK_CERT=${certFile}"
-          "KIOSK_PANEL_PORT=${toString cfg.panelPort}"
-          "KIOSK_CONFIG=${stateDir}/config.json"
-          "KIOSK_UPDATE_SCRIPT="
-        ];
-        EnvironmentFile = lib.mkIf (cfg.pcoApiKeyFile != null) [ cfg.pcoApiKeyFile ];
-      };
-    };
-
-    # TLS certs for Caddy (self-signed, generated once into stateDir/tls).
-    systemd.services.planningcenter-timer-kiosk-cert = {
-      description = "Generate Planning Center Kiosk TLS certificate";
-      after = [ "systemd-tmpfiles-setup.service" ];
-      path = [
-        cfg.package
-        pkgs.coreutils
-        pkgs.hostname
-      ];
-      unitConfig.ConditionPathExists = "!${certFile}";
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = pkgs.writeShellScript "planningcenter-timer-kiosk-cert" ''
-          set -euo pipefail
-          mkdir -p ${lib.escapeShellArg "${stateDir}/tls"}
-          ${lib.getExe' cfg.package "planningcenter-timer-kiosk-gen-cert"} \
-            ${lib.escapeShellArg "${stateDir}/tls"} \
-            ${lib.escapeShellArg certHost}
-          chown ${lib.escapeShellArg "${caddy.user}:${caddy.group}"} \
-            ${lib.escapeShellArg certFile} ${lib.escapeShellArg keyFile}
-          chmod 644 ${lib.escapeShellArg certFile}
-          chmod 600 ${lib.escapeShellArg keyFile}
-        '';
-      };
-    };
-
-    systemd.tmpfiles.rules = [
-      "d ${stateDir} 0750 ${cfg.user} ${cfg.group} -"
-      # Caddy needs search access to reach its TLS directory.
-      "a+ ${stateDir} - - - - u:${caddy.user}:--x"
-      "d ${stateDir}/tls 0751 root ${caddy.group} -"
-    ]
-    ++ lib.optional cfg.localDisplay "d ${stateDir}/chromium-profile 0750 ${cfg.user} ${cfg.group} -";
-
+    # One of these runs: the kiosk on its own screen, or only the part that
+    # phones and TVs connect to. Updates come from nixos-rebuild, not the app.
     services.cage = mkIf cfg.localDisplay {
       enable = true;
       user = cfg.user;
-      program = browserWrapper;
-      environment = {
+      program = lib.getExe cfg.package;
+      extraArguments = [ "-s" ];
+      environment = environment // {
         WLR_LIBINPUT_NO_DEVICES = "1";
-        KIOSK_CHROMIUM = lib.getExe pkgs.chromium;
-        KIOSK_PROFILE_DIR = "${stateDir}/chromium-profile";
-        KIOSK_URL = "http://127.0.0.1:${toString controlPort}/kiosk";
-        # Cage sets up a Wayland session; make the launcher skip X11 wait/xset.
         XDG_SESSION_TYPE = "wayland";
       };
     };
-
-    # Prefer starting Chromium after the control server is up.
     systemd.services."cage-tty1" = mkIf cfg.localDisplay {
-      after = [
-        "planningcenter-timer-kiosk.service"
-        "network.target"
-      ];
-      wants = [ "planningcenter-timer-kiosk.service" ];
+      inherit serviceConfig path;
     };
+    environment.systemPackages =
+      lib.optional cfg.enableCec pkgs.libcec ++ lib.optional cfg.localDisplay pkgs.chromium;
+    fonts.packages = mkIf cfg.localDisplay [
+      pkgs.inter
+      pkgs.noto-fonts-color-emoji
+    ];
 
-    services.caddy = {
-      enable = true;
-      virtualHosts.":${toString cfg.panelPort}" = {
-        extraConfig = ''
-          tls ${certFile} ${keyFile}
-          reverse_proxy 127.0.0.1:${toString controlPort} {
-            flush_interval -1
-          }
-        '';
+    systemd.services.planningcenter-timer-kiosk = mkIf (!cfg.localDisplay) {
+      description = "Service Timer kiosk without a screen";
+      after = [ "network.target" ];
+      wantedBy = [ "multi-user.target" ];
+      inherit environment path;
+      serviceConfig = serviceConfig // {
+        User = cfg.user;
+        Group = cfg.group;
+        ExecStart = "${lib.getExe cfg.package} --headless";
+        PrivateTmp = true;
       };
     };
 
-    systemd.services.caddy = {
-      after = [
-        "planningcenter-timer-kiosk-cert.service"
-        "planningcenter-timer-kiosk.service"
-      ];
-      requires = [ "planningcenter-timer-kiosk-cert.service" ];
+    networking.firewall = mkIf cfg.openFirewall {
+      allowedTCPPorts = ports;
+      allowedUDPPorts = [ 5353 ];
     };
-
-    networking.firewall.allowedTCPPorts = mkIf cfg.openFirewall [ cfg.panelPort ];
 
     services.avahi = mkIf cfg.enableAvahi {
       enable = true;
@@ -237,18 +193,24 @@ in
       };
     };
 
-    environment.systemPackages = lib.optionals cfg.enableCec [ pkgs.libcec ];
-
-    security.sudo.extraRules = [
-      {
-        users = [ cfg.user ];
-        commands = [
-          {
-            command = "/run/current-system/sw/bin/systemctl reboot";
-            options = [ "NOPASSWD" ];
-          }
-        ];
-      }
-    ];
+    security.polkit = {
+      enable = true;
+      # The restart schedule, and Wi-Fi where NetworkManager runs it.
+      extraConfig = ''
+        polkit.addRule(function (action, subject) {
+          var allowed = [
+            "org.freedesktop.login1.reboot",
+            "org.freedesktop.login1.reboot-multiple-sessions",
+            "org.freedesktop.NetworkManager.network-control",
+            "org.freedesktop.NetworkManager.settings.modify.system",
+            "org.freedesktop.NetworkManager.settings.modify.own",
+            "org.freedesktop.NetworkManager.wifi.scan",
+            "org.freedesktop.NetworkManager.wifi.share.protected"
+          ];
+          if (subject.user === ${builtins.toJSON cfg.user} && allowed.indexOf(action.id) !== -1) return polkit.Result.YES;
+          return polkit.Result.NOT_HANDLED;
+        });
+      '';
+    };
   };
 }

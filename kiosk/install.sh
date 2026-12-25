@@ -1,358 +1,199 @@
 #!/usr/bin/env bash
-# One-shot installer for the Planning Center kiosk controller.
+# Turns a computer into a Service Timer kiosk: installs the app, starts it at
+# boot on its own screen and removes what older releases left behind. Settings,
+# accounts and paired phones stay. Running it again is safe, and the app runs it
+# to install an update.
 #
-# Targets Raspberry Pi OS, Debian, and Ubuntu on arm64 or amd64 (SBCs and
-# Mini PCs). Installs everything: system packages, the X/lightdm kiosk
-# session, the control server, Caddy (HTTPS), and optionally
-# Tailscale for remote access.
+#   curl -fsSLO https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk/releases/latest/download/install.sh
+#   sudo bash install.sh
 #
-# Usage:  sudo ./kiosk/install.sh
+# Needs Ubuntu 24.04, Debian 13 or Raspberry Pi OS based on Debian 13, or newer,
+# on amd64 or arm64. To run the kiosk in a window on a normal desktop instead,
+# install only the .deb package.
 #
-# Env overrides:
-#   KIOSK_DEST_DIR           install location          (default /opt/kiosk)
-#   KIOSK_CONFIG_DIR         config + profile dir      (default /var/lib/kiosk)
-#   KIOSK_BROWSER_USER       X session (browser) user  (default kiosk)
-#   KIOSK_CONTROL_USER       control server user       (default kiosk)
-#   KIOSK_STAGE_IMAGE        prepare fresh template, defer identity and startup to boot (1)
-#   KIOSK_PI_SETUP           opt in to offline first-run Pi hotspot (1)
-#   KIOSK_TAILSCALE          "yes"/"no" Tailscale      (default: prompt)
-#   KIOSK_TAILSCALE_AUTHKEY  Tailscale auth key        (optional)
-#   KIOSK_SKIP_PACKAGES      "1" skip apt installs     (pre-provisioned boxes)
-#   KIOSK_PANEL_PORT         HTTPS port for the panel  (default 443)
+# Environment:
+#   KIOSK_VERSION       release to install       (this copy's own, else the newest)
+#   KIOSK_DEB           a package file to install instead of a download
+#   KIOSK_PANEL_PORT    another port to answer on besides 8443
+#   KIOSK_PI_SETUP      1: a Raspberry Pi offers a Wi-Fi hotspot for its first setup
+#   KIOSK_STAGE_IMAGE   1: prepare a new disk image, and start at its first boot
 set -euo pipefail
 
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST_DIR="${KIOSK_DEST_DIR:-/opt/kiosk}"
-CONFIG_DIR="${KIOSK_CONFIG_DIR:-/var/lib/kiosk}"
-BROWSER_USER="${KIOSK_BROWSER_USER:-kiosk}"
-CONTROL_USER="${KIOSK_CONTROL_USER:-kiosk}"
-NODE_BIN=""
+DATA=/var/lib/kiosk
+SETTINGS=/etc/default/service-timer
+STATE="${KIOSK_STATE:-}"
+SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
-STAGE_IMAGE="${KIOSK_STAGE_IMAGE:-0}"
-if [[ "$STAGE_IMAGE" == 1 ]]; then
-  # Only prepare a new, disposable template. Never erase installed state.
-  if [[ -e /etc/caddy/kiosk-cert.pem || -e /etc/caddy/kiosk-key.pem ||
-        -e "$DEST_DIR" || -e "$CONFIG_DIR" || -n "${KIOSK_PCO_API_KEY:-}" ]]; then
-    echo "Image staging requires a fresh template without kiosk state or credentials." >&2
-    exit 1
+report() { # state, progress, message
+  echo "==> $3"
+  if [[ -n "$STATE" ]]; then
+    printf '{"state":"%s","progress":%s,"message":"%s","version":"%s"}\n' "$1" "$2" "$3" "${VERSION:-}" > "$STATE.new"
+    chmod 0644 "$STATE.new"
+    mv "$STATE.new" "$STATE"
   fi
-  KIOSK_TAILSCALE=no
-elif [[ "$STAGE_IMAGE" != 0 ]]; then
-  echo "KIOSK_STAGE_IMAGE must be 0 or 1" >&2
-  exit 1
-fi
+}
+fail() { trap - ERR; report error 0 "$1" >&2; exit 1; }
+trap 'fail "The installation stopped. See: journalctl -u service-timer-update@*"' ERR
 
-# Preserve the original user choices when reinstalling from a fresh checkout.
-# update.sh already loads this file, but manual install.sh reruns need the same
-# behavior or the browser user can silently fall back to the control user.
-if [[ -f "$CONFIG_DIR/.install-env" ]]; then
-  # shellcheck disable=SC1091
-  set -a; . "$CONFIG_DIR/.install-env"; set +a
-fi
+[[ $EUID == 0 ]] || fail "Run this with sudo."
 
-PI_SETUP="${KIOSK_PI_SETUP:-0}"
-case "$PI_SETUP" in 0|1) ;; *) echo "KIOSK_PI_SETUP must be 0 or 1" >&2; exit 1 ;; esac
-PANEL_PORT="${KIOSK_PANEL_PORT:-443}"
-if ! [[ "$PANEL_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( PANEL_PORT > 65535 )); then
-  echo "Invalid HTTPS panel port" >&2
-  exit 1
-fi
-
-# --- OS / architecture support ------------------------------------------------
-if [[ ! -f /etc/os-release ]]; then
-  echo "error: cannot detect the OS (/etc/os-release missing). Debian/Ubuntu only." >&2
-  exit 1
-fi
+# --- What this computer is -----------------------------------------------------
 # shellcheck disable=SC1091
 . /etc/os-release
 case "${ID:-}" in
-  debian|ubuntu|raspbian) ;;
-  *)
-    echo "error: only Debian and Ubuntu are supported (found '${ID:-unknown}')." >&2
-    exit 1
-    ;;
+  ubuntu) minimum=24.04 ;;
+  debian | raspbian) minimum=13 ;;
+  *) fail "Only Ubuntu, Debian and Raspberry Pi OS are supported." ;;
 esac
-ARCH="$(dpkg --print-architecture 2>/dev/null || echo unknown)"
-case "$ARCH" in
-  amd64|arm64) ;;
-  *)
-    echo "error: unsupported architecture '$ARCH' (amd64/arm64 only)." >&2
-    exit 1
-    ;;
-esac
-echo "==> Installing on ${PRETTY_NAME:-$ID} ($ARCH)"
+dpkg --compare-versions "${VERSION_ID:-0}" ge "$minimum" ||
+  fail "This release needs ${ID} $minimum or newer. The installed kiosk was not changed."
+ARCH="$(dpkg --print-architecture)"
+[[ "$ARCH" == amd64 || "$ARCH" == arm64 ]] || fail "Only 64-bit PCs and 64-bit ARM boards are supported."
 
-# --- System packages ----------------------------------------------------------
-if [[ "${KIOSK_SKIP_PACKAGES:-}" != "1" ]]; then
-  echo "==> Installing system packages (this can take a while)"
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq curl ca-certificates git gnupg \
-    xorg lightdm xinit x11-xserver-utils unclutter \
-    matchbox-window-manager xauth avahi-daemon fonts-noto-color-emoji \
-    || { echo "error: failed to install X/kiosk packages" >&2; exit 1; }
+# --- Which release -------------------------------------------------------------
+REPO="${SERVICE_TIMER_UPDATE_REPO:-${KIOSK_UPDATE_REPO:-Paperboypaddy/Planning-Center-Timer-Kiosk}}"
+VERSION="${KIOSK_VERSION:-}"
+if [[ -z "$VERSION" && -f "$SOURCE/../package.json" ]]; then
+  VERSION="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$SOURCE/../package.json")"
+fi
+if [[ -z "$VERSION" && -z "${KIOSK_DEB:-}" ]]; then
+  VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/^  "tag_name": "v\{0,1\}\(.*\)",$/\1/p')"
+fi
+[[ -n "${KIOSK_DEB:-}" || "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.]*)?$ ]] || fail "No release found."
 
-  # Node.js (>= 18 required). Use the distro package if it's new enough,
-  # otherwise add NodeSource's signed apt repo and install Node 20 LTS.
-  # We configure the repo directly rather than piping NodeSource's setup
-  # script through a shell, so no remote script is executed during install.
-  apt-get install -y -qq nodejs 2>/dev/null || true
-  if ! node --version 2>/dev/null | grep -qE '^v(1[89]|[2-9][0-9])\.'; then
-    echo "==> Distro Node.js too old; installing Node 20 LTS via NodeSource"
-    NODESOURCE_KEY=/usr/share/keyrings/nodesource.gpg
-    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
-      | gpg --dearmor -o "$NODESOURCE_KEY"
-    echo "deb [signed-by=$NODESOURCE_KEY] https://deb.nodesource.com/node_20.x nodistro main" \
-      > /etc/apt/sources.list.d/nodesource.list
-    apt-get update -qq
-    apt-get install -y -qq nodejs
-  fi
-  NODE_BIN="$(command -v node || true)"
+# The updater of an older kiosk starts this from inside the service that is
+# about to stop, and its files go away with it. Carry on somewhere else.
+if grep -qs 'kiosk-control\.service' /proc/self/cgroup && [[ -z "${KIOSK_MOVED:-}" ]]; then
+  copy="$(mktemp /run/service-timer-install.XXXXXX)"
+  cp "${BASH_SOURCE[0]}" "$copy"
+  exec systemd-run --quiet --collect --wait --unit=service-timer-install --setenv=KIOSK_MOVED="$copy" \
+    --setenv=KIOSK_VERSION="$VERSION" --setenv=KIOSK_UPDATE_REPO="$REPO" bash "$copy"
+fi
 
-  # Debian-family distributions may package npm separately; NodeSource's
-  # nodejs package normally includes it, so only install it when absent.
-  if ! command -v npm >/dev/null 2>&1; then
-    echo "==> npm not found; installing the distro npm package"
-    apt-get install -y -qq npm
-  fi
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK" "${KIOSK_MOVED:-}"' EXIT
 
-  # Chromium. On Ubuntu the apt 'chromium' is a snap wrapper (poor fit for a
-  # kiosk), so use Google Chrome there; Debian/Raspberry Pi OS ship real
-  # chromium.
-  if [[ "$ID" == "ubuntu" ]]; then
-    if ! command -v google-chrome-stable >/dev/null 2>&1; then
-      echo "==> Installing Google Chrome ($ARCH)"
-      curl -fsSL -o /tmp/google-chrome.deb \
-        "https://dl.google.com/linux/direct/google-chrome-stable_current_${ARCH}.deb"
-      apt-get install -y -qq /tmp/google-chrome.deb
-    fi
+# --- The package ---------------------------------------------------------------
+if [[ -n "${KIOSK_DEB:-}" ]]; then
+  cp "$KIOSK_DEB" "$WORK/service-timer.deb"
+else
+  package="service-timer_${VERSION}_$ARCH.deb"
+  report downloading 15 "Downloading version $VERSION"
+  for tag in "$VERSION" "v$VERSION"; do
+    base="https://github.com/$REPO/releases/download/$tag"
+    curl -fsSL -o "$WORK/checksums" "$base/checksums-linux.txt" && break
+  done
+  [[ -s "$WORK/checksums" ]] || fail "This release has no Linux package."
+  curl -fsSL -o "$WORK/$package" "$base/$package" || fail "Could not download the package."
+  report verifying 45 "Checking the download"
+  # Both files come from the same release over HTTPS. This catches a damaged or
+  # swapped file, not a repository that someone else controls.
+  line="$(grep -E "^[0-9a-f]{64}  $package\$" "$WORK/checksums")" || fail "The release does not list this package."
+  (cd "$WORK" && sha256sum --status -c <<< "$line") || fail "The download is damaged. Nothing was installed."
+  mv "$WORK/$package" "$WORK/service-timer.deb"
+fi
+# apt reads the package as its own user.
+chmod 0755 "$WORK"
+chmod 0644 "$WORK/service-timer.deb"
+
+# Read the old choices first; an update keeps its own.
+old_port="" old_setup=""
+if [[ -f "$DATA/.install-env" ]]; then
+  old_port="$(sed -n 's/^KIOSK_PANEL_PORT=\([0-9]\{1,5\}\)$/\1/p' "$DATA/.install-env")"
+  old_setup="$(sed -n 's/^KIOSK_PI_SETUP=\([01]\)$/\1/p' "$DATA/.install-env")"
+fi
+staged="${KIOSK_STAGE_IMAGE:-0}"
+if [[ "$staged" == 1 && (-e "$DATA" || -e /etc/caddy/kiosk-key.pem) ]]; then
+  fail "An image needs a computer that was never a kiosk, so that every copy makes its own certificate."
+fi
+
+report installing 60 "Installing. This can take a few minutes"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq "$WORK/service-timer.deb" cage cec-utils polkitd kbd curl ca-certificates
+# Only "Sign In on This Computer" opens a browser. Everything else, a phone can
+# do. Ubuntu's own Chromium is a snap, which cannot run in the kiosk session.
+if ! command -v chromium google-chrome-stable firefox-esr > /dev/null; then
+  if [[ "$ID" == ubuntu ]]; then
+    curl -fsSL -o "$WORK/browser.deb" "https://dl.google.com/linux/direct/google-chrome-stable_current_$ARCH.deb" &&
+      apt-get install -y -qq "$WORK/browser.deb" || echo "No browser installed. Sign in with a phone instead."
   else
-    apt-get install -y -qq chromium
+    apt-get install -y -qq chromium || echo "No browser installed. Sign in with a phone instead."
   fi
-
-  # HDMI-CEC for TV power control.
-  apt-get install -y -qq cec-utils || true
 fi
 
-[[ -n "$NODE_BIN" ]] || NODE_BIN="$(command -v node || echo /usr/bin/node)"
-if [[ ! -x "$NODE_BIN" ]]; then
-  echo "error: Node.js not found after install. Install Node.js >= 18 first." >&2
-  exit 1
-fi
-if ! command -v npm >/dev/null 2>&1; then
-  echo "error: npm not found after install. Install the npm package and retry." >&2
-  exit 1
-fi
-if ! command -v chromium chromium-browser google-chrome google-chrome-stable >/dev/null 2>&1; then
-  echo "error: no Chromium/Chrome browser found after install." >&2
-  exit 1
-fi
+# --- The kiosk's account and files ---------------------------------------------
+report installing 85 "Setting up the kiosk"
+id -u kiosk > /dev/null 2>&1 || useradd --create-home --shell /usr/sbin/nologin kiosk
+[[ -d ~kiosk ]] || install -d -o kiosk -g kiosk -m 0750 ~kiosk
+for group in video render input tty dialout; do
+  if getent group "$group" > /dev/null; then usermod -aG "$group" kiosk; fi
+done
+install -d -m 0755 /etc/polkit-1/rules.d
+install -m 0644 /usr/share/service-timer/kiosk.rules /etc/polkit-1/rules.d/49-service-timer.rules
 
-# --- App files -----------------------------------------------------------------
-echo "==> Installing app files to $DEST_DIR"
-mkdir -p "$DEST_DIR" "$CONFIG_DIR"
-cp -r "$SRC_DIR/server" "$SRC_DIR/public" "$SRC_DIR/kiosk" "$SRC_DIR/docs" \
-      "$SRC_DIR/package.json" "$SRC_DIR/package-lock.json" "$DEST_DIR"
-chmod +x "$DEST_DIR/kiosk/"*.sh 2>/dev/null || true
-
-echo "==> Installing npm dependencies"
-( cd "$DEST_DIR" && npm install --omit=dev --no-audit --no-fund )
-
-# --- Users ---------------------------------------------------------------------
-# Browser / X session user: needs a home (for XAUTHORITY) and a real shell,
-# since lightdm autologin refuses accounts with a nologin shell.
-if ! id -u "$BROWSER_USER" >/dev/null 2>&1; then
-  echo "==> Creating browser user '$BROWSER_USER'"
-  useradd -m -s /bin/bash "$BROWSER_USER"
+if [[ ! -f "$SETTINGS" ]]; then
+  ports=8443
+  extra="${KIOSK_PANEL_PORT:-$old_port}"
+  # Phones and TVs that paired with an older kiosk remember its port.
+  if [[ "$extra" =~ ^[1-9][0-9]{0,4}$ && "$extra" != 8443 ]] && ((extra <= 65535)); then ports="8443,$extra"; fi
+  {
+    echo "# Service Timer kiosk. Restart it to use a change: sudo systemctl restart service-timer-kiosk"
+    echo "SERVICE_TIMER_PORTS=$ports"
+    echo "SERVICE_TIMER_PI_SETUP=$([[ "${KIOSK_PI_SETUP:-$old_setup}" == 1 ]] && echo 1 || echo 0)"
+    [[ "$REPO" == Paperboypaddy/Planning-Center-Timer-Kiosk ]] || echo "SERVICE_TIMER_UPDATE_REPO=$REPO"
+  } > "$SETTINGS"
+fi
+# Low ports need one privilege, and only then.
+drop=/etc/systemd/system/service-timer-kiosk.service.d
+if grep -Eq '^SERVICE_TIMER_PORTS=(.*,)?[0-9]{1,3}(,|$)' "$SETTINGS"; then
+  install -d "$drop"
+  printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n' > "$drop/ports.conf"
 else
-  # The account may already exist as the control user (when BROWSER_USER and
-  # CONTROL_USER are the same name), which was created with a nologin shell.
-  # Repair it so the kiosk X session can run.
-  BROWSER_SHELL="$(getent passwd "$BROWSER_USER" | cut -d: -f7)"
-  BROWSER_HOME="$(getent passwd "$BROWSER_USER" | cut -d: -f6)"
-  if [[ "$BROWSER_SHELL" == "/usr/sbin/nologin" || "$BROWSER_SHELL" == "/usr/bin/nologin" || "$BROWSER_SHELL" == "/bin/false" ]]; then
-    echo "==> Giving '$BROWSER_USER' a login shell (needed for the kiosk session)"
-    usermod -s /bin/bash "$BROWSER_USER"
+  rm -f "$drop/ports.conf"
+fi
+
+# --- What older releases left ---------------------------------------------------
+for unit in kiosk-browser kiosk-first-boot kiosk-control; do
+  if [[ -f "/etc/systemd/system/$unit.service" ]]; then
+    systemctl disable --now "$unit.service" 2> /dev/null || true
+    rm -f "/etc/systemd/system/$unit.service"
   fi
-  if [[ -n "$BROWSER_HOME" && ! -d "$BROWSER_HOME" ]]; then
-    echo "==> Creating home for '$BROWSER_USER'"
-    mkdir -p "$BROWSER_HOME"
-    chown "$BROWSER_USER":"$BROWSER_USER" "$BROWSER_HOME"
+done
+install -d -o kiosk -g kiosk -m 0700 "$DATA"
+if [[ -f /etc/caddy/kiosk-cert.pem && -f /etc/caddy/kiosk-key.pem && ! -e "$DATA/tls/kiosk-key.pem" ]]; then
+  # Phones trust this certificate, so it moves along.
+  install -d -m 0700 "$DATA/tls"
+  install -m 0600 /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem "$DATA/tls/"
+fi
+if grep -qs 'reverse_proxy 127.0.0.1:3001' /etc/caddy/Caddyfile; then
+  systemctl disable --now caddy 2> /dev/null || true
+  mv /etc/caddy/Caddyfile /etc/caddy/Caddyfile.old-kiosk
+fi
+rm -f /etc/sudoers.d/kiosk-reboot /etc/avahi/services/service-timer.service /usr/local/bin/kiosk-session.sh \
+  /usr/share/xsessions/kiosk.desktop /etc/lightdm/lightdm.conf.d/50-kiosk-autologin.conf
+if [[ -f /opt/kiosk/server/index.js ]]; then rm -rf /opt/kiosk; fi
+rm -rf "$DATA/chromium-profile"
+rm -f "$DATA/.install-env" "$DATA/update-state.json"
+chown -hR kiosk:kiosk "$DATA"
+chmod -R go= "$DATA"
+
+# --- Start ---------------------------------------------------------------------
+for manager in gdm gdm3 lightdm sddm; do
+  if systemctl is-enabled --quiet "$manager" 2> /dev/null; then
+    echo "The kiosk replaces the login screen ($manager). To bring it back:"
+    echo "  sudo systemctl disable --now service-timer-kiosk && sudo systemctl enable --now $manager"
+    systemctl disable "$manager"
+    [[ "$staged" == 1 ]] || systemctl stop "$manager"
   fi
-fi
-# Control server: unprivileged user (never root); reboot is delegated via a
-# narrow sudoers entry below. When it is the same account as the browser user,
-# it already exists with a shell/home and is simply reused.
-if ! id -u "$CONTROL_USER" >/dev/null 2>&1; then
-  echo "==> Creating control user '$CONTROL_USER'"
-  useradd --system --shell /usr/sbin/nologin "$CONTROL_USER"
-fi
-
-# CEC (cec-utils) reads /dev/cec0, usually 660 root:video.
-usermod -aG video "$CONTROL_USER" 2>/dev/null || true
-
-# Persist the install choices so update.sh can reinstall faithfully.
-printf 'KIOSK_BROWSER_USER=%s\nKIOSK_CONTROL_USER=%s\nKIOSK_PANEL_PORT=%s\nKIOSK_PI_SETUP=%s\n' "$BROWSER_USER" "$CONTROL_USER" "$PANEL_PORT" "$PI_SETUP" \
-  > "$CONFIG_DIR/.install-env"
-chown "$CONTROL_USER":"$CONTROL_USER" "$CONFIG_DIR/.install-env" 2>/dev/null || true
-
-# Narrow sudo grants: reboot for the scheduler, and the update script so the
-# panel can apply software updates. Nothing else.
-cat > /etc/sudoers.d/kiosk-reboot <<EOF
-$CONTROL_USER ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
-$CONTROL_USER ALL=(root) NOPASSWD: $DEST_DIR/kiosk/update.sh
-EOF
-chmod 440 /etc/sudoers.d/kiosk-reboot
-visudo -c >/dev/null 2>&1 && echo "==> sudoers entries for '$CONTROL_USER' validated"
-
-# --- systemd units -------------------------------------------------------------
-echo "==> Writing systemd units"
-sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@NODE_BIN@|$NODE_BIN|g" \
-    -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" -e "s|@CONTROL_USER@|$CONTROL_USER|g" \
-    -e "s|@PI_SETUP@|$PI_SETUP|g" -e "s|@PANEL_PORT@|$PANEL_PORT|g" "$SRC_DIR/kiosk/kiosk-control.service" > /etc/systemd/system/kiosk-control.service
-
-sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
-    -e "s|@BROWSER_USER@|$BROWSER_USER|g" \
-    "$SRC_DIR/kiosk/kiosk-browser.service" > /etc/systemd/system/kiosk-browser.service
-
-# Config file belongs to the control user; the browser profile to the browser
-# (X session) user.
-chown -R "$CONTROL_USER":"$CONTROL_USER" "$CONFIG_DIR" 2>/dev/null || true
-if [[ "$BROWSER_USER" != "$CONTROL_USER" ]]; then
-  chown -R "$BROWSER_USER":"$BROWSER_USER" "$CONFIG_DIR/chromium-profile" 2>/dev/null || true
-fi
-
-# --- X / lightdm autologin kiosk session ---------------------------------------
-echo "==> Setting up the lightdm kiosk session"
-mkdir -p /usr/local/bin /usr/share/xsessions /etc/lightdm/lightdm.conf.d
-cp "$SRC_DIR/kiosk/lightdm/kiosk-session.sh" /usr/local/bin/kiosk-session.sh
-chmod +x /usr/local/bin/kiosk-session.sh
-cp "$SRC_DIR/kiosk/lightdm/kiosk.desktop" /usr/share/xsessions/kiosk.desktop
-sed "s/autologin-user=kiosk/autologin-user=$BROWSER_USER/" \
-  "$SRC_DIR/kiosk/lightdm/50-kiosk-autologin.conf" \
-  > /etc/lightdm/lightdm.conf.d/50-kiosk-autologin.conf
-systemctl set-default graphical.target
-
+done
 systemctl daemon-reload
-systemctl enable kiosk-control.service
-# Always (re)start so a fresh unit (e.g. a new User=) takes effect even when
-# the service was already running.
-if [[ "$STAGE_IMAGE" == 0 ]]; then systemctl restart kiosk-control.service; fi
-systemctl enable kiosk-browser.service
-
-# Bring the graphical session up RIGHT NOW so the kiosk is fully running when
-# the installer exits -- no reboot needed. lightdm autologins the browser user
-# into the kiosk X session, and kiosk-browser.service (WantedBy=graphical.target)
-# is pulled in by the target. Best-effort: on a machine with no working display
-# (headless test VMs) lightdm may not start, and the next boot still lands on
-# the kiosk session.
-systemctl enable lightdm
-# (Re)start lightdm so it picks up the autologin config NOW. On a reinstall
-# lightdm is usually already running at the greeter, where `start
-# graphical.target` is a no-op -- restarting it applies the new autologin user
-# immediately. Best-effort so headless machines without a working display
-# still install cleanly and land on the kiosk on next boot.
-if [[ "$STAGE_IMAGE" == 0 ]]; then
-  systemctl restart lightdm || true
-  systemctl start graphical.target || true
-  systemctl restart kiosk-browser.service
-fi
-
-# --- Panel access: Caddy reverse proxy with HTTPS ------------------------------
-# The control server binds to 127.0.0.1 only, so the panel is NOT exposed in
-# the clear. Caddy serves it on the LAN over HTTPS. Authentication is handled
-# by the app itself (a login page with a first-run admin setup), so Caddy is
-# only a TLS proxy. The kiosk browser keeps using http://127.0.0.1:3001
-# directly (localhost, no proxy, no auth).
-
-if ! command -v caddy >/dev/null 2>&1; then
-  echo "==> Installing Caddy"
-  # Prefer the distribution's signed package. Older releases may need
-  # upstream Caddy. APT requires a binary keyring for the .gpg suffix.
-  if ! apt-cache show caddy >/dev/null 2>&1; then
-    keyring=/usr/share/keyrings/caddy-stable-archive-keyring.gpg
-    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key \
-      | gpg --batch --yes --dearmor -o "$keyring"
-    chmod 0644 "$keyring"
-    curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
-      > /etc/apt/sources.list.d/caddy-stable.list
-    apt-get update -qq
-  fi
-  apt-get install -y -qq caddy
-fi
-
-# Self-signed certificate (valid 10 years) covering the mDNS name, localhost,
-# and the current LAN IP. Generated cross-platform via Node (selfsigned); a
-# bare ":443" site with `tls internal` does not get automatic HTTPS, so we
-# provide explicit cert files.
-if [[ "$STAGE_IMAGE" == 1 ]]; then
-  sed -e "s|@DEST@|$DEST_DIR|g" -e "s|@NODE_BIN@|$NODE_BIN|g" \
-      "$SRC_DIR/kiosk/kiosk-first-boot.service" > /etc/systemd/system/kiosk-first-boot.service
-  systemctl daemon-reload
-  systemctl enable kiosk-first-boot.service
-else
-  PANEL_HOST="$(hostname).local"
-  "$NODE_BIN" "$DEST_DIR/kiosk/gen-cert.js" /etc/caddy "$PANEL_HOST" \
-    || { echo "error: failed to generate the panel certificate" >&2; exit 1; }
-  # Caddy runs as its own unprivileged user — make the certs readable by it.
-  chown caddy:caddy /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem
-  chmod 644 /etc/caddy/kiosk-cert.pem
-  chmod 600 /etc/caddy/kiosk-key.pem
-fi
-
-cat > /etc/caddy/Caddyfile <<EOF
-:$PANEL_PORT {
-    tls /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem
-    reverse_proxy 127.0.0.1:3001 {
-        flush_interval -1
-    }
-}
-EOF
-systemctl enable caddy
-if [[ "$STAGE_IMAGE" == 0 ]]; then systemctl restart caddy; fi
-
-# DNS-SD announcement for local controllers. No credentials in the record.
-install -d /etc/avahi/services
-sed "s|<port>443</port>|<port>$PANEL_PORT</port>|" "$DEST_DIR/kiosk/service-timer.service" > /etc/avahi/services/service-timer.service
-if [[ "$STAGE_IMAGE" == 1 ]]; then
-  systemctl enable avahi-daemon
-  echo "Kiosk template staged. Shut down before first boot and seal the base OS separately."
+systemctl enable --quiet service-timer-kiosk
+if [[ "$staged" == 1 ]]; then
+  report 'done' 100 "The image is ready. Shut down before its first start"
   exit 0
 fi
-systemctl enable --now avahi-daemon
-
-# --- Tailscale (optional, for remote access) -----------------------------------
-# The panel stays available on the local wifi/ethernet network; Tailscale is
-# just for reaching the Pi remotely. Prompt unless KIOSK_TAILSCALE is set.
-if [[ -z "${KIOSK_TAILSCALE:-}" && -t 0 ]]; then
-  read -r -p "Install and set up Tailscale for remote access? [y/N] " KIOSK_TAILSCALE
-fi
-case "${KIOSK_TAILSCALE:-no}" in
-  y|Y|yes|YES|1)
-    if ! command -v tailscale >/dev/null 2>&1; then
-      echo "==> Installing Tailscale"
-      curl -fsSL https://tailscale.com/install.sh | sh
-    fi
-    systemctl enable --now tailscaled
-    if [[ -n "${KIOSK_TAILSCALE_AUTHKEY:-}" ]]; then
-      echo "==> Connecting to the tailnet"
-      tailscale up --authkey "$KIOSK_TAILSCALE_AUTHKEY"
-    else
-      echo "==> Tailscale installed. Connect it to your tailnet with:"
-      echo "    sudo tailscale up"
-      echo "    (open the printed link to authenticate; add --ssh for Tailscale's"
-      echo "     managed SSH). The panel stays on this network at"
-      echo "     https://$(hostname).local AND becomes reachable from your tailnet."
-    fi
-    ;;
-esac
-
-echo
-echo "==> Done. Kiosk is installed and the services are running."
-echo "    Control panel:   https://$(hostname).local:$PANEL_PORT"
-echo "    (standard HTTPS port $PANEL_PORT; self-signed certificate - accept the"
-echo "     browser warning once per device)"
-echo
-echo "==> Open Service Timer on a phone on the same network."
-echo "    Scan the kiosk QR in the app, create the administrator, sign in"
-echo "    to Planning Center and choose a service."
+systemctl restart polkit || true
+systemctl restart service-timer-kiosk
+report 'done' 100 "Service Timer is running"
+echo "Open Service Timer on a phone on the same network and scan the code on the kiosk screen."

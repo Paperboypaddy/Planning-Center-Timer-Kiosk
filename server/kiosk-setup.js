@@ -92,14 +92,13 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     if (actor?.role !== 'admin' || !actor.username) throw new SetupError(403, 'Administrator access is required.');
   }
 
-  // `local` sign-ins return to this machine's own callback. All others are
-  // finished by the phone or browser session that started them.
-  async function start(actor, { local = false } = {}) {
+  // The account that starts a sign-in finishes it.
+  async function start(actor) {
     requireAdmin(actor);
     if (oauthOperation) throw new SetupError(409, 'A Planning Center operation is already running.');
     const verifier = randomToken();
     const state = randomToken();
-    const attempt = { verifier, state, local, username: actor.username, expiresAt: now() + SIGN_IN_TTL };
+    const attempt = { verifier, state, username: actor.username, expiresAt: now() + SIGN_IN_TTL };
     pending = attempt;
     const codeChallenge = await challenge(verifier);
     if (pending !== attempt) throw new SetupError(409, 'This sign-in was replaced. Start again.');
@@ -138,15 +137,10 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
       expiresAt: refreshedAt + result.expires_in * 1000, refreshedAt };
   }
 
-  async function finish(actor, body) {
+  async function finish(actor, { code, state } = {}) {
     requireAdmin(actor);
-    return exchange(body, attempt => actor.username === attempt.username);
-  }
-  const finishLocal = body => exchange(body, attempt => attempt.local);
-
-  async function exchange({ code, state } = {}, permitted) {
     const attempt = pending;
-    if (!attempt || now() >= attempt.expiresAt || !permitted(attempt) ||
+    if (!attempt || now() >= attempt.expiresAt || actor.username !== attempt.username ||
         typeof state !== 'string' || state.length !== attempt.state.length || !equal(attempt.state, state) ||
         typeof code !== 'string' || !code || code.length > 2048) {
       throw new SetupError(400, 'This Planning Center sign-in has expired or is invalid. Start again.');
@@ -263,7 +257,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     return { configured: connected, connected, oauthSupported: true, signInRequired: !connected };
   }
 
-  return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, finishLocal, memberStart, memberFinish, credential, disconnect, status };
+  return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, memberStart, memberFinish, credential, disconnect, status };
 }
 
 module.exports = { createSetup, pairLocator, SetupError, validPassword, CLIENT_ID, CALLBACK, OAUTH_BASE };

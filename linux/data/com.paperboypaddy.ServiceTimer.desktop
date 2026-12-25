@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Service Timer
+Comment=Show the Planning Center service countdown on this screen
+Exec=service-timer
+Icon=com.paperboypaddy.ServiceTimer
+Categories=AudioVideo;GTK;
+Keywords=kiosk;countdown;church;planning center;
+StartupNotify=true

@@ -1,14 +1,13 @@
 name: Install test
 
-# Verifies kiosk/install.sh end-to-end on a fresh Ubuntu 24.04 ARM64 image:
-# install -> lightdm autologin -> X session -> Chromium showing the kiosk screen,
-# all in one shot with no reboot. Uses GitHub's ARM64 hosted runner
-# (ubuntu-24.04-arm). If the repository plan does not enable ARM64 hosted
-# runners, this job stays skipped/pending until they are available.
+# Builds the package and runs kiosk/install.sh the way it happens on a real
+# kiosk, on ARM64 Ubuntu 24.04: once over what an older release left behind,
+# with its account and certificate. The kiosk session must show the kiosk
+# screen without a reboot.
 
 on:
   push:
-    paths: [kiosk/**, server/**, public/**, package.json, package-lock.json, .github/scripts/**, .github/workflows/install-test.yml]
+    paths: [kiosk/**, linux/**, server/**, tv-host/**, package.json, package-lock.json, .github/scripts/**, .github/workflows/install-test.yml]
   pull_request:
   workflow_dispatch:
 
@@ -25,10 +24,26 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Run the full install + kiosk smoke test
-        run: sudo bash .github/scripts/install-test.sh
-      - name: Collect installer service logs on failure
-        if: failure()
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build the package
         run: |
-          sudo journalctl --boot --no-pager --lines=250 \
-            -u lightdm -u kiosk-first-boot -u kiosk-browser -u kiosk-control -u caddy
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev dpkg-dev grim
+          cargo build --release --locked --manifest-path linux/Cargo.toml
+          bash linux/build-deb.sh out
+      - name: Install over an older kiosk
+        run: sudo KIOSK_DEB="$(echo out/*.deb)" NODE="$(command -v node)" bash .github/scripts/install-test.sh
+      - name: Show the kiosk's log
+        if: always()
+        run: |
+          sudo journalctl --boot --no-pager --lines=200 -u service-timer-kiosk
+          sudo chown -R "$USER" pictures || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kiosk-session
+          path: pictures

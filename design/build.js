@@ -8,13 +8,10 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const { color } = require('./tokens.json');
 const NOTE = 'Generated from design/tokens.json by design/build.js. Do not edit.';
-const kebab = name => name.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
 const upper = name => name.replace(/[A-Z]/g, letter => '_' + letter).toUpperCase();
 const entries = Object.entries(color);
 
 const outputs = {
-  'public/tokens.css': [`/* ${NOTE} */`, ':root {',
-    ...entries.map(([name, hex]) => `  --kiosk-${kebab(name)}: ${hex.toLowerCase()};`), '}', ''],
   'apple/Shared/KioskColors.swift': [`// ${NOTE}`, 'import SwiftUI', '', 'enum KioskColors {',
     ...entries.map(([name, hex]) => {
       const [r, g, b] = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
@@ -26,6 +23,8 @@ const outputs = {
   'windows/ServiceTimer.Core/KioskColors.cs': [`// ${NOTE}`, 'namespace ServiceTimer;', '',
     '/// <summary>Kiosk screen colors as 0xAARRGGBB.</summary>', 'public static class KioskColors', '{',
     ...entries.map(([name, hex]) => `    public const uint ${name[0].toUpperCase() + name.slice(1)} = 0xFF${hex.slice(1).toUpperCase()};`), '}', ''],
+  'linux/src/colors.rs': [`// ${NOTE}`, '// Kiosk screen colors as 0xRRGGBB.', '#![allow(dead_code)]', '',
+    ...entries.map(([name, hex]) => `pub const ${upper(name)}: u32 = 0x${hex.slice(1).toUpperCase()};`), ''],
 };
 
 function stale() {

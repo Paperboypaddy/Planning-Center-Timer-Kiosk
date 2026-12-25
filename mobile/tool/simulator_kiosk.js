@@ -2,20 +2,11 @@
 
 // Simulates the display and Planning Center while exercising the real kiosk API.
 // All listeners use loopback and all credentials and service data are synthetic.
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const http = require('node:http');
-const https = require('node:https');
 const { once } = require('node:events');
-const { createApp } = require('../../server/app');
-const { loadConfig } = require('../../server/config');
+const { createKiosk, listen } = require('../../test/helpers/kiosk');
 
 async function main() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'service-timer-mobile-test-'));
-  const fixture = file => path.resolve(__dirname, '../test/fixtures', file);
-  process.env.KIOSK_CERT = fixture('kiosk1-cert.pem');
-  process.env.KIOSK_PCO_API_KEY = 'synthetic-token';
   const start = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   const pco = http.createServer((req, res) => {
     const route = new URL(req.url, 'http://localhost').pathname;
@@ -35,36 +26,16 @@ async function main() {
     res.end(JSON.stringify({ data }));
   }).listen(0, '127.0.0.1');
   await once(pco, 'listening');
-  process.env.KIOSK_PCO_API_BASE = `http://127.0.0.1:${pco.address().port}`;
-  const configPath = path.join(dir, 'config.json');
-  const { app } = createApp({ config: loadConfig(configPath), configPath,
-    cec: { isAvailable: () => false }, wifi: { isAvailable: () => false } });
-  const display = app.listen(0, '127.0.0.1');
-  await once(display, 'listening');
+  const kiosk = createKiosk({ device: { legacyKey: 'synthetic-token' }, pcoBase: `http://127.0.0.1:${pco.address().port}` }).boot();
   // Preconfigure only this isolated fixture for the existing second-phone
   // emoji pairing scenario. Fresh QR setup has its own contract tests.
-  const created = await fetch(`http://127.0.0.1:${display.address().port}/api/auth/setup`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'simulator-admin', password: 'synthetic-password' }),
-  });
-  if (!created.ok) throw Error('Synthetic account setup failed');
+  const created = await kiosk.local('auth/setup', { username: 'simulator-admin', password: 'synthetic-password' });
+  if (created.status !== 200) throw Error('Synthetic account setup failed');
+  const server = await listen(kiosk, { httpsPort: Number(process.env.TIMER_SMOKE_PORT || 18443) });
   // The kiosk screen polls its display state, which marks pairing symbols as shown.
-  const ticker = setInterval(() => fetch(`http://127.0.0.1:${display.address().port}/api/display`).catch(() => {}), 100);
-  const server = https.createServer({ cert: fs.readFileSync(process.env.KIOSK_CERT), key: fs.readFileSync(fixture('kiosk1-key.pem')) }, (req, res) => {
-    // Simulate the trusted local TLS proxy's LAN address so auth is enforced
-    // even when the simulator reaches the host over loopback or adb reverse.
-    req.headers['x-forwarded-for'] = '192.0.2.1';
-    app(req, res);
-  }).listen(Number(process.env.TIMER_SMOKE_PORT || 18443), '127.0.0.1');
-  await once(server, 'listening');
-  console.log(`Synthetic kiosk ready: https://127.0.0.1:${server.address().port}`);
-  console.log(`Synthetic display ready: http://127.0.0.1:${display.address().port}`);
-  function stop() {
-    clearInterval(ticker);
-    server.close(); display.close(); pco.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-    process.exit(0);
-  }
-  process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  setInterval(() => kiosk.display([`https://127.0.0.1:${server.httpsPort}`]), 100);
+  console.log(`Synthetic kiosk ready: https://127.0.0.1:${server.httpsPort}`);
+  console.log(`Synthetic display ready: http://127.0.0.1:${server.port}`);
 }
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
 main().catch(error => { console.error(error.message); process.exit(1); });

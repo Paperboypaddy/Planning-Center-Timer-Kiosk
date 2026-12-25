@@ -11,14 +11,15 @@ Related: [SETUP.md](SETUP.md) · [DEPLOYMENT.md](DEPLOYMENT.md) · [README](../R
 
 | Platform | Kiosk | Remote control |
 | --- | --- | --- |
-| Linux | Node service with a Chromium screen | Web panel |
+| Linux | GTK 4 and libadwaita app, in Rust | |
 | Windows | WinUI 3 app (Fluent 2) | WinUI 3 app (Fluent 2) |
 | macOS 14 or later | SwiftUI app | SwiftUI app |
 | Apple TV | SwiftUI app | |
 | Android TV | Android app | |
 | iPhone, Android | | Flutter app with watch companions |
 
-A TV can also [follow another kiosk](NATIVE-TV.md) instead of hosting.
+A TV can also [follow another kiosk](NATIVE-TV.md) instead of hosting. Every
+kiosk also has its own **Settings**, so a remote is never required.
 
 ## Differences
 
@@ -29,13 +30,13 @@ A TV can also [follow another kiosk](NATIVE-TV.md) instead of hosting.
 | Found automatically on the network | ✅ | ✅ | ✅ | ✅ |
 | TV power (CEC) and daily reboot | ✅ | | | |
 | Wi-Fi setup | Raspberry Pi | | | |
-| Update from the panel | Debian | | | |
+| Update from the settings | Ubuntu, Debian | | | |
 
 ```mermaid
 flowchart TB
   Core["Shared code<br/>server/ and design/"]
-  Core --> Linux["Linux<br/>Express, public/kiosk.html"]
   Core --> Host["tv-host/ bundle"]
+  Host --> Linux["linux/<br/>Linux"]
   Host --> Apple["apple/<br/>macOS and Apple TV"]
   Host --> Windows["windows/<br/>Windows"]
   Host --> Android["mobile/android/tv<br/>Android TV"]
@@ -43,29 +44,50 @@ flowchart TB
 
 ---
 
-## Linux (Raspberry Pi OS / Debian / Ubuntu)
+## Linux (Ubuntu, Debian, Raspberry Pi OS)
 
-Primary, best-tested target — arm64 and amd64.
+One app, on amd64 and arm64. It needs Ubuntu 24.04, Debian 13 or Raspberry Pi OS
+based on Debian 13, or newer.
 
-```bash
-sudo ./kiosk/install.sh
-```
+| Use | Install |
+| --- | --- |
+| A computer that is only a kiosk | `sudo bash install.sh` from the release |
+| A window or second screen on a desktop | the `.deb` package |
 
-Installs packages, the X/lightdm kiosk session, the control server, Caddy
-(HTTPS on :443), and optionally Tailscale. See [SETUP.md](SETUP.md).
+See [SETUP.md](SETUP.md), also for moving a kiosk from an older release.
+
+A computer that is only a kiosk runs the app under
+[Cage](https://github.com/cage-kiosk/cage), as the user `kiosk`. Without a
+screen it runs `service-timer --headless`, and TVs can follow it. On a desktop,
+press Escape or move the mouse on the kiosk screen to show **Settings** and
+**Close Screen**. `service-timer --windowed` shows it in a normal window.
+
+The kiosk answers paired apps on port 8443 with TLS. It uses the post-quantum
+key exchange X25519MLKEM768 when the other side offers it. It serves no web
+pages.
+
+| | |
+| --- | --- |
+| Settings, accounts, certificate | `/var/lib/kiosk`, or `~/.local/share/service-timer` on a desktop |
+| Ports and options | `/etc/default/service-timer` |
+| Service and log | `service-timer-kiosk`, `journalctl -u service-timer-kiosk` |
+| Updates | **Settings › This computer**, which checks the download before it installs |
 
 ---
 
-## NixOS (local timer server)
+## NixOS
 
-Enable the module to start the local timer server and HTTPS control panel.
-Pair an Apple TV or Android TV using [the native display guide](NATIVE-TV.md).
-This setup runs without Chromium on the NixOS host.
+Enable the module to run the kiosk without a screen of its own. Phones control
+it, and an Apple TV or Android TV can show it. See
+[the native display guide](NATIVE-TV.md).
 
-**Upgrading an existing HDMI kiosk?** If your NixOS configuration only sets
-`services.planningcenter-timer-kiosk.enable = true`, add
-`services.planningcenter-timer-kiosk.localDisplay = true` before upgrading to
-keep the timer visible on the attached TV.
+For a TV connected to this computer, also set
+`services.planningcenter-timer-kiosk.localDisplay = true`. The app then fills
+that screen under Cage.
+
+**Upgrading?** The option names stay the same, and so do the accounts and paired
+phones. The kiosk now answers on 8443 as well as on `panelPort`. Caddy and the
+web panel are gone. Remove your own settings for them, if any.
 
 **Releases:** pin a published GitHub release tag (same tags as Windows/Linux).
 There is no separate Nix binary — the tag *is* the flake ref. CI runs
@@ -99,24 +121,17 @@ For a Raspberry Pi, set the host system to `aarch64-linux` and include the
 hardware configuration for your Pi model. The host configuration supplies the
 bootloader, storage, networking, and graphics support.
 
-After switching, open the HTTPS panel from another LAN device and create the
-administrator account. Pair a TV from the **Native TV displays** section.
-For a TV plugged directly into the Pi via HDMI, set
-`services.planningcenter-timer-kiosk.localDisplay = true` to show the same
-local timer in a fullscreen Chromium window under Cage.
-
-Inspect the current boot's service logs with `journalctl`.
+After switching, scan the code on the screen with the phone app. Without a
+screen, open Service Timer on a phone on the same network and choose the kiosk.
 
 ```sh
-journalctl -b -u planningcenter-timer-kiosk \
-  -u planningcenter-timer-kiosk-cert -u caddy
+journalctl -b -u planningcenter-timer-kiosk -u cage-tty1
 ```
 
 | | |
 | --- | --- |
 | State | `/var/lib/planningcenter-timer-kiosk` |
-| Admin | Create on first panel visit (`https://<hostname>.local`) |
-| Updates | Bump the flake input → `nixos-rebuild switch` (not the panel button) |
+| Updates | Change the flake input, then `nixos-rebuild switch` (not from the app) |
 
 Packaging under `nix/` is shaped for a future nixpkgs PR (`package.nix` +
 module).

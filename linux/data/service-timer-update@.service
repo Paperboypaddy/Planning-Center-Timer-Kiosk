@@ -1,0 +1,16 @@
+# Installs one release. The kiosk may only start this unit (see kiosk.rules);
+# the script checks the download before it installs anything.
+[Unit]
+Description=Install Service Timer %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RuntimeDirectory=service-timer-update
+RuntimeDirectoryPreserve=yes
+Environment=KIOSK_VERSION=%i
+Environment=KIOSK_STATE=/run/service-timer-update/state.json
+EnvironmentFile=-/etc/default/service-timer
+ExecStart=/usr/lib/service-timer/install
+TimeoutStartSec=30min
