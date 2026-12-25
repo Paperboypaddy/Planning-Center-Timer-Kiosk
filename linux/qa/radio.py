@@ -217,7 +217,8 @@ class Phone:
         until("its services", lambda: self.settings(path).Get("org.bluez.Device1", "ServicesResolved"), 30)
         ends = {str(end["UUID"]): (at, end) for at, end in self.objects("org.bluez.GattCharacteristic1").items() if at.startswith(path)}
         self.out = self.get(ends[WRITE][0], "org.bluez.GattCharacteristic1")
-        self.size = int(ends[WRITE][1].get("MTU", 23)) - 3
+        # No value is longer than 512 bytes, whatever the MTU.
+        self.size = min(int(ends[WRITE][1].get("MTU", 23)) - 3, 512)
         say(f"  {name}, values of {self.size} bytes, paired: {bool(self.settings(path).Get('org.bluez.Device1', 'Paired'))}")
 
         def changed(interface, properties, _):

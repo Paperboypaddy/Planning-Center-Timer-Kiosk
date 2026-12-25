@@ -61,7 +61,8 @@ so the radio link needs no trust, and every request, limit and rule stays the sa
 - `7b1e0002-…` (write with response): phone to kiosk.
 - `7b1e0003-…` (notify): kiosk to phone.
 - The first byte of each value is its kind: `1` open a new connection, `2` data,
-  `3` closed. The rest is data, only for kind `2`. Values fit the negotiated MTU.
+  `3` closed. The rest is data, only for kind `2`. Values fit the negotiated MTU
+  and are never longer than 512 bytes, the most that Bluetooth allows.
 - One phone at a time, and one connection at a time. Opening a new one ends the
   one before. The phone ignores what arrives before its write of kind `1` is
   confirmed: that still belongs to the last connection. A phone that sends nothing for 60 seconds is disconnected.

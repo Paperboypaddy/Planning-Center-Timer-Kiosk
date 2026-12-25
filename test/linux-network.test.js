@@ -196,7 +196,7 @@ test('the network code expires and opens nothing else', async () => {
   const second = code().get('networkToken');
   assert.notEqual(second, first);
   assert.equal((await phone('network', undefined, token(first))).status, 200, 'the last code still works');
-  for (const route of ['state', 'timer', 'operators', 'settings', 'wifi/status', 'pco/status']) {
+  for (const route of ['state', 'timer', 'operators', 'displays', 'wifi/status', 'pco/status']) {
     assert.equal((await phone(route, undefined, token(second))).status, 401, route);
   }
   for (const route of ['wifi/connect', 'timer', 'settings', 'pco/oauth/start', 'operators']) {

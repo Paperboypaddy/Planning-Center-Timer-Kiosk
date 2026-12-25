@@ -4,7 +4,7 @@
 use super::{Result, lock, server::{Open, Transport}};
 use gtk::{
     gio::{self, DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusMethodInvocation, DBusNodeInfo, DBusSignalFlags, DBusSignalRef},
-    glib::{self, MainContext, MainLoop, Variant, VariantTy, prelude::*, variant::ObjectPath},
+    glib::{self, MainContext, MainLoop, Variant, prelude::*, variant::ObjectPath},
 };
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
