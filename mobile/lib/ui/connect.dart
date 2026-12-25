@@ -705,12 +705,18 @@ class _LoginState extends State<_Login> {
             ),
           ),
           const SizedBox(height: 24),
-          FilledButton(
-            onPressed: widget.c.busy ? null : submit,
-            child: Text(
-              setup ? context.tr('Create account') : context.tr('Sign in'),
+          if (planningCenter)
+            OutlinedButton(
+              onPressed: widget.c.busy ? null : submit,
+              child: Text(context.tr('Sign in')),
+            )
+          else
+            FilledButton(
+              onPressed: widget.c.busy ? null : submit,
+              child: Text(
+                setup ? context.tr('Create account') : context.tr('Sign in'),
+              ),
             ),
-          ),
         ],
       ),
     );
