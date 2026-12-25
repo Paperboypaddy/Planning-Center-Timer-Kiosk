@@ -38,11 +38,18 @@ public static class Dialogs
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        var busy = false;
         dialog.PrimaryButtonClick += async (_, args) =>
         {
             if (submit == null) return;
+            // Disabling the button instead would move the focus to Cancel.
+            if (busy)
+            {
+                args.Cancel = true;
+                return;
+            }
+            busy = true;
             var deferral = args.GetDeferral();
-            dialog.IsPrimaryButtonEnabled = false;
             error.IsOpen = false;
             try { await submit(); }
             catch (KioskException reason)
@@ -53,7 +60,7 @@ public static class Dialogs
             }
             finally
             {
-                dialog.IsPrimaryButtonEnabled = true;
+                busy = false;
                 deferral.Complete();
             }
         };

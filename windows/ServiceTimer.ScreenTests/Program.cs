@@ -1,8 +1,6 @@
 using System.Diagnostics;
-using System.Drawing;
 using FlaUI.Core.Capturing;
 using FlaUI.Core.Definitions;
-using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Microsoft.Win32;
@@ -28,10 +26,9 @@ void Check(string what, bool passed)
 
 void RevealMenu()
 {
-    Mouse.Position = new Point(700, 500);
-    Thread.Sleep(200);
-    Mouse.Position = new Point(740, 530);
-    Thread.Sleep(500);
+    Screen.MoveMouse(700, 500);
+    Screen.MoveMouse(740, 530);
+    Thread.Sleep(300);
 }
 
 try
@@ -64,7 +61,7 @@ try
     kiosk.Picture($"{theme}-06-kiosk-menu");
     kiosk.Click("Start");
     kiosk.Until("a running countdown", () => kiosk.ById("Clock").Name is not "01:00");
-    Mouse.Position = new Point(1900, 20);
+    Screen.MoveMouse(1900, 20);
     kiosk.Until("the menu to hide", () => !kiosk.Has("All settings"), TimeSpan.FromSeconds(12));
     Check("the mouse pointer hides with the menu", !Screen.CursorVisible);
     kiosk.Picture($"{theme}-07-kiosk-running");
@@ -74,7 +71,7 @@ try
     Check("the mouse pointer is back", Screen.CursorVisible);
     kiosk.Click("Show phone QR");
     kiosk.Until("the pairing code", () => kiosk.Has("Pairing code"));
-    Mouse.Position = new Point(1900, 20);
+    Screen.MoveMouse(1900, 20);
     kiosk.Until("the menu to hide", () => !kiosk.Has("All settings"), TimeSpan.FromSeconds(12));
     kiosk.Picture($"{theme}-08-kiosk-phone-code");
 
@@ -175,7 +172,7 @@ try
     again.Dispose();
 
     // --- The kiosk's warning colors, and a second copy ---
-    Mouse.Position = new Point(1900, 20);
+    Screen.MoveMouse(1900, 20);
     kiosk.Until("the menu to hide", () => !kiosk.Has("All settings"), TimeSpan.FromSeconds(12));
     kiosk.Picture($"{theme}-30-kiosk-warning");
     using (var second = Driver.Start(automation, kioskExe, data, output))

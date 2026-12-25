@@ -136,6 +136,20 @@ internal static partial class Screen
         return ChangeDisplaySettings(ref mode, 0);
     }
 
+    [LibraryImport("user32.dll", EntryPoint = "mouse_event")]
+    private static partial void MouseEvent(uint flags, int x, int y, uint data, nuint extra);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetrics(int index);
+
+    /// <summary>Moves the mouse as a hand does. Setting its position does not reach WinUI as a move.</summary>
+    public static void MoveMouse(int x, int y)
+    {
+        const uint Move = 1, Absolute = 0x8000;
+        MouseEvent(Move | Absolute, x * 65535 / (GetSystemMetrics(0) - 1), y * 65535 / (GetSystemMetrics(1) - 1), 0, 0);
+        Thread.Sleep(200);
+    }
+
     public static bool CursorVisible
     {
         get

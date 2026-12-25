@@ -18,6 +18,7 @@ public sealed partial class SetupDialog : ContentDialog
     private readonly Action returned;
     private Func<Task>? primary;
     private CancellationTokenSource signingIn = new();
+    private bool busy;
 
     /// <param name="returned">Brings the window back after the browser has finished.</param>
     private SetupDialog(IKioskConnection kiosk, Action returned)
@@ -58,7 +59,9 @@ public sealed partial class SetupDialog : ContentDialog
 
     private async void Run(Func<Task> step)
     {
-        IsPrimaryButtonEnabled = false;
+        // Disabling the button instead would move the focus to Cancel.
+        if (busy) return;
+        busy = true;
         error.IsOpen = false;
         try { await step(); }
         catch (KioskException reason)
@@ -67,7 +70,7 @@ public sealed partial class SetupDialog : ContentDialog
             error.IsOpen = true;
         }
         catch (OperationCanceledException) { }
-        finally { IsPrimaryButtonEnabled = true; }
+        finally { busy = false; }
     }
 
     private void CreateAdministrator()

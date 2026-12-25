@@ -6,7 +6,7 @@
     Title="Service Timer">
 
     <!-- The screen is dark on every platform, so its menu and dialogs are too. -->
-    <Grid x:Name="Root" RequestedTheme="Dark">
+    <Grid x:Name="Root" IsTabStop="True" RequestedTheme="Dark">
         <local:KioskScreen x:Name="Screen" />
 
         <Button

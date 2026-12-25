@@ -32,6 +32,7 @@ public sealed partial class KioskWindow : Window
         this.windowed = windowed;
         this.openSettings = openSettings;
         InitializeComponent();
+        Root.Background = Screen.Backdrop;
         AppWindow.SetIcon(AppWindows.Icon);
         if (windowed) AppWindow.Resize(new Windows.Graphics.SizeInt32(1280, 760));
         AppWindow.Closing += (_, args) =>
@@ -75,7 +76,11 @@ public sealed partial class KioskWindow : Window
         this.BringToFront();
         Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED | Native.ES_DISPLAY_REQUIRED);
         if (!windowed) HideCursor(true);
+        TakeKeys();
     }
+
+    // Esc only arrives while something in the window has the focus.
+    private void TakeKeys() => Root.Focus(FocusState.Programmatic);
 
     public void Hide()
     {
@@ -117,7 +122,11 @@ public sealed partial class KioskWindow : Window
 
     private void OnKey(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key != VirtualKey.Escape) return;
+        if (args.Key != VirtualKey.Escape)
+        {
+            if (Menu.Visibility == Visibility.Visible) KeepMenu();
+            return;
+        }
         args.Handled = true;
         if (Menu.Visibility == Visibility.Visible) CloseMenu();
         else OpenMenu(focus: true);
@@ -126,8 +135,7 @@ public sealed partial class KioskWindow : Window
     private async void OpenMenu(bool focus = false)
     {
         HideCursor(false);
-        hideMenu.Stop();
-        hideMenu.Start();
+        KeepMenu();
         if (dialog || Menu.Visibility == Visibility.Visible) return;
         Menu.Visibility = Visibility.Visible;
         DrawMenu();
@@ -137,10 +145,17 @@ public sealed partial class KioskWindow : Window
         catch (KioskException error) { AppLog.Write("The timer could not be read", error); }
     }
 
+    private void KeepMenu()
+    {
+        hideMenu.Stop();
+        hideMenu.Start();
+    }
+
     private void CloseMenu()
     {
         hideMenu.Stop();
         Menu.Visibility = Visibility.Collapsed;
+        if (!dialog) TakeKeys();
         if (!windowed && !dialog && IsShown) HideCursor(true);
     }
 
@@ -209,6 +224,7 @@ public sealed partial class KioskWindow : Window
         {
             dialog = false;
             if (!windowed && IsShown) HideCursor(true);
+            TakeKeys();
             await PollAsync();
         }
     }
