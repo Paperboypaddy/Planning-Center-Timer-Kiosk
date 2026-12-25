@@ -1407,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "service-timer"
-version = "2026.8.5-beta.2"
+version = "2026.12.2500"
 dependencies = [
  "async-channel",
  "aws-lc-rs",

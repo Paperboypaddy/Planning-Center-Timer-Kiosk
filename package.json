@@ -1,10 +1,11 @@
 {
   "name": "planningcenter-timer-kiosk",
-  "version": "2026.8.5-beta.2",
+  "version": "2026.12.2500",
   "private": true,
   "description": "Service Timer kiosk: Planning Center service countdowns on computers and TVs",
   "license": "AGPL-3.0",
   "scripts": {
+    "bump": "node scripts/bump-version.js",
     "design": "node design/build.js",
     "test": "node --test"
   },

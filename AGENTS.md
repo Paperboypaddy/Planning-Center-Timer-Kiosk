@@ -36,6 +36,7 @@ one guide and link to it from the others.
 | `nix/` | NixOS package and module |
 | `installer/` | Windows installers |
 | `tools/` | A kiosk with synthetic data, and the Apple TV check |
+| `scripts/` | Sets the version of a release |
 | `android/` | The first Android app, in Java. Kept only to test moving its data to the Flutter app |
 
 Three rules keep the platforms alike:
@@ -94,13 +95,12 @@ drops what it does not know. Add a new field there, with a test in
 
 ### Releases
 
-Versions are date-based (`YYYY.M.D` or `YYYY.M.D-beta`). Phone, watch and TV apps
-have their own version numbers.
+Versions are date-based: `YYYY.M.DNN`, for example `2026.12.2500`. `NN` counts that
+day's releases from `00`. A beta ends in `-beta`. Phone, watch and TV apps have
+their own version numbers.
 
-1. Set the same version in `package.json`, `package-lock.json`, `nix/package.nix`,
-   `linux/Cargo.toml`, `linux/Cargo.lock`, `windows/Directory.Build.props`,
-   `installer/windows/kiosk.iss`, `installer/windows/remote.iss` and the macOS
-   project. `test/packaging.test.js` checks this.
+1. Run `npm run bump`, or `npm run bump -- beta`, and commit the result. It sets the
+   version in every file that needs it. `test/packaging.test.js` checks that they match.
 2. Publish the release by hand on GitHub, with the version as its tag. The updater
    refuses a version that does not match.
 3. `release.yml` attaches the Linux packages, the Windows installers, the Mac

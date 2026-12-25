@@ -1,6 +1,7 @@
 {
   lib,
   buildNpmPackage,
+  importNpmLock,
   rustPlatform,
   pkg-config,
   wrapGAppsHook4,
@@ -9,7 +10,7 @@
 }:
 
 let
-  version = "2026.8.5-beta.2";
+  version = "2026.12.2500";
 
   # The JavaScript host that every kiosk shares, as one file, and the icons.
   # Node.js is only used here, never on the kiosk.
@@ -26,7 +27,10 @@ let
         ../design/icons.js
       ];
     };
-    npmDepsHash = "sha256-Us8GBfydGXXvrbAHUtvduUqXc3M3IC3hRPMl4doJv+U=";
+    # Straight from package-lock.json, so a version bump leaves no pinned hash
+    # behind to update.
+    npmDeps = importNpmLock { npmRoot = ../.; };
+    npmConfigHook = importNpmLock.npmConfigHook;
     dontNpmBuild = true;
     installPhase = ''
       runHook preInstall

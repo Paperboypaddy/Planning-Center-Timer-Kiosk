@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- Must match package.json; test/packaging.test.js checks it. -->
-    <Version>2026.8.5-beta.2</Version>
+    <Version>2026.12.2500</Version>
     <Company>Service Timer</Company>
     <Copyright>AGPL-3.0</Copyright>
     <Nullable>enable</Nullable>

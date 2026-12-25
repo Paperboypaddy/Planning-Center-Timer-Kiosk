@@ -2,7 +2,7 @@
 ; Built by build-windows.ps1, which publishes the app first.
 
 #define MyAppName "Service Timer Remote"
-#define MyAppVersion "2026.8.5-beta.2"
+#define MyAppVersion "2026.12.2500"
 #define MyAppExe "Service Timer Remote.exe"
 #ifndef Arch
   #define Arch "x64"

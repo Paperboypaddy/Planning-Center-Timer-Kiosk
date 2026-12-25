@@ -2,7 +2,7 @@
 ; Built by build-windows.ps1, which publishes the app first.
 
 #define MyAppName "Service Timer"
-#define MyAppVersion "2026.8.5-beta.2"
+#define MyAppVersion "2026.12.2500"
 #define MyAppExe "Service Timer.exe"
 ; The Electron kiosk that this app replaces. Its data in %APPDATA% is kept.
 #define OldName "Planning Center Kiosk"

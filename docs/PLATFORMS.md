@@ -97,7 +97,7 @@ There is no separate Nix binary — the tag *is* the flake ref. CI runs
 ```nix
 {
   # Prefer a release tag in production:
-  inputs.kiosk.url = "github:Paperboypaddy/Planning-Center-Timer-Kiosk/YYYY.M.D";
+  inputs.kiosk.url = "github:Paperboypaddy/Planning-Center-Timer-Kiosk/YYYY.M.DNN";
   # Or follow main while developing:
   # inputs.kiosk.url = "github:Paperboypaddy/Planning-Center-Timer-Kiosk";
 
