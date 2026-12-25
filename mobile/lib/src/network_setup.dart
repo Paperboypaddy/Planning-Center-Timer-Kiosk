@@ -68,7 +68,7 @@ extension NetworkSetup on TimerController {
       final stamp = _generation;
       unawaited(_findOnHotspot(stamp));
       await _closeLink();
-      await _nearbyEvents?.cancel();
+      unawaited(_nearbyEvents?.cancel());
       _nearbyEvents = bluetooth.events.listen((event) {
         if (event case {'found': final String device, 'name': final String name}
             when name.startsWith('Service Timer ')) {
@@ -395,7 +395,7 @@ extension NetworkSetup on TimerController {
         ),
       );
     } finally {
-      await events.cancel();
+      unawaited(events.cancel());
       await bluetooth.stopScan().catchError((_) {});
     }
     final kiosk = await _openLink(device, name);
