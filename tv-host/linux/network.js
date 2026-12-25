@@ -46,6 +46,7 @@ function createNetwork({ call, run, wifi, setup, headless, claimed }) {
   }
 
   const outside = () => call('addresses', {}).filter(({ device }) => device !== hotspot?.device);
+  const addresses = () => outside().map(({ url }) => url);
   async function check() {
     let up = outside().length > 0;
     if (!up || (!wifi.supported() && now() - wifiSeen >= MINUTE)) {
@@ -196,7 +197,7 @@ function createNetwork({ call, run, wifi, setup, headless, claimed }) {
       online: !!online, mode: offered ? mode : null,
       ssid: online && wifi.supported() ? (await wifi.status()).connectedSsid : null, error,
       networks: networks.map(({ ssid, signal, security }) => ({ ssid, signal, secured: security !== '--' })),
-      addresses: online ? outside().map(({ url }) => url) : [],
+      addresses: online ? addresses() : [],
     };
   }
 
@@ -233,7 +234,7 @@ function createNetwork({ call, run, wifi, setup, headless, claimed }) {
   }
 
   return {
-    mount, allows, nearby,
+    mount, allows, nearby, addresses,
     status: req => ({ ...(offered && { networkSetup: true }), ...(nearby(req) && { nearbySetup: true }) }),
     // Every few seconds.
     async watch() { if (setup && !busy) await alone(step); },

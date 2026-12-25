@@ -65,7 +65,9 @@ so the radio link needs no trust, and every request, limit and rule stays the sa
   and are never longer than 512 bytes, the most that Bluetooth allows.
 - One phone at a time, and one connection at a time. Opening a new one ends the
   one before. The phone ignores what arrives before its write of kind `1` is
-  confirmed: that still belongs to the last connection. A phone that sends nothing for 60 seconds is disconnected.
+  confirmed: that still belongs to the last connection.
+- A phone that sends nothing for 60 seconds is disconnected. An empty value of
+  kind `2` keeps the connection while someone types.
 
 The kiosk gives these requests `via: "bluetooth"`. Every other request has
 `via: "network"`. The transport sets this; a header cannot.
@@ -78,7 +80,8 @@ its normal client with that address. This address is never saved.
 With a screen: WPA with a random name and password. The first code on the screen
 joins it, the second is the kiosk code. Without a screen: an open network called
 `Service Timer XXXX`, because there is no place to show a password. The
-connection to the kiosk is encrypted and pinned in both cases.
+connection to the kiosk is encrypted and pinned in both cases. The kiosk is at
+`https://10.42.0.1:8443` there, NetworkManager's own address for a shared network.
 
 The kiosk looks for networks before it opens the hotspot and keeps that list.
 

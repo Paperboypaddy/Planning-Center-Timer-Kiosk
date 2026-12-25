@@ -76,7 +76,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   if (!demo) {
     displays = nativeDisplays(api, { store: { list: () => config.nativeDisplays || [], save: displays => save({ ...config, nativeDisplays: displays }) },
       // The native listener speaks only HTTPS.
-      secure: () => true, trusted: host.trusted, fingerprint: fingerprintHex, address: () => addresses[0] || null,
+      secure: () => true, trusted: host.trusted, fingerprint: fingerprintHex, address: () => reachable()[0] || null,
       qrTtl: pairing.qrTtl, screen: () => snapshot({ local: false }), now });
     displays.mountAdmin();
   }
@@ -155,10 +155,13 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     }
   }
 
+  // Only a kiosk with its own screen calls display(). Linux may have none.
+  const reachable = () => device?.network.addresses() || addresses;
   function snapshot({ local }) {
     const network = local && device?.network.screen() || null;
-    return displaySnapshot({ timer, setup, pairing, location: { addresses, fingerprint }, network, setupRequired: !config.admin,
-      offline: !demo && (network ? network.offline : !addresses.length),
+    return displaySnapshot({ timer, setup, pairing, location: { addresses: local ? addresses : reachable(), fingerprint }, network, setupRequired: !config.admin,
+      // A TV that asks for this has reached the kiosk over the network.
+      offline: local && !demo && (network ? network.offline : !addresses.length),
       pcoConnected, organization: demo ? 'Demo auditorium' : config.organization, localSignIn: local && desktop,
       // TVs that follow a Linux kiosk may be its only screens, so they show the pairing symbols too.
       prompts: local || !!linux });

@@ -132,11 +132,13 @@ test('a kiosk without its own screen counts the TVs that follow it', async () =>
   const kiosk = createKiosk({ device: { headless: true }, now: () => clock }).boot();
   await kiosk.local('auth/setup', owner);
   assert.equal((await kiosk.local('health')).data.kiosk.connected, false);
-  kiosk.display();
-  const { code } = (await kiosk.local('displays/enroll', { name: 'Lobby' })).data;
+  const { code, address } = (await kiosk.local('displays/enroll', { name: 'Lobby' })).data;
+  assert.equal(address, 'https://192.0.2.4:8443');
   const tv = kiosk.phone();
   const { token } = (await tv('tv-display/enroll', { code })).data;
-  assert.equal((await tv('tv-display/snapshot', undefined, { headers: { authorization: 'Bearer ' + token } })).status, 200);
+  const { status, data } = await tv('tv-display/snapshot', undefined, { headers: { authorization: 'Bearer ' + token } });
+  assert.deepEqual([status, data.offline, data.view.title, data.view.qr], [200, false, 'Sign in to Planning Center', 'large']);
+  assert.ok(data.qr.rows.length >= 21, 'its only screens show the code for phones');
   assert.equal((await kiosk.local('health')).data.kiosk.connected, true);
   clock += 11000;
   assert.equal((await kiosk.local('state')).data.kiosk.connected, false);
