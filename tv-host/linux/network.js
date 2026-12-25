@@ -108,7 +108,7 @@ function createNetwork({ call, run, wifi, setup, headless, claimed }) {
   // A router may start slower than the kiosk, or come back hours later.
   async function lookForKnown() {
     next = now() + LOOK;
-    if (!wifi.supported() || !(await wifi.saved()).length) return;
+    if (!wifi.supported() || !await wifi.knowsNetworks()) return;
     if (mode === 'bluetooth') {
       if (!call('bluetooth', {}).phone) await run('wifi-resume', { device: wifi.device() });
       return;
@@ -156,17 +156,12 @@ function createNetwork({ call, run, wifi, setup, headless, claimed }) {
     joining = true;
     error = null;
     try {
-      const before = await wifi.saved();
       const back = !!hotspot;
       if (back) await close();
       // The radio heard nothing while the hotspot was up.
       if (back || !networks.some(network => network.ssid === ssid)) await wifi.networks();
       const result = await wifi.connect(ssid, password);
-      if (!result.ok) {
-        error = result.error;
-        // A network that does not work must not be tried at every start.
-        for (const id of await wifi.saved()) if (!before.includes(id)) await run('wifi-forget', { id });
-      }
+      if (!result.ok) error = result.error;
       await check();
       if (back && !online) await offer();
       return result;

@@ -85,13 +85,17 @@ fn plan(name: &str, args: &Value) -> Result<Plan, String> {
         "wifi-current" => nmcli(15, &["-t", "-f", "IN-USE,SSID", "device", "wifi", "list", "--rescan", "no"]),
         "wifi-devices" => nmcli(20, &["-t", "-f", "TYPE,STATE,CONNECTION,DEVICE", "device", "status"]),
         "wifi-saved" => nmcli(15, &["-t", "-f", "UUID,TYPE,NAME", "connection", "show"]),
+        "wifi-ssid" => nmcli(15, &["-g", "802-11-wireless.ssid", "connection", "show", "uuid", &word(args, "id")?]),
         "wifi-forget" => nmcli(20, &["connection", "delete", "uuid", &word(args, "id")?]),
         // Also lets NetworkManager try a network again after it gave up.
         "wifi-resume" => nmcli(15, &["--wait", "0", "device", "connect", &word(args, "device")?]),
         "wifi-connect" => {
-            let (ssid, password) = network(args)?;
+            let ((ssid, password), profile) = (network(args)?, text(args, "profile", 41)?);
+            if !profile.starts_with(&ssid) || profile == ssid {
+                return Err("Invalid value.".into());
+            }
             // A phone over Bluetooth waits for this, and it has 50 seconds.
-            let mut list = vec!["--wait", "28", "device", "wifi", "connect", &ssid];
+            let mut list = vec!["--wait", "28", "device", "wifi", "connect", &ssid, "name", &profile];
             if !password.is_empty() {
                 list.extend(["password", &password]);
             }
@@ -208,6 +212,9 @@ mod tests {
             ("wifi-connect", json!({ "ssid": "--ask", "password": "" })),
             ("wifi-connect", json!({ "ssid": "a\nb", "password": "" })),
             ("wifi-connect", json!({ "ssid": "x".repeat(33), "password": "" })),
+            ("wifi-connect", json!({ "ssid": "Hall", "password": "" })),
+            ("wifi-connect", json!({ "ssid": "Hall", "password": "", "profile": "Hall" })),
+            ("wifi-ssid", json!({ "id": "--help" })),
             ("wifi-forget", json!({ "id": "a b" })),
             ("wifi-resume", json!({ "device": "--help" })),
             ("hotspot-phones", json!({})),
@@ -216,8 +223,8 @@ mod tests {
             assert!(plan(name, &args).is_err(), "{name} {args}");
             assert_eq!(run(name, &args)["ok"], false);
         }
-        let connect = plan("wifi-connect", &json!({ "ssid": "Hall $(x)", "password": "synthetic pass" })).unwrap();
-        assert_eq!(connect.args, ["--wait", "28", "device", "wifi", "connect", "Hall $(x)", "password", "synthetic pass"]);
+        let connect = plan("wifi-connect", &json!({ "ssid": "Hall $(x)", "password": "synthetic pass", "profile": "Hall $(x) 1a2b" })).unwrap();
+        assert_eq!(connect.args, ["--wait", "28", "device", "wifi", "connect", "Hall $(x)", "name", "Hall $(x) 1a2b", "password", "synthetic pass"]);
         let hotspot = |password: &str| plan("hotspot-add", &json!({ "device": "wlan0", "ssid": "Service Timer A1B2", "password": password })).unwrap();
         assert!(hotspot("").args.windows(2).any(|pair| pair == ["ssid", "Service Timer A1B2"]));
         assert!(!hotspot("").args.concat().contains("security"), "an open network has no security settings");
