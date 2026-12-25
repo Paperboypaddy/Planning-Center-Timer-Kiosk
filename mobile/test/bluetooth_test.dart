@@ -12,8 +12,14 @@ import 'api_test.dart' show bind;
 
 /// The kiosk's side of the radio: every connection goes to a local port.
 class Radio extends BluetoothPlatform {
-  Radio(this.port, {this.limit = 180});
+  Radio(this.port, {this.limit = 180, this.name});
   final int port, limit;
+
+  /// The kiosk that a search finds, if any.
+  final String? name;
+
+  /// Runs while the kiosk still opens a connection.
+  void Function()? opening;
   final _radio = StreamController<Json>.broadcast();
   final List<List<int>> written = [];
   final List<Socket> sockets = [];
@@ -22,6 +28,13 @@ class Radio extends BluetoothPlatform {
 
   @override
   Stream<Json> get events => _radio.stream;
+  @override
+  Future<void> startScan() async {
+    if (name != null) _radio.add({'found': 'kiosk', 'name': name});
+  }
+
+  @override
+  Future<void> stopScan() async {}
   @override
   Future<int> connect(String device) async {
     connections++;
@@ -44,6 +57,7 @@ class Radio extends BluetoothPlatform {
         final socket = await Socket.connect('127.0.0.1', port);
         sockets.add(socket);
         unawaited(socket.done.then<void>((_) {}, onError: (_) {}));
+        opening?.call();
         socket.listen(
           (bytes) => bluetoothFrames(bytes, limit).forEach(notify),
           onDone: () {
@@ -84,6 +98,9 @@ void main() {
     expect(frames.expand((f) => f.skip(1)), bytes);
     expect(bluetoothFrames(const [], 20), isEmpty);
     expect(bluetoothFrames(List.filled(19, 1), 20), hasLength(1));
+    // Bluetooth refuses longer values, even when the connection offers more.
+    final long = bluetoothFrames(List.filled(1200, 1), 514).toList();
+    expect(long.map((f) => f.length), [512, 512, 179]);
   });
 
   test('the ordinary pinned client works through the bridge', () async {
@@ -195,13 +212,22 @@ void main() {
     });
 
     test('late bytes of an old connection never reach the new one', () async {
+      radio.opening = () {
+        radio.notify([2, 99, 99]);
+        radio.notify([3]);
+      };
       final socket = await phone();
-      await until(() => opened() == 1);
-      radio.notify([2, 99, 99]);
-      radio.notify([3]);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
       socket.add([5]);
       expect(await socket.first, [5]);
+      socket.destroy();
+    });
+
+    test('a kiosk that closes a new connection at once ends it', () async {
+      final socket = await phone();
+      await until(() => opened() == 1);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      radio.notify([3]);
+      await socket.drain<void>().timeout(const Duration(seconds: 5));
       socket.destroy();
     });
 

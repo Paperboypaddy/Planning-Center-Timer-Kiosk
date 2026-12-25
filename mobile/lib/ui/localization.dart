@@ -93,14 +93,18 @@ const _korean = <String, String>{
       '이 키오스크에는 이미 관리자가 있으며 이 휴대폰에서 사용한 적이 없습니다. 키오스크를 이더넷 케이블로 연결하거나 화면을 연결하고 코드를 스캔하세요.',
   'The kiosk has no address on its network yet. Try again in a moment.':
       '키오스크가 아직 네트워크 주소를 받지 못했습니다. 잠시 후 다시 시도하세요.',
+  'No pairing is needed. If this phone asks to pair with the kiosk, tap Cancel.':
+      '페어링은 필요하지 않습니다. 휴대폰이 키오스크와 페어링할지 물으면 취소를 누르세요.',
+  'This code is too old. Go back and scan the newest code on the kiosk screen.':
+      '코드가 만료되었습니다. 뒤로 가서 키오스크 화면의 최신 코드를 스캔하세요.',
+  'The setup Wi-Fi of the kiosk closed for a moment. Join it again on this phone, then try again.':
+      '키오스크의 설정용 Wi-Fi가 잠시 닫혔습니다. 이 휴대폰을 다시 연결한 다음 다시 시도하세요.',
   'The time to set up this kiosk without a code is over. Turn the kiosk off and on, then start again.':
       '코드 없이 설정할 수 있는 시간이 지났습니다. 키오스크를 껐다가 켠 다음 다시 시작하세요.',
   'Scan the QR on the kiosk screen to create the administrator.': '관리자 계정을 만들려면 키오스크 화면의 QR 코드를 스캔하세요.',
   'Connect kiosk to Wi-Fi': '키오스크를 Wi-Fi에 연결',
   'Wi-Fi name': 'Wi-Fi 이름',
   'Wi-Fi password (optional)': 'Wi-Fi 비밀번호(선택 사항)',
-  'Join the same Wi-Fi on your phone, then reopen the kiosk.': '휴대폰을 같은 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
-  'The setup network will disconnect. Join the new Wi-Fi on your phone, then reopen the kiosk.': '설정용 네트워크의 연결이 끊어집니다. 휴대폰을 새 Wi-Fi에 연결한 다음 키오스크를 다시 여세요.',
   'Countdown mode': '카운트다운 모드',
   'Full item length': '항목 전체 시간',
   'End item on time': '항목 종료 시간 준수',

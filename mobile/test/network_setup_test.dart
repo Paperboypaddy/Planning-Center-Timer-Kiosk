@@ -82,6 +82,12 @@ class NetworkApi extends ScanApi {
   /// Whether this phone is on the network that the kiosk joins.
   bool canReachVenue;
   bool online = false, ready = true;
+
+  /// How many of the next requests get no answer.
+  int drops = 0;
+
+  /// The code on the screen is newer than the scanned one.
+  bool oldCode = false;
   String? error;
 
   /// Holds the answer to a join until it completes.
@@ -116,7 +122,9 @@ class NetworkApi extends ScanApi {
         : address == hotspotAddress
         ? overHotspot && !online
         : address == venue && online && canReachVenue;
-    if (!here) throw const SocketException('Synthetic silence');
+    if (!here || drops > 0 && drops-- > 0) {
+      throw const SocketException('Synthetic silence');
+    }
     return Kiosk(name: name, address: address, der: der);
   }
 
@@ -156,7 +164,7 @@ class NetworkApi extends ScanApi {
       case 'auth/setup' when body!['setupToken'] == null && !claim:
         throw const ApiException(403, 'Scan the code on the kiosk.');
       case 'network' || 'network/join':
-        if (networkToken != 'N' * 43 && !claim && cookie == null) {
+        if (oldCode || networkToken != 'N' * 43 && !claim && cookie == null) {
           throw const ApiException(401, 'authentication required');
         }
         if (path == 'network') return ApiResult(state, null);
@@ -371,6 +379,35 @@ void main() {
       },
     );
 
+    scenario(
+      'needs no pairing and survives the drop after refusing it',
+      NetworkApi(),
+      (phone) async {
+        final api = phone.api as NetworkApi..drops = 1;
+        await phone.scan(api.code());
+        expect(phone.controller.page, Page.network);
+        expect(find.textContaining('No pairing is needed'), findsOneWidget);
+        api.drops = 1;
+        await phone.tap('Search again');
+        expect(find.text(bluetoothLost), findsNothing);
+        // It does not try for ever.
+        api.drops = 2;
+        await phone.tap('Search again');
+        expect(find.text(bluetoothLost), findsOneWidget);
+        expect(find.text('Choose Wi-Fi for the kiosk'), findsOneWidget);
+      },
+    );
+
+    scenario('asks for the newest code when it is too old', NetworkApi(), (
+      phone,
+    ) async {
+      final api = phone.api as NetworkApi;
+      await phone.scan(api.code());
+      api.oldCode = true;
+      await choose(phone);
+      expect(find.textContaining('This code is too old'), findsOneWidget);
+    });
+
     scenario('explains that Bluetooth is off', NetworkApi(), (phone) async {
       radio.problem = bluetoothOff;
       await phone.scan(phone.api.code());
@@ -477,6 +514,24 @@ void main() {
     );
 
     scenario(
+      'closes for a moment before the password was sent',
+      NetworkApi(overHotspot: true),
+      (phone) async {
+        final api = phone.api as NetworkApi;
+        await phone.scan(api.code());
+        expect(find.textContaining('No pairing is needed'), findsNothing);
+        api.drops = 1;
+        await choose(phone);
+        expect(find.textContaining('closed for a moment'), findsOneWidget);
+        expect(find.text('Choose Wi-Fi for the kiosk'), findsOneWidget);
+        expect(api.asked, isNot(contains('network/join')));
+        // The phone is back on it.
+        await choose(phone);
+        expect(find.text('Join Church on this phone'), findsOneWidget);
+      },
+    );
+
+    scenario(
       'may close before its answer arrives',
       NetworkApi(overHotspot: true)
         ..joins.add(const SocketException('Synthetic drop')),
@@ -534,6 +589,25 @@ void main() {
           find.textContaining('turn the kiosk off and on'),
           findsOneWidget,
         );
+      },
+    );
+
+    scenario(
+      'explains when that time ends during the setup',
+      NetworkApi(needsSetup: true, hasScreen: false),
+      (phone) async {
+        final api = phone.api as NetworkApi;
+        await open(phone);
+        await phone.tap('Continue');
+        api.ready = false;
+        await choose(phone);
+        expect(find.textContaining('without a code is over'), findsOneWidget);
+        api.ready = true;
+        await choose(phone);
+        await phone.tap('Continue');
+        api.ready = false;
+        await phone.submitAccount('Create account');
+        expect(find.textContaining('without a code is over'), findsOneWidget);
       },
     );
 

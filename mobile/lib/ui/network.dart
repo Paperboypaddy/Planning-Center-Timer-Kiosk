@@ -54,6 +54,7 @@ class _Nearby extends StatelessWidget {
         ],
       ),
       const SizedBox(height: 8),
+      const _NoPairing(),
       for (final kiosk in c.nearby)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -76,6 +77,22 @@ class _Nearby extends StatelessWidget {
         style: _type(14, color: context.muted, height: 1.45),
       ),
     ],
+  );
+}
+
+/// Some computers ask an iPhone for more than this app uses, and then iOS offers
+/// to pair. The kiosk works without it.
+class _NoPairing extends StatelessWidget {
+  const _NoPairing();
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Text(
+      context.tr(
+        'No pairing is needed. If this phone asks to pair with the kiosk, tap Cancel.',
+      ),
+      style: _type(14, color: context.muted, height: 1.45),
+    ),
   );
 }
 
@@ -135,6 +152,7 @@ class _Network extends StatelessWidget {
       ),
     ),
     const SizedBox(height: 20),
+    if (c.overBluetooth) const _NoPairing(),
     if (network.online) ...[
       Text(
         [

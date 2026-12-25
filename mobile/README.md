@@ -35,6 +35,7 @@ A computer that is only a kiosk offers this when it has no network. The rules an
 
 - **With a screen:** tap **Scan kiosk QR**. The app connects over Bluetooth, shows the networks that the kiosk sees and asks for the password. It then continues with the administrator, Planning Center and a service. A kiosk that already has an administrator needs no password for this.
 - **Without Bluetooth:** the kiosk opens its own setup Wi-Fi. Join it with the phone's camera, then scan the second code in the app. The setup Wi-Fi closes when the kiosk joins the chosen network, so the phone has to join that network too. The app then finds the kiosk by itself. If the kiosk could not join, its setup Wi-Fi returns and the app shows why.
+- **Pairing:** none is needed. If an iPhone asks to pair with the kiosk, tap **Cancel**.
 - **Without a screen:** tap **Set up a kiosk without a screen** next to the kiosk. A new kiosk accepts this for 15 minutes after it starts. For a kiosk with an administrator, the app asks for that account first, and only on a phone that has used the kiosk before.
 - **A paired kiosk that does not answer:** tap it in the list to scan its code or to find it nearby.
 
@@ -42,7 +43,7 @@ A computer that is only a kiosk offers this when it has no network. The rules an
 
 The phone asks for Bluetooth permission at the first use. Android 11 and older ask for the location instead, because they allow no Bluetooth search without it. The app never reads the location. Bluetooth hardware is optional. The app does not log or save Wi-Fi passwords or the tokens in a code.
 
-The tests cover the bridge with a fake radio and real TLS, and every step with fake kiosks. The two native bridges can only be compiled on a runner. Test them with a phone and a Linux kiosk before a release.
+The tests cover the bridge with a fake radio and real TLS, and every step with fake kiosks. `tool/computer_contract_test.dart` runs each way against the real kiosk code, with stand-ins for its radios. The two native bridges can only be compiled on a runner. Test them with a phone and a Linux kiosk before a release.
 
 ## Architecture
 
@@ -54,7 +55,7 @@ The app uses the existing `/api/pairing/start`, `/api/pairing/finish`, `/api/aut
 
 On first launch the app asks how to sign in: **Sign in with Planning Center** or **Continue local only**. **App preferences > Account** shows the choice and changes it. An install that already has kiosks stays local only until the person chooses. With a Planning Center account, opening a kiosk that belongs to a church signs in through the browser. The kiosk username and password always work too. If a session ends, the browser opens again only after a tap. The app keeps the person's name, their church and both ids in secure storage, and no Planning Center token. Signing out also removes the kiosk sessions that the account opened on this phone. The rules are in [Accounts and sign-in](../docs/ACCOUNTS.md).
 
-Scanning any kiosk's QR code starts the real Planning Center sign-in once the person has an administrator session on a kiosk that is not connected. It runs once for each scan. It does not run for operators, viewers, demo kiosks, connected kiosks or kiosks opened without a scan. After a cancel, **Sign in to Planning Center** stays on the main screen. A kiosk on its setup hotspot waits until it joins the venue Wi-Fi.
+Scanning any kiosk's QR code starts the real Planning Center sign-in once the person has an administrator session on a kiosk that is not connected. It runs once for each scan. It does not run for operators, viewers, demo kiosks, connected kiosks or kiosks opened without a scan. After a cancel, **Sign in to Planning Center** stays on the main screen. A kiosk without a network gets its Wi-Fi first.
 
 The app does not register `servicetimer://pair` as a system link. A first-run code skips the symbol check and leads to a sign-in that is relayed to the kiosk it names, so it must come from the in-app scanner. A web page or another app could otherwise open such a link, and another app could claim the same scheme and receive the setup token.
 

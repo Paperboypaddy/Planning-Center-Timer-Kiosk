@@ -10,6 +10,9 @@ import 'models.dart';
 // The first byte of every Bluetooth value. See docs/NETWORK-SETUP.md.
 const _open = 1, _data = 2, _closed = 3;
 
+/// The longest value that Bluetooth allows, whatever the connection offers.
+const _longest = 512;
+
 /// The name that a kiosk with this certificate id shows over Bluetooth.
 String bluetoothName(String id) {
   final start = base64Decode(id).take(2);
@@ -17,10 +20,12 @@ String bluetoothName(String id) {
   return 'Service Timer ${code.join().toUpperCase()}';
 }
 
-/// Splits [bytes] into data values of at most [limit] bytes.
+/// Splits [bytes] into data values of at most [limit] bytes, and never more
+/// than Bluetooth allows. The kind is one of them.
 Iterable<Uint8List> bluetoothFrames(List<int> bytes, int limit) sync* {
-  for (var start = 0; start < bytes.length; start += limit - 1) {
-    final end = start + limit - 1;
+  final size = (limit < _longest ? limit : _longest) - 1;
+  for (var start = 0; start < bytes.length; start += size) {
+    final end = start + size;
     yield Uint8List.fromList([
       _data,
       ...bytes.sublist(start, end < bytes.length ? end : bytes.length),
@@ -96,9 +101,9 @@ class BluetoothLink {
   StreamSubscription<Json>? _events;
   Timer? _alive;
   Socket? _socket;
-  // The kiosk never speaks first, so anything that arrives before the first
-  // byte of a connection belongs to the connection before it.
-  bool _spoken = false;
+  // What arrives before the kiosk confirmed a new connection still belongs to
+  // the one before it.
+  bool _confirmed = false;
   bool _connected = false, _ended = false;
   int _limit = 20;
   Future<void>? _connecting;
@@ -147,7 +152,7 @@ class BluetoothLink {
     // One connection at a time. A new one ends the one before.
     _socket?.destroy();
     _socket = socket;
-    _spoken = false;
+    _confirmed = false;
     unawaited(socket.done.then<void>((_) {}, onError: (_) {}));
     try {
       if (!_connected) await _connect();
@@ -170,7 +175,6 @@ class BluetoothLink {
     final sent = _writes.then((_) async {
       if (_socket != socket) return;
       if (!_connected) throw const SocketException.closed();
-      if (value.length > 1) _spoken = true;
       await _platform
           .write(Uint8List.fromList(value))
           .timeout(
@@ -181,6 +185,7 @@ class BluetoothLink {
               throw const SocketException.closed();
             },
           );
+      if (value.first == _open && _socket == socket) _confirmed = true;
     });
     _writes = sent.catchError((_) {});
     return sent;
@@ -195,7 +200,7 @@ class BluetoothLink {
       return;
     }
     final value = event['data'];
-    if (value is! Uint8List || value.isEmpty || socket == null || !_spoken) {
+    if (value is! Uint8List || value.isEmpty || socket == null || !_confirmed) {
       return;
     }
     if (value.first == _data) {
