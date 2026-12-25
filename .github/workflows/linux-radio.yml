@@ -1,0 +1,32 @@
+name: Linux radio
+
+on:
+  push:
+    paths: [.github/workflows/linux-radio.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: What this runner has
+        run: |
+          uname -a; ls -la /dev/kvm /dev/vhci /dev/rfkill || true
+          sudo apt-get update -qq
+          for m in hci_vhci bluetooth mac80211_hwsim; do sudo modprobe $m && echo "$m loaded" || echo "$m missing"; done
+          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" | tail -2 || echo "no extra modules"
+          for m in hci_vhci bluetooth mac80211_hwsim; do sudo modprobe $m && echo "$m loaded" || echo "$m missing"; done
+          grep -E 'CONFIG_BT=|CONFIG_BT_HCIVHCI|CONFIG_MAC80211|CONFIG_WLAN=' "/boot/config-$(uname -r)" || true
+          sudo apt-get install -y -qq apt-file bluez > /dev/null; sudo apt-file update > /dev/null; apt-file search btvirt || true
+          cat /etc/dbus-1/system.d/bluetooth.conf; getent group bluetooth netdev || true
+      - name: Debian 13
+        run: |
+          docker run --rm debian:13 bash -euc '
+            apt-get update -qq; apt-get install -y -qq bluez apt-file curl > /dev/null; apt-file update > /dev/null
+            apt-file search btvirt || true; apt-file search hci_vhci | head; apt-file search mac80211_hwsim | head
+            cat /etc/dbus-1/system.d/bluetooth.conf /usr/share/dbus-1/system.d/bluetooth.conf 2> /dev/null; getent group bluetooth
+            curl -fsSIL https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2 | grep -i length' || true
