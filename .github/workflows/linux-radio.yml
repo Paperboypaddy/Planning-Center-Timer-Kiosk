@@ -15,18 +15,19 @@ jobs:
     steps:
       - name: What this runner has
         run: |
-          uname -a; ls -la /dev/kvm /dev/vhci /dev/rfkill || true
+          set +e
           sudo apt-get update -qq
-          for m in hci_vhci bluetooth mac80211_hwsim; do sudo modprobe $m && echo "$m loaded" || echo "$m missing"; done
-          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" | tail -2 || echo "no extra modules"
-          for m in hci_vhci bluetooth mac80211_hwsim; do sudo modprobe $m && echo "$m loaded" || echo "$m missing"; done
-          grep -E 'CONFIG_BT=|CONFIG_BT_HCIVHCI|CONFIG_MAC80211|CONFIG_WLAN=' "/boot/config-$(uname -r)" || true
-          sudo apt-get install -y -qq apt-file bluez > /dev/null; sudo apt-file update > /dev/null; apt-file search btvirt || true
-          cat /etc/dbus-1/system.d/bluetooth.conf; getent group bluetooth netdev || true
+          sudo apt-get install -y -qq bluez bluez-test-tools network-manager iw > /dev/null
+          for m in hci_vhci mac80211_hwsim; do sudo modprobe $m; done
+          dpkg -L bluez | grep -i dbus; cat /usr/share/dbus-1/system.d/bluetooth.conf; getent group bluetooth netdev
+          btvirt -h | head -30; systemctl is-active NetworkManager bluetooth
+          nmcli device; iw dev | head -20; bluetoothctl --version; nmcli --version
+          tail -n +1 /etc/NetworkManager/NetworkManager.conf /etc/NetworkManager/conf.d/* /usr/lib/NetworkManager/conf.d/*
+          dpkg -l | grep -E 'hostapd|dnsmasq|wpasupplicant|python3-dbus|python3-gi'
+          cat /etc/netplan/*
+          sudo btvirt -L -l2 & sleep 3; ls /sys/class/bluetooth; bluetoothctl list; bluetoothctl show
       - name: Debian 13
         run: |
-          docker run --rm debian:13 bash -euc '
-            apt-get update -qq; apt-get install -y -qq bluez apt-file curl > /dev/null; apt-file update > /dev/null
-            apt-file search btvirt || true; apt-file search hci_vhci | head; apt-file search mac80211_hwsim | head
-            cat /etc/dbus-1/system.d/bluetooth.conf /usr/share/dbus-1/system.d/bluetooth.conf 2> /dev/null; getent group bluetooth
-            curl -fsSIL https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2 | grep -i length' || true
+          docker run --rm debian:13 bash -c '
+            apt-get update -qq; apt-get install -y -qq bluez > /dev/null
+            dpkg -l | grep bluez; cat /usr/share/dbus-1/system.d/bluetooth.conf /etc/dbus-1/system.d/bluetooth.conf; getent group bluetooth' || true
