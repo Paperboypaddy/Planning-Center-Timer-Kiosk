@@ -120,15 +120,17 @@ class TimerControl {
 }
 
 class TimerSnapshot {
-  TimerSnapshot(this.data)
+  TimerSnapshot(this.data, {DateTime? receivedAt})
     : control = data['control'] is Json ? TimerControl(data['control']) : null,
       items = List.unmodifiable(jsonList(data['items'])),
       times = List.unmodifiable(jsonList(data['times'])),
       starts = List.unmodifiable(data['starts'] as List<dynamic>? ?? []),
+      _receivedAt = receivedAt ?? DateTime.now(),
       _elapsed = Stopwatch()..start();
   final Json data;
   final TimerControl? control;
   bool get needsControl => control?.enabled == true && control?.mine != true;
+  final DateTime _receivedAt;
   final Stopwatch _elapsed;
   String get revision => data['revision'] as String? ?? '';
   int get index => (data['index'] as num?)?.toInt() ?? -1;
@@ -169,11 +171,18 @@ class TimerSnapshot {
   bool get showNext => data['showNext'] != false;
   final List<Json> items, times;
   final List<dynamic> starts;
+
+  // Android stops the stopwatch while the phone sleeps. The phone's clock
+  // keeps going, so the longer of the two is the time that really passed.
+  int get _elapsedMs => max(
+    _elapsed.elapsedMilliseconds,
+    DateTime.now().difference(_receivedAt).inMilliseconds,
+  );
   int remaining([int? elapsedMs]) {
     if (!running) return (data['remaining'] as num?)?.toInt() ?? 0;
     return (data['deadline'] as num).toInt() -
         (data['now'] as num).toInt() -
-        (elapsedMs ?? _elapsed.elapsedMilliseconds);
+        (elapsedMs ?? _elapsedMs);
   }
 
   // A plan can contain an item literally named "Service complete". Only

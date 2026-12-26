@@ -16,6 +16,9 @@ async function run(method, args = {}) {
 function http(args) {
   if (globalThis.TVNativeDemo === true) return require('./demo-pco').fixture(args);
   if (!process.env.TV_HOST_RELEASE && call('qaPco', {}) === true) return require('./qa-pco').fixture(args);
+  const { sendHttp } = globalThis.TVNative;
+  // Commands and cues go on while Planning Center answers. Only Android TV waits.
+  if (typeof sendHttp === 'function') return new Promise(resolve => sendHttp(JSON.stringify(args), resolve)).then(unwrap);
   return typeof globalThis.TVNative.run === 'function' ? run('http', args) : call('http', args);
 }
 async function fetchJson(method, url, headers, body) {

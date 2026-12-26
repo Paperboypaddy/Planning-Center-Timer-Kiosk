@@ -32,6 +32,41 @@ test('desktop and Apple TV outputs use the serial host callback and stay disable
   assert.equal(calls.length, 2);
 });
 
+test('commands, cues and the screen go on while Planning Center answers', async () => {
+  const { boot } = tvFixture();
+  const waiting = [];
+  const ctx = boot({ desktop: true, sendCue() {}, sendHttp: (raw, done) => waiting.push({ raw, done }) });
+  const native = ctx.TVNative.call;
+  ctx.TVNative.call = (method, raw) => {
+    assert.notEqual(method, 'http');
+    return native(method, raw);
+  };
+  const local = async (path, body) => JSON.parse(await ctx.serviceTimerDispatchLocal(JSON.stringify({
+    path: '/api/' + path, method: body ? 'POST' : 'GET', body,
+  })));
+  const answer = async result => {
+    while (!waiting.length) await new Promise(setImmediate);
+    const { raw, done } = waiting.shift();
+    done(result || native('http', raw));
+  };
+  const state = new URL((await local('pco/oauth/start', {})).body.url).searchParams.get('state');
+  let finished = false;
+  const finish = local('pco/oauth/finish', { code: 'synthetic-code', state }).finally(() => { finished = true; });
+  const working = (async () => { while (!finished) { if (waiting.length) await answer(); await new Promise(setImmediate); } })();
+  assert.equal((await finish).status, 200);
+  await working;
+
+  let planned = false;
+  const plans = local('pco/plans').then(result => { planned = true; return result; });
+  while (!waiting.length) await new Promise(setImmediate);
+  assert.equal((await local('timer')).status, 200);
+  assert.equal(ctx.serviceTimerCueTick(), true);
+  assert.equal(JSON.parse(ctx.serviceTimerDisplay('[]')).pcoConnected, true);
+  assert.equal(planned, false);
+  while (!planned) { if (waiting.length) await answer('{"ok":false}'); await new Promise(setImmediate); }
+  assert.equal((await plans).status, 502);
+});
+
 test('one native status read per poll updates both the control and the idle screen', async () => {
   const { boot, storage } = tvFixture();
   const ctx = boot({ desktop: true });

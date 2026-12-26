@@ -314,9 +314,13 @@ done
 check_data
 install -d -o kiosk -g kiosk -m 0700 "$DATA"
 if [[ -f /etc/caddy/kiosk-cert.pem && -f /etc/caddy/kiosk-key.pem && ! -e "$DATA/tls/kiosk-key.pem" ]]; then
-  # Phones trust this certificate, so it moves along.
-  install -d -m 0700 "$DATA/tls"
-  install -m 0600 /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem "$DATA/tls/"
+  # Phones trust this certificate, so it moves along. Both files appear at once,
+  # because half a pair after a power cut would stop every later update.
+  rm -rf "$DATA/tls.new"
+  install -d -m 0700 "$DATA/tls.new"
+  install -m 0600 /etc/caddy/kiosk-cert.pem /etc/caddy/kiosk-key.pem "$DATA/tls.new/"
+  sync "$DATA/tls.new"/*
+  mv -T "$DATA/tls.new" "$DATA/tls"
 fi
 if grep -qs 'reverse_proxy 127.0.0.1:3001' /etc/caddy/Caddyfile; then
   systemctl disable --now caddy 2> /dev/null || true

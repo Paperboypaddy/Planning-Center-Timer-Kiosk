@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -26,6 +27,7 @@ internal sealed class KioskListener : IAsyncDisposable
     public static readonly IReadOnlyList<int> PreferredPorts = [443, 8443, 0];
 
     private const int MaxBody = 64 * 1024;
+    private const int MaxConnections = 200, MaxPerDevice = 32;
     private static readonly string[] ForwardedHeaders = ["content-type", "cookie", "origin", "authorization", "accept-language"];
     private static readonly string[] ReturnedHeaders = ["Cache-Control", "Set-Cookie", "Retry-After"];
 
@@ -63,6 +65,7 @@ internal sealed class KioskListener : IAsyncDisposable
 
     private static WebApplication Build(INetworkDispatch host, X509Certificate2 certificate, int port)
     {
+        var open = new ConcurrentDictionary<IPAddress, int>();
         // The empty builder ignores environment variables and settings files,
         // so nothing outside this method can add an address or turn TLS off.
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
@@ -71,11 +74,25 @@ internal sealed class KioskListener : IAsyncDisposable
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = MaxBody;
             options.Limits.MaxRequestHeadersTotalSize = 16 * 1024;
-            options.Limits.MaxConcurrentConnections = 200;
+            options.Limits.MaxConcurrentConnections = MaxConnections;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(10);
             options.ListenAnyIP(port, listen =>
             {
                 listen.Protocols = HttpProtocols.Http1;
+                // One device must not be able to use every connection.
+                listen.Use(next => async connection =>
+                {
+                    var device = (connection.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
+                    try
+                    {
+                        if (open.AddOrUpdate(device, 1, (_, count) => count + 1) <= MaxPerDevice) await next(connection);
+                    }
+                    finally
+                    {
+                        // Drop the entry with its last connection.
+                        if (open.AddOrUpdate(device, 0, (_, count) => count - 1) == 0) open.TryRemove(KeyValuePair.Create(device, 0));
+                    }
+                });
                 listen.UseHttps(new HttpsConnectionAdapterOptions
                 {
                     ServerCertificate = certificate,

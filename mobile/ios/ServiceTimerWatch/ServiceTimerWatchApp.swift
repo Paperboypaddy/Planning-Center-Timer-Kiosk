@@ -15,6 +15,7 @@ private final class WatchLink: NSObject, ObservableObject, WCSessionDelegate {
     @Published var status = "Open Service Timer on your phone"
     @Published var pending = false
     @Published var reachable = false
+    private var command = 0
     override init() { super.init(); if WCSession.isSupported() { WCSession.default.delegate=self; WCSession.default.activate() } }
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         receive(session.receivedApplicationContext)
@@ -25,15 +26,18 @@ private final class WatchLink: NSObject, ObservableObject, WCSessionDelegate {
     private func receive(_ context: [String:Any]) {
         guard let value=context["snapshot"] as? String else { return }
         let data=value.data(using:.utf8).flatMap { try? JSONDecoder().decode(WatchSnapshot.self,from:$0) }
-        DispatchQueue.main.async { self.snapshot=data; self.pending=false; self.status=data == nil ? "Open Service Timer on your phone" : "Synced from phone" }
+        DispatchQueue.main.async { self.snapshot=data; if self.pending { return }; self.status=data == nil ? "Open Service Timer on your phone" : "Synced from phone" }
     }
     func send(_ action: String) {
         guard let value=snapshot, !pending, reachable, value.controlsEnabled, !value.held, value.fresh(at:Date()) else { return }
-        pending=true;status="Sending…"
+        pending=true;status="Sending…";command+=1
+        let sent=command
+        // A late answer or time limit must not release the next command.
+        func finish(_ result: String) { DispatchQueue.main.async { if self.command==sent && self.pending { self.pending=false;self.status=result } } }
         WCSession.default.sendMessage(["action":action,"identity":value.identity,"revision":value.revision,"index":value.index],replyHandler:{ reply in
-            DispatchQueue.main.async { self.pending=false;self.status=(reply["ok"] as? Bool ?? false) ? "Command confirmed" : "Refresh on phone" }
-        },errorHandler:{ _ in DispatchQueue.main.async { self.pending=false;self.status="Phone unavailable" } })
-        DispatchQueue.main.asyncAfter(deadline:.now()+5) { if self.pending { self.pending=false;self.status="Refresh on phone" } }
+            finish((reply["ok"] as? Bool ?? false) ? "Command confirmed" : "Refresh on phone")
+        },errorHandler:{ _ in finish("Phone unavailable") })
+        DispatchQueue.main.asyncAfter(deadline:.now()+5) { finish("Refresh on phone") }
     }
 }
 

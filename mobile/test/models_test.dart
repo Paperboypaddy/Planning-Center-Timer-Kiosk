@@ -25,7 +25,25 @@ void main() {
     expect(actual, pairingSymbols([1, 2, 3], 'AQID'));
     expect(actual, isNot(pairingSymbols([1, 2, 4], 'AQID')));
   });
-  test('timer uses monotonic elapsed time and includes revision/index with commands', () {
+  test(
+    'a countdown includes the time the phone slept, whatever its clock does',
+    () {
+      TimerSnapshot received(Duration ago) => TimerSnapshot({
+        'now': 10000,
+        'deadline': 610000,
+      }, receivedAt: DateTime.now().subtract(ago));
+      expect(
+        received(const Duration(minutes: 5)).remaining(),
+        inInclusiveRange(299000, 300000),
+      );
+      // Setting the clock back must not add time.
+      expect(
+        received(const Duration(hours: -1)).remaining(),
+        inInclusiveRange(599000, 600000),
+      );
+    },
+  );
+  test('timer uses elapsed time and includes revision/index with commands', () {
     final snapshot = TimerSnapshot({
       'now': 10000,
       'deadline': 15000,

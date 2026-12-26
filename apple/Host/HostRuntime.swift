@@ -40,16 +40,13 @@ final class TVHostRuntime: @unchecked Sendable {
         bridge.setObject(call, forKeyedSubscript: "call" as NSString)
         if !demo {
           let send: @convention(block) (String, JSValue) -> Void = { [weak self] raw, reply in
-            PresenterOutput.send(raw) { accepted in
-              self?.queue.async { [weak self] in
-                // A TV may have switched to following another kiosk while
-                // the request was in flight. Never resume a retired runtime.
-                guard let engine = self?.engine, engine === reply.context else { return }
-                _ = reply.call(withArguments: [accepted])
-              }
-            }
+            PresenterOutput.send(raw) { self?.answer(reply, $0) }
           }
           bridge.setObject(send, forKeyedSubscript: "sendCue" as NSString)
+          let http: @convention(block) (String, JSValue) -> Void = { [weak self] raw, reply in
+            platform.http(raw) { self?.answer(reply, $0) }
+          }
+          bridge.setObject(http, forKeyedSubscript: "sendHttp" as NSString)
         }
         context.setObject(bridge, forKeyedSubscript: "TVNative" as NSString)
         context.setObject(demo, forKeyedSubscript: "TVNativeDemo" as NSString)
@@ -101,6 +98,16 @@ final class TVHostRuntime: @unchecked Sendable {
         if !demo { engine = nil }
         listener = nil
       }
+    }
+  }
+
+  /// Returns the result of a request that did not hold up the host.
+  private func answer(_ reply: JSValue, _ value: Any) {
+    queue.async { [weak self] in
+      // A TV may have switched to following another kiosk while the request
+      // was in flight. Never resume a retired runtime.
+      guard let engine = self?.engine, engine === reply.context else { return }
+      _ = reply.call(withArguments: [value])
     }
   }
 

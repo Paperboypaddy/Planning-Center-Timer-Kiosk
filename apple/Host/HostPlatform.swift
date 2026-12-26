@@ -209,7 +209,7 @@ final class TVHostPlatform {
     }
     return folder.appendingPathComponent(name)
   }
-  private func http(_ args: [String: Any]) throws -> [String: Any] {
+  private func request(_ args: [String: Any]) throws -> URLRequest {
     guard !demo else { throw HostFailure.platform }
     guard let raw = args["url"] as? String, let url = URL(string: raw), url.scheme == "https",
       url.host == "api.planningcenteronline.com", url.port == nil || url.port == 443,
@@ -222,31 +222,34 @@ final class TVHostPlatform {
       request.setValue(value, forHTTPHeaderField: key)
     }
     if method == "POST", let body = args["body"] as? String { request.httpBody = Data(body.utf8) }
+    return request
+  }
+  private static func reply(_ value: Any) throws -> String {
+    String(decoding: try JSONSerialization.data(withJSONObject: ["ok": true, "value": value]), as: UTF8.self)
+  }
+  /// Planning Center can take seconds. It answers on another thread, so that
+  /// the host can go on with commands and cues.
+  func http(_ raw: String, completion: @escaping (String) -> Void) {
+    let failed = "{\"ok\":false}"
+    guard let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+      let request = try? request(args)
+    else { return completion(failed) }
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 20
     config.timeoutIntervalForResource = 25
     let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-    let semaphore = DispatchSemaphore(value: 0)
-    final class ResultBox: @unchecked Sendable { var result: [String: Any]? }
-    let box = ResultBox()
-    let task = session.dataTask(with: request) { data, response, error in
-      defer { semaphore.signal() }
+    session.dataTask(with: request) { data, response, error in
       guard error == nil, let response = response as? HTTPURLResponse, let data,
         data.count <= 4_000_000,
-        let text = String(data: data, encoding: .utf8)
-      else { return }
-      box.result = [
-        "status": response.statusCode, "body": text,
-        "headers": ["retry-after": response.value(forHTTPHeaderField: "Retry-After") ?? ""],
-      ]
-    }
-    task.resume()
-    defer { session.invalidateAndCancel() }
-    guard semaphore.wait(timeout: .now() + 30) == .success, let result = box.result else {
-      task.cancel()
-      throw HostFailure.platform
-    }
-    return result
+        let text = String(data: data, encoding: .utf8),
+        let result = try? Self.reply([
+          "status": response.statusCode, "body": text,
+          "headers": ["retry-after": response.value(forHTTPHeaderField: "Retry-After") ?? ""],
+        ] as [String: Any])
+      else { return completion(failed) }
+      completion(result)
+    }.resume()
+    session.finishTasksAndInvalidate()
   }
   func call(_ method: String, _ raw: String) -> String {
     do {
@@ -303,12 +306,9 @@ final class TVHostPlatform {
           throw HostFailure.platform
         }
         value = pairingSymbols(certificate: certificate, nonce: nonce)
-      case "http": value = try http(args)
       default: throw HostFailure.platform
       }
-      return String(
-        data: try JSONSerialization.data(withJSONObject: ["ok": true, "value": value]),
-        encoding: .utf8) ?? "{\"ok\":false}"
+      return try Self.reply(value)
     } catch { return "{\"ok\":false}" }
   }
 }

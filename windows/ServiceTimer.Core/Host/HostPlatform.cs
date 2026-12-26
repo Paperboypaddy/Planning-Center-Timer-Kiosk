@@ -19,6 +19,7 @@ internal sealed partial class HostPlatform : IDisposable
     private static partial ulong GetTickCount64();
 
     private const int MaxResponse = 4_000_000;
+    private const string Failed = """{"ok":false}""";
 
     private readonly ProtectedStore store;
     private readonly byte[] certificate;
@@ -51,7 +52,7 @@ internal sealed partial class HostPlatform : IDisposable
         catch (Exception error)
         {
             AppLog.Write("Host operation " + method + " failed", error);
-            return """{"ok":false}""";
+            return Failed;
         }
     }
 
@@ -107,8 +108,6 @@ internal sealed partial class HostPlatform : IDisposable
                 return Convert.ToHexStringLower(SHA256.HashData(certificate));
             case "symbols":
                 return PairingSymbols.For(certificate, Argument("nonce"));
-            case "http":
-                return Request(args);
             default:
                 throw new NotSupportedException();
         }
@@ -124,9 +123,23 @@ internal sealed partial class HostPlatform : IDisposable
         Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps &&
         url.Host == "api.planningcenteronline.com" && url.Port == 443 && url.UserInfo == "" && url.Fragment == "";
 
-    // Planning Center uses the synchronous bridge, so its thread waits here. The kiosk
-    // screen keeps counting by itself meanwhile.
-    private JsonObject Request(JsonObject args)
+    /// <summary>Called by the host as TVNative.sendHttp(json, done). Planning Center
+    /// can take seconds, and commands and cues must not wait for it.</summary>
+    public async Task<string> HttpAsync(string raw)
+    {
+        try
+        {
+            var value = await RequestAsync(JsonNode.Parse(raw)!.AsObject()).ConfigureAwait(false);
+            return new JsonObject { ["ok"] = true, ["value"] = value }.ToJsonString();
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Planning Center request failed", error);
+            return Failed;
+        }
+    }
+
+    private async Task<JsonObject> RequestAsync(JsonObject args)
     {
         var address = args.Text("url");
         var method = args.Text("method");
@@ -144,8 +157,8 @@ internal sealed partial class HostPlatform : IDisposable
             else if (!request.Headers.TryAddWithoutValidation(name, value)) throw new ArgumentException("Invalid header");
         }
 
-        using var response = planningCenter.SendAsync(request).GetAwaiter().GetResult();
-        var body = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+        using var response = await planningCenter.SendAsync(request).ConfigureAwait(false);
+        var body = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
         return new JsonObject
         {
             ["status"] = (int)response.StatusCode,

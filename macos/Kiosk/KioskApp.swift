@@ -87,15 +87,18 @@ final class LocalConnection: KioskConnection {
     kiosk?.makeKeyAndOrderFront(nil)
     NSApp.activate()
     updatePresentation()
-    if awake == nil {
-      awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: kioskText("Showing the service timer"))
-    }
+    stayAwake([.userInitiated, .idleDisplaySleepDisabled])
   }
   @objc func hideKiosk() {
     kiosk?.orderOut(nil)
     updatePresentation()
-    if let awake { ProcessInfo.processInfo.endActivity(awake) }
-    awake = nil
+    // The display may sleep now. Phones, TVs and cues still need this Mac.
+    stayAwake(.userInitiated)
+  }
+  private func stayAwake(_ options: ProcessInfo.ActivityOptions) {
+    let previous = awake
+    awake = ProcessInfo.processInfo.beginActivity(options: options, reason: kioskText("Showing the service timer"))
+    if let previous { ProcessInfo.processInfo.endActivity(previous) }
   }
   @objc private func screensChanged() { if !windowed, kiosk?.isVisible == true, let screen { kiosk?.setFrame(screen.frame, display: true) } }
 

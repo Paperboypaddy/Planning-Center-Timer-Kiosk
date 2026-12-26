@@ -223,7 +223,7 @@ public class HostTests
     }
 
     [Fact]
-    public void The_bridge_refuses_everything_outside_its_list()
+    public async Task The_bridge_refuses_everything_outside_its_list()
     {
         using var folder = new TemporaryFolder();
         using var platform = new HostPlatform(new ProtectedStore(folder.Path), [1, 2, 3], new FakePlanningCenter());
@@ -240,9 +240,39 @@ public class HostTests
         foreach (var url in new[] { "http://api.planningcenteronline.com/", "https://example.com/", "https://api.planningcenteronline.com.example.com/",
             "https://user@api.planningcenteronline.com/", "https://api.planningcenteronline.com:8443/", "https://api.planningcenteronline.com/#x", "file:///c:/x" })
         {
-            Assert.False(Works("http", new() { ["url"] = url, ["method"] = "GET", ["headers"] = new JsonObject() }), url);
+            Assert.False(await Requests(new() { ["url"] = url, ["method"] = "GET", ["headers"] = new JsonObject() }), url);
         }
-        Assert.False(Works("http", new() { ["url"] = "https://api.planningcenteronline.com/services/v2", ["method"] = "DELETE" }));
+        Assert.False(await Requests(new() { ["url"] = "https://api.planningcenteronline.com/services/v2", ["method"] = "DELETE" }));
+        Assert.True(await Requests(new() { ["url"] = "https://api.planningcenteronline.com/services/v2", ["method"] = "GET" }));
+
+        async Task<bool> Requests(JsonObject args) => Json.ParseObject(await platform.HttpAsync(args.ToJsonString())).Flag("ok");
+    }
+
+    [Fact]
+    public async Task One_device_cannot_use_every_connection()
+    {
+        using var folder = new TemporaryFolder();
+        await using var kiosk = await TestKiosk.StartAsync(folder.Path);
+        var open = new List<System.Net.Sockets.TcpClient>();
+        try
+        {
+            for (var i = 0; i < 40; i++)
+            {
+                var client = new System.Net.Sockets.TcpClient();
+                await client.ConnectAsync(IPAddress.Loopback, kiosk.Host.Port);
+                open.Add(client);
+            }
+            // The kiosk closes a connection over the limit without a word.
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            Assert.Equal(0, await open[^1].GetStream().ReadAsync(new byte[1], limit.Token));
+        }
+        finally { open.ForEach(client => client.Dispose()); }
+        using var phone = Unpinned();
+        for (var attempt = 0; ; attempt++)
+        {
+            try { Assert.True((await phone.GetAsync(new Uri(kiosk.Address, "/api/auth/status"))).IsSuccessStatusCode); break; }
+            catch (HttpRequestException) when (attempt < 20) { await Task.Delay(100); }
+        }
     }
 
     internal static HttpClient Unpinned() => new(new HttpClientHandler

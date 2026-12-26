@@ -41,12 +41,12 @@ function tvFixture(identity = 'synthetic', elapsedMs) {
     }
     return value;
   } });
-  function boot({ demo = false, desktop = false, sendCue } = {}) {
+  function boot({ demo = false, desktop = false, sendCue, sendHttp } = {}) {
     const demoCall = (method, raw) => {
       assert.ok(!['http','read','save','remove','exists','readText','writeText','rename'].includes(method), `Demo attempted platform access: ${method}`);
       return call(method, raw);
     };
-    const context = vm.createContext({ TVNative: { sendCue, call: demo ? demoCall : call }, TVNativeDemo: demo, TVNativeDesktop: desktop, setTimeout, clearTimeout });
+    const context = vm.createContext({ TVNative: { sendCue, sendHttp, call: demo ? demoCall : call }, TVNativeDemo: demo, TVNativeDesktop: desktop, setTimeout, clearTimeout });
     bundle().runInContext(context);
     return context;
   }

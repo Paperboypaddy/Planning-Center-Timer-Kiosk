@@ -96,6 +96,8 @@ object HostRuntime {
                 })
                 val tls = platform.tls()
                 http.makeSecure(tls.serverSocketFactory, HostProtocols.select(tls.supportedSSLParameters.protocols))
+                val secure = http.serverSocketFactory
+                http.setServerSocketFactory { HostSockets(secure.create()) }
                 http.start(15000, false)
                 server = http
                 port = http.listeningPort

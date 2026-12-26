@@ -40,8 +40,8 @@ internal sealed class HostEngine : IDisposable
 
     private void Work()
     {
-        // Poll on this thread even with the kiosk window closed. A slow
-        // Planning Center request must not accumulate a queue of old ticks.
+        // Poll on this thread even with the kiosk window closed. Slow work must
+        // not accumulate a queue of old ticks.
         var next = Environment.TickCount64 + 250;
         while (!work.IsCompleted)
         {
@@ -61,17 +61,19 @@ internal sealed class HostEngine : IDisposable
         // The script sees only the bridge functions, never the HTTP client.
         var prepare = (ScriptObject)engine.Evaluate(
             """
-            (function (bridge, language, send) {
+            (function (bridge, language, send, http) {
               globalThis.TVNativeLanguage = language;
               globalThis.TVNativeDesktop = true;
               globalThis.TVNative = Object.freeze({
                 call: (method, raw) => bridge(method, raw),
-                sendCue: (raw, done) => send(raw, done)
+                sendCue: (raw, done) => send(raw, done),
+                sendHttp: (raw, done) => http(raw, done)
               });
             })
             """);
         prepare.InvokeAsFunction(new Func<string, string, string>(platform.Call), language,
-            new Action<string, ScriptObject>((raw, done) => _ = SendCueAsync(raw, done)));
+            new Action<string, ScriptObject>((raw, done) => _ = SendCueAsync(raw, done)),
+            new Action<string, ScriptObject>((raw, done) => _ = SendHttpAsync(platform, raw, done)));
         engine.Execute("service-timer-host.js", Source());
         checkCues = (ScriptObject)engine.Global["serviceTimerCueTick"];
         invoke = (ScriptObject)engine.Evaluate(
@@ -85,13 +87,21 @@ internal sealed class HostEngine : IDisposable
 
     private async Task SendCueAsync(string raw, ScriptObject done)
     {
-        // Only reenter V8 through the work queue, including on a failed send.
         var sent = false;
         try { sent = await Task.Run(() => presenter.SendAsync(raw)); }
         catch (Exception error) { AppLog.Write("ProPresenter request failed", error); }
-        try { await RunAsync(() => done.InvokeAsFunction(sent)); }
+        await AnswerAsync(done, sent);
+    }
+
+    private async Task SendHttpAsync(HostPlatform platform, string raw, ScriptObject done) =>
+        await AnswerAsync(done, await Task.Run(() => platform.HttpAsync(raw)));
+
+    /// <summary>Only reenter V8 through the work queue, also after a failure.</summary>
+    private async Task AnswerAsync(ScriptObject done, object value)
+    {
+        try { await RunAsync(() => done.InvokeAsFunction(value)); }
         catch (KioskException error) when (error.Status == 503) { } // Closing
-        catch (Exception error) { AppLog.Write("Cue completion failed", error); }
+        catch (Exception error) { AppLog.Write("Host completion failed", error); }
     }
 
     private static string Source()
@@ -137,8 +147,7 @@ internal sealed class HostEngine : IDisposable
     public void Dispose()
     {
         if (!work.IsAddingCompleted) work.CompleteAdding();
-        // A request to Planning Center may hold the thread for a while. It is a
-        // background thread, so quitting does not need to wait for it.
+        // It is a background thread, so quitting does not need to wait for it.
         if (Thread.CurrentThread != thread) thread.Join(TimeSpan.FromSeconds(3));
     }
 }
