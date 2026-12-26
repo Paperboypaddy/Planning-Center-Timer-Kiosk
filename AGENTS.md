@@ -138,7 +138,7 @@ screens.
 | `windows.yml` | Windows kiosk, remote and installers |
 | `mobile.yml` | Phones, watches and Android TV |
 | `android.yml` | Phone APK. On a release, signs it and attaches it. Needs the [signing secrets](mobile/README.md#github-android-apks) |
-| `stores.yml` | Uploads the phone, watch and TV apps to testers on a release. Off until it is [set up](mobile/README.md#automatic-store-uploads) |
+| `stores.yml` | Uploads the phone, watch, TV and Mac apps to testers on a release. Off until it is [set up](mobile/README.md#automatic-store-uploads) |
 | `release.yml` | Runs when a release is published |
 
 ---
