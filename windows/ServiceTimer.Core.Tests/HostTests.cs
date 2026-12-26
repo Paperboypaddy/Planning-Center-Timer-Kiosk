@@ -243,7 +243,8 @@ public class HostTests
             Assert.False(await Requests(new() { ["url"] = url, ["method"] = "GET", ["headers"] = new JsonObject() }), url);
         }
         Assert.False(await Requests(new() { ["url"] = "https://api.planningcenteronline.com/services/v2", ["method"] = "DELETE" }));
-        Assert.True(await Requests(new() { ["url"] = "https://api.planningcenteronline.com/services/v2", ["method"] = "GET" }));
+        Assert.True(await Requests(new() { ["url"] = "https://api.planningcenteronline.com/services/v2", ["method"] = "GET",
+            ["headers"] = new JsonObject { ["Authorization"] = "Bearer fixture-access" } }));
 
         async Task<bool> Requests(JsonObject args) => Json.ParseObject(await platform.HttpAsync(args.ToJsonString())).Flag("ok");
     }
