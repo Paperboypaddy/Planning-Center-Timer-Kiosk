@@ -3,9 +3,10 @@
 For people who change the code. Start with [AGENTS.md](../AGENTS.md), which has the
 rules, the folder list and the workflows.
 
-The [Apple CI workflow](../.github/workflows/apple.yml) uses GitHub-hosted
-macOS 26 Intel runners for the Mac tests and Apple TV simulator checks.
-This uses a separate runner pool from the capacity-constrained macOS ARM64 pool.
+The [Apple CI workflow](../.github/workflows/apple.yml) runs the Mac checks on
+macOS 15 ARM64 with Xcode 26.3. It runs the Apple TV checks on macOS 26 Intel.
+The two jobs use different runner pools, and the Mac UI tests have hit
+accessibility query timeouts on macOS 26 Intel.
 
 ## One bundle, five kiosks
 
