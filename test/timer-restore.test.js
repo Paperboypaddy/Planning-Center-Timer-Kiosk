@@ -101,6 +101,25 @@ test('a truncated timer boots idle and stays untouched until a new plan loads su
   assert.equal(fixture.storage.has(file + '.tmp'), false);
 });
 
+test('a timer file read error starts idle and leaves the committed timer available for the next boot', async () => {
+  const fixture = createKiosk({ now: () => start });
+  const raw = JSON.stringify(saved);
+  const { storage } = fixture;
+  storage.set(file, raw);
+  storage.get = function (name) {
+    if (name === file) throw new Error('Timer storage is unavailable');
+    return Map.prototype.get.call(this, name);
+  };
+
+  const kiosk = fixture.boot();
+  assert.equal(kiosk.display().active, false);
+  assert.equal((await kiosk.local('timer', { revision: saved.revision, action: 'start' })).status, 409);
+
+  delete storage.get;
+  assert.equal(fixture.timerFile(), raw);
+  assert.equal(fixture.boot().display().title, 'Reading');
+});
+
 test('unusable selections keep good events and completed runs but reject stale controls', async () => {
   const event = { action: 'load', at: start };
   const run = { id: 'previous', plannedSeconds: 90, actualMs: 91000 };

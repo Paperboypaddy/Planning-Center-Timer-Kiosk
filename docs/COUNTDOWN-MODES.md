@@ -85,8 +85,10 @@ checkpoint does not prevent playback. A screen can still show the timer if its
 saved name, warning, or cue is unreadable. A manual countdown whose published time
 is missing switches to Full item length and keeps its current countdown.
 
-If the file is incomplete or the selection cannot be recovered, the kiosk starts
-idle. Starting the app leaves the file in place. Load the plan again to replace it.
+If the file is unreadable or incomplete, or the selection cannot be recovered,
+the kiosk starts idle and leaves the file in place. If the read error was
+temporary, restarting can recover the saved countdown. Loading a plan replaces
+the file.
 
 ## How history measures a service
 

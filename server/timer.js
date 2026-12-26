@@ -259,9 +259,15 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
   let retryAt = null;
   let clock, estimate;
   let state = { revision: randomUUID(), events: [], history: [] };
-  if (file && fs.existsSync(file)) {
+  let saved;
+  try {
+    if (file && fs.existsSync(file)) saved = fs.readFileSync(file, 'utf8');
+  } catch {
+    // An unreadable timer must not stop the kiosk. Leave the file alone.
+  }
+  if (saved != null) {
     const restoreTimer = require('./timer-restore');
-    state = { ...state, ...restoreTimer(fs.readFileSync(file, 'utf8'), planClock) };
+    state = { ...state, ...restoreTimer(saved, planClock) };
     if (state.items) {
       const now = Date.now();
       if (!state.planTimeId) state.planTimeId = state.schedule || defaultTime(state.times || [], now, state.order || state.items);
