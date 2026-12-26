@@ -35,6 +35,8 @@ Invoke-Checked 'Publishing the remote' { dotnet publish "$Root\windows\ServiceTi
 foreach ($file in Get-ChildItem $Artifacts -Recurse -Filter 'ServiceTimer.*.dll') {
   $bytes = [IO.File]::ReadAllBytes($file.FullName)
   $text = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+  # Embedded JavaScript is UTF-8, unlike the .NET strings.
+  $text += [Text.Encoding]::UTF8.GetString($bytes)
   foreach ($word in 'SERVICE_TIMER_QA', 'fixture-code', 'Sam Example') {
     if ($text.Contains($word)) { throw "$($file.Name) contains test code" }
   }

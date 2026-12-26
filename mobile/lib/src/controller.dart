@@ -39,13 +39,14 @@ class TimerController extends ChangeNotifier {
     this.demoMode = false,
     this.rehearsalMode = false,
   }) : operatorSettings = operatorSettings ?? OperatorSettings(),
-       pcoSignIn = pcoSignIn ?? PcoSignIn(),
        pcoAccount = pcoAccount ?? PcoAccount(),
        bluetooth = bluetooth ?? BluetoothPlatform() {
+    this.pcoSignIn =
+        pcoSignIn ?? PcoSignIn(language: () => this.operatorSettings.language);
     this.operatorSettings.addListener(_operatorChanged);
   }
   final OperatorSettings operatorSettings;
-  final PcoSignIn pcoSignIn;
+  late final PcoSignIn pcoSignIn;
   final PcoAccount pcoAccount;
   final BluetoothPlatform bluetooth;
 
@@ -76,13 +77,15 @@ class TimerController extends ChangeNotifier {
   bool supportsProduction = false;
   bool get canOperate => role != 'viewer';
   bool get canAdminister => role == 'admin';
-  bool get canSendProductionCommand =>
+  bool get canUseOperatorControls =>
       canOperate &&
       !_restricted &&
       !busy &&
       !reconnecting &&
       _available &&
       page == Page.timer;
+  bool get canSendProductionCommand =>
+      canUseOperatorControls && timer?.needsControl != true;
   final Map<String, KioskOverview> overviews = {};
   Json? _lastSurface;
   DateTime? _lastSurfaceAt;
@@ -333,10 +336,6 @@ class TimerController extends ChangeNotifier {
   Page page = Page.kiosks;
   Kiosk? selected;
   String? _setupToken;
-  // The kiosk being opened from a scanned code. Its first signed-in screen
-  // decides once whether Planning Center sign-in should start by itself.
-  String? _scannedId;
-  bool _pcoSignInDue = false;
   TimerSnapshot? timer;
   bool busy = false, setupRequired = false, scanning = false;
   String? message, storageWarning;
@@ -573,8 +572,6 @@ class TimerController extends ChangeNotifier {
     _setupToken = null;
     // Leaving on purpose ends the scan. A failed connection or a Wi-Fi
     // handover returns here too, and the same kiosk can still continue.
-    if (!keepMessage) _scannedId = null;
-    _pcoSignInDue = false;
     timer = null;
     role = 'admin';
     supportsProduction = false;
@@ -739,13 +736,28 @@ class TimerController extends ChangeNotifier {
     message = null;
     notifyListeners();
     try {
-      final result = await api.request(kiosk, 'pairing/start', body: {});
+      final own = pairingCommitment();
+      final result = await api.request(
+        kiosk,
+        'pairing/start',
+        body: {'commit': own.commit},
+      );
       if (stamp != _generation || _disposed) return null;
       final data = result.json;
+      // Sent only now that the kiosk has committed to its own number.
+      await api.request(
+        kiosk,
+        'pairing/reveal',
+        body: {'id': data['id'], 'nonce': own.nonce},
+      );
+      if (stamp != _generation || _disposed) return null;
       return PairPrompt(
         kiosk,
         data['id'] as String,
-        pairingSymbols(kiosk.der, data['nonce'] as String),
+        pairingSymbols(
+          kiosk.der,
+          pairingSeed(data['nonce'] as String, own.nonce),
+        ),
         ((data['ttl'] as int) - elapsed.elapsedMilliseconds).clamp(0, 30000),
       );
     } catch (e) {
@@ -785,7 +797,8 @@ class TimerController extends ChangeNotifier {
           planningCenter: saved[kiosk.id]?.planningCenter ?? false,
         );
         await _save();
-        if (stamp == _generation) await select(kiosk, scanned: scanned);
+        // A kiosk just added from a code never opens the browser by itself.
+        if (stamp == _generation) await select(kiosk, automatic: scanned);
       } else {
         _notice(confirmed ? 'TV verified.' : null);
       }
@@ -823,15 +836,10 @@ class TimerController extends ChangeNotifier {
     }
   }
 
-  /// [automatic] means nobody tapped, so the browser must stay closed.
-  Future<void> select(
-    Kiosk kiosk, {
-    bool scanned = false,
-    bool automatic = false,
-  }) async {
+  /// [automatic] means nobody asked for this kiosk to be signed in to, so the
+  /// browser must stay closed.
+  Future<void> select(Kiosk kiosk, {bool automatic = false}) async {
     if (busy || !_available || !saved.containsKey(kiosk.id)) return;
-    if (scanned) _scannedId = kiosk.id;
-    if (_scannedId != kiosk.id) _scannedId = null;
     final entry = saved[kiosk.id]!;
     final candidates = <Uri, Kiosk>{
       kiosk.address: kiosk,
@@ -1055,20 +1063,7 @@ class TimerController extends ChangeNotifier {
     final data = await _request('timer');
     page = Page.timer;
     _acceptTimer(data, latency: elapsed.elapsed);
-    if (_scannedId == selected?.id) {
-      _scannedId = null;
-      _pcoSignInDue =
-          supportsPcoSignIn && canAdminister && !pcoConnected && !demoKiosk;
-    }
     unawaited(device.keepAwake(_active).catchError((_) {}));
-  }
-
-  /// True once after a scanned kiosk opens and still needs Planning Center.
-  /// Canceling never makes it true again; only another scan can.
-  bool takePcoSignIn() {
-    if (busy || !_pcoSignInDue) return false;
-    _pcoSignInDue = false;
-    return page == Page.timer;
   }
 
   Future<Json> _request(String path, {Json? body}) async {
@@ -1094,6 +1089,9 @@ class TimerController extends ChangeNotifier {
       }
       return result.json;
     } on ApiException catch (e) {
+      if (stamp == _generation && e.code == 'control_required') {
+        _needsRevalidation = true;
+      }
       if (stamp == _generation &&
           supportsPcoSignIn &&
           e.code == 'unauthorized') {
@@ -1222,8 +1220,42 @@ class TimerController extends ChangeNotifier {
     }
   }
 
+  Future<void> changeControl(TimerControl reviewed, String action) async {
+    final current = timer?.control;
+    if (demoMode || !canUseOperatorControls || current == null) return;
+    if (current.revision != reviewed.revision) {
+      _notice('Timer control changed. Refresh and try again.');
+      return;
+    }
+    final allowed = switch (action) {
+      'enable' => canAdminister && !current.enabled,
+      'disable' => canAdminister && current.enabled,
+      'take' => current.enabled && current.holder == null,
+      'release' =>
+        current.enabled &&
+            current.holder != null &&
+            (canAdminister || current.mine),
+      _ => false,
+    };
+    if (!allowed) return;
+    await _action(() async {
+      // Refresh even on an ambiguous result. The control reply alone doesn't
+      // include any timer changes made by the previous holder.
+      _needsRevalidation = true;
+      await _request(
+        'timer/control',
+        body: {'action': action, 'revision': reviewed.revision},
+      );
+      _acceptTimer(await _request('timer'));
+    });
+  }
+
   Future<void> command(String name, [Json args = const {}]) async {
     if (_restricted || reconnecting) return;
+    if (timer?.needsControl == true && name != 'hold') {
+      _notice('Take control of the timer before making this change.');
+      return;
+    }
     if (timer?.held == true &&
         ![
           'releaseHold',
@@ -1267,6 +1299,7 @@ class TimerController extends ChangeNotifier {
         if (current == null ||
             current.index != original.index ||
             current.name != original.name ||
+            current.needsControl ||
             _restricted ||
             !_available) {
           return;
@@ -1344,7 +1377,6 @@ class TimerController extends ChangeNotifier {
       _queue.clear();
       selected = kiosk;
       _setupToken = locator.setupToken;
-      _scannedId = kiosk.id;
       role = 'admin';
       setupRequired = true;
       page = Page.login;
@@ -1419,6 +1451,74 @@ class TimerController extends ChangeNotifier {
       result = await _request(path);
     });
     return result;
+  }
+
+  bool get supportsCues => !demoMode && timer?.automation != null;
+
+  Future<CueSettings?> readCues() async {
+    if (!supportsCues || page != Page.timer || reconnecting) return null;
+    CueSettings? settings;
+    await _action(() async {
+      settings = CueSettings(await _request('cues'));
+    });
+    return settings;
+  }
+
+  Future<CueSettings?> _changeCues(String path, Json body) async {
+    if (!supportsCues || !canUseOperatorControls) return null;
+    CueSettings? result;
+    await _action(() async {
+      result = CueSettings(await _request(path, body: body));
+    });
+    // A cue reply is not a timer snapshot. Refresh the console immediately,
+    // including after a conflict, without replaying an unconfirmed write.
+    if (page == Page.timer) await retryConnection();
+    return result;
+  }
+
+  Future<CueSettings?> enableCues(bool enabled) async {
+    final status = timer?.automation;
+    if (enabled && (!canSendProductionCommand || status?['configured'] != true)) {
+      return null;
+    }
+    return _changeCues('cues/enabled', {
+      'enabled': enabled,
+      if (enabled) 'revision': status?['revision'],
+    });
+  }
+
+  Future<CueSettings?> saveCueConnection(
+    CueSettings settings,
+    Json? connection,
+  ) async {
+    if (!canAdminister) return null;
+    return _changeCues('cues/connections', {
+      'revision': settings.revision,
+      'connection': connection,
+    });
+  }
+
+  Future<CueSettings?> saveCues(CueSettings settings, List<Json> cues) async {
+    if (!canAdminister || settings.serviceId != timer?.data['id']) return null;
+    return _changeCues('cues', {
+      'revision': settings.revision,
+      'serviceId': settings.serviceId,
+      'cues': cues,
+    });
+  }
+
+  Future<CueSettings?> testCue(CueSettings settings, String id) async {
+    if (!canAdminister ||
+        !canSendProductionCommand ||
+        timer?.held == true ||
+        settings.serviceId != timer?.data['id']) {
+      return null;
+    }
+    return _changeCues('cues/test', {
+      'revision': settings.revision,
+      'serviceId': settings.serviceId,
+      'id': id,
+    });
   }
 
   Future<bool> saveOperator({
@@ -1572,7 +1672,7 @@ class TimerController extends ChangeNotifier {
   }
 
   Future<void> idle() async {
-    if (_restricted || reconnecting) return;
+    if (!canSendProductionCommand) return;
     await _action(() async {
       await _request(
         'deselect',

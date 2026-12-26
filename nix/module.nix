@@ -144,7 +144,7 @@ in
       default = null;
       description = ''
         Deprecated. EnvironmentFile with `KIOSK_PCO_API_KEY=…` from an older
-        setup. It is used only until someone signs in to Planning Center.
+        setup. Remove this option after connecting the kiosk to Planning Center.
       '';
     };
   };
@@ -156,10 +156,19 @@ in
         message = "services.planningcenter-timer-kiosk.user must not be root";
       }
     ];
-    warnings = lib.optional (cfg.pcoApiKeyFile != null) ''
-      services.planningcenter-timer-kiosk.pcoApiKeyFile is deprecated. Sign in to
-      Planning Center from the kiosk screen or the phone app, then remove it.
-    '';
+    warnings =
+      lib.optional (cfg.pcoApiKeyFile != null) ''
+        services.planningcenter-timer-kiosk.pcoApiKeyFile is deprecated. Sign in to
+        Planning Center from the kiosk screen or the phone app, then remove it.
+      ''
+      ++ lib.optional (cfg.setup == "hotspot" && !hotspot) ''
+        services.planningcenter-timer-kiosk.setup = "hotspot" needs NetworkManager.
+        Have NetworkManager manage the Wi-Fi adapter or choose another setup mode.
+      ''
+      ++ lib.optional (cfg.setup == "bluetooth" && !config.hardware.bluetooth.enable) ''
+        services.planningcenter-timer-kiosk.setup = "bluetooth" needs hardware.bluetooth.enable.
+        Enable Bluetooth or choose another setup mode.
+      '';
 
     users.users.${cfg.user} = {
       isNormalUser = true;
@@ -187,7 +196,9 @@ in
       };
     };
     systemd.services."cage-tty1" = mkIf cfg.localDisplay {
-      inherit serviceConfig path;
+      inherit serviceConfig;
+      # Local sign-in looks up Chromium on the service's PATH.
+      path = path ++ [ pkgs.chromium ];
     };
     environment.systemPackages =
       lib.optional cfg.enableCec pkgs.libcec ++ lib.optional cfg.localDisplay pkgs.chromium;

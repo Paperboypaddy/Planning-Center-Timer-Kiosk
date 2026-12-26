@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Service Timer</string>
+    <string name="countdown_channel">Cuenta regresiva del servicio</string>
+    <string name="reminder_channel">Recordatorios de servicios</string>
+    <string name="share_report">Compartir informe de diagnóstico</string>
+    <string name="hold_title">Pausa de emergencia · %1$s</string>
+    <string name="countdown_next">Siguiente: %1$s</string>
+    <string name="countdown_sync">Sincronizado a las %1$s · Abre la aplicación para actualizar</string>
+    <string name="open_on_phone">Abre Service Timer en tu teléfono</string>
+    <string name="upcoming_service">Próximo servicio</string>
+    <string name="action_failed">No se pudo completar la acción en el dispositivo</string>
+    <string name="settings_failed">No se pudieron actualizar las preferencias del dispositivo</string>
+    <string name="write_failed">No se pudo guardar en el almacenamiento seguro</string>
+    <string name="recovery_failed">No se pudo recuperar el almacenamiento seguro</string>
+    <string name="key_unavailable">La clave de cifrado guardada no está disponible</string>
+    <string name="cleanup_failed">No se pudieron eliminar las sesiones anteriores</string>
+    <string name="discovery_failed">Falló la búsqueda (%1$d)</string>
+    <string name="timer_pre">La preparación empieza en</string>
+    <string name="timer_start">El servicio empieza en</string>
+    <string name="timer_complete">Servicio finalizado</string>
+    <string name="timer_untitled">Elemento sin título</string>
+</resources>

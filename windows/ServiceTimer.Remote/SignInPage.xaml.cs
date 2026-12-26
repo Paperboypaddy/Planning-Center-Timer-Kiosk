@@ -34,8 +34,8 @@ public sealed partial class SignInPage : UserControl
         this.request = request;
         planningCenter = request.Person != null && !request.Setup;
         InitializeComponent();
-        Heading.Text = request.Setup ? "Create the kiosk administrator" : "Sign in to " + request.Kiosk;
-        Submit.Content = request.Setup ? "Continue" : "Sign in";
+        Heading.Text = request.Setup ? Strings.CreateAdministrator : Strings.SignInTo(request.Kiosk);
+        Submit.Content = request.Setup ? Strings.Continue : Strings.SignIn;
         Confirm.Visibility = request.Setup ? Visibility.Visible : Visibility.Collapsed;
 
         PlanningCenterButton.Click += (_, _) => SignIn();
@@ -92,10 +92,10 @@ public sealed partial class SignInPage : UserControl
     }
 
     private void Explain() => Explanation.Text =
-        request.Setup ? "This account controls the timer. It is separate from Planning Center."
-        : Form.Visibility == Visibility.Visible ? $"Use an account of this kiosk, not Planning Center. The kiosk is at {request.Address.Authority}."
-        : signingIn != null ? "Finish in your browser. This window continues by itself."
-        : $"Your browser opens to confirm that you are {request.Person!.Name} from {request.Person.Church}.";
+        request.Setup ? Strings.AccountDescription
+        : Form.Visibility == Visibility.Visible ? Strings.KioskAccountDescription(request.Address.Authority)
+        : signingIn != null ? Strings.FinishAutomatically
+        : Strings.VerifyIdentity(request.Person!.Name, request.Person.Church);
 
     private void OnEnter(object sender, KeyRoutedEventArgs args)
     {
@@ -111,7 +111,7 @@ public sealed partial class SignInPage : UserControl
         Tell("", InfoBarSeverity.Error);
         try
         {
-            if (request.Setup && Password.Password != Confirm.Password) throw new KioskException(400, "The passwords do not match.");
+            if (request.Setup && Password.Password != Confirm.Password) throw new KioskException(400, Strings.PasswordsDiffer);
             await request.WithKioskAccount(Username.Text, Password.Password);
         }
         catch (Exception error) { Tell(KioskException.Explain(error).Message, InfoBarSeverity.Error); }

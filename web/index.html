@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service Timer</title>
+  <link rel="stylesheet" href="/panel.css">
+  <link rel="icon" href="data:,">
+  <script type="module" src="/panel.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+  <header>
+    <div class="bar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M13 3h6m-3 4V3m8 7 3-3M16 18l5-5"/><circle cx="16" cy="18" r="11"/>
+        </svg>
+        Service Timer
+      </div>
+      <span id="connection" role="status">Connecting</span>
+      <div id="profile" hidden>
+        <span id="account"></span>
+        <button id="logout" class="plain">Sign out</button>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <noscript>Enable JavaScript to run the remote.</noscript>
+    <section id="signin" class="card" aria-labelledby="signin-title">
+      <h1 id="signin-title">Sign in to the kiosk</h1>
+      <p id="destination" class="muted">Checking the local remote…</p>
+      <form id="login" hidden>
+        <div id="credentials">
+          <label for="username">Kiosk username</label>
+          <input id="username" autocomplete="username" required autocapitalize="none" spellcheck="false">
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button id="enter" class="primary">Sign in</button>
+        <button id="watch" hidden>Watch as viewer</button>
+      </form>
+      <p id="login-error" role="alert" class="error"></p>
+      <p class="muted" id="login-delay"></p>
+      <button id="reload" hidden>Try again</button>
+    </section>
+
+    <div id="panel" hidden>
+      <div id="notice" hidden>
+        <div class="notice-body"><span id="message" role="alert"></span><div id="retry-time"></div></div>
+        <button id="retry">Retry now</button>
+        <button id="dismiss">Dismiss</button>
+      </div>
+      <div id="console" hidden>
+        <div class="toolbar">
+          <div>
+            <div class="eyebrow" id="kiosk"></div>
+            <h1 id="name" tabindex="-1"></h1>
+          </div>
+          <div class="actions">
+            <button id="hold" class="danger">Emergency hold</button>
+            <button id="history">Service report</button>
+            <button id="choose">Choose service</button>
+          </div>
+        </div>
+        <div id="control" class="actions" hidden>
+          <span id="holder" role="status"></span>
+          <button id="handoff" aria-describedby="holder" hidden></button>
+        </div>
+        <p id="idle" class="card" hidden></p>
+        <div id="live">
+          <div class="column">
+            <section class="card" id="timer" aria-labelledby="title">
+              <div class="meta"><span id="mode"></span><span id="position"></span></div>
+              <h2 id="title"></h2>
+              <div id="clock" role="timer" aria-live="off" tabindex="0"></div>
+              <strong id="status"></strong>
+              <p id="up-next"></p>
+              <div id="playback">
+                <div class="transport">
+                  <button id="previous" aria-label="Previous item">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 5l-8 7 8 7zM5 5v14"/></svg>
+                    Previous
+                  </button>
+                  <button id="play" class="primary">
+                    <svg id="start-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z"/></svg>
+                    <svg id="pause-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
+                    <span id="play-label">Start</span>
+                  </button>
+                  <button id="next" aria-label="Next item">Next
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5l8 7-8 7zM19 5v14"/></svg>
+                  </button>
+                </div>
+                <div id="adjustments" class="actions">
+                  <button id="subtract" aria-label="Subtract 30 seconds">−30 s</button>
+                  <button id="duration">Set time</button>
+                  <button id="add" aria-label="Add 30 seconds">+30 s</button>
+                </div>
+                <p class="muted" id="automatic"></p>
+                <div class="actions options">
+                  <button id="timingMode">Timing</button>
+                  <button id="settings">Display</button>
+                  <button id="reset">Reset item</button>
+                  <button id="undo" aria-describedby="last-action">Undo</button>
+                </div>
+              </div>
+            </section>
+            <div id="safety" class="actions">
+              <span id="last-action" class="muted"></span>
+              <button id="deselect" class="plain">End service</button>
+            </div>
+          </div>
+          <div class="column">
+            <section class="card" id="order" aria-labelledby="order-title">
+              <h2 id="order-title">Service order</h2>
+              <p id="jump-help" class="muted">Select an item to jump to it.</p>
+              <ol id="items"></ol>
+              <p id="finish" class="muted"></p>
+            </section>
+            <section class="card" id="cues" aria-labelledby="cue-title">
+              <h2 id="cue-title">Stage cue</h2>
+              <p id="cue" role="status"></p>
+              <div class="actions" id="cue-actions">
+                <button id="send">Send cue</button>
+                <button id="clearCue">Clear cue</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div id="announcement" class="sr" role="status" aria-atomic="true"></div>
+    </div>
+  </main>
+  <dialog id="services"></dialog>
+  <dialog id="report"></dialog>
+  <dialog id="edit" aria-labelledby="edit-title" aria-describedby="help">
+    <form>
+      <h2 id="edit-title" tabindex="-1" autofocus></h2>
+      <p id="help" class="muted"></p>
+      <div id="fields"></div>
+      <p role="alert" class="error" id="edit-error"></p>
+      <div class="actions">
+        <button id="cancel" type="button">Cancel</button>
+        <button id="apply" class="primary">Apply</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

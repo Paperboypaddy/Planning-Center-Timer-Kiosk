@@ -1,8 +1,9 @@
 //! First run on this computer, in the same order as the phone app: create the
 //! administrator, connect Planning Center, choose a service.
+use crate::i18n::tr;
 use super::{
     session::Session,
-    widgets::{button, row, spawn, text, window_of},
+    widgets::{button, confirm, row, spawn, text, window_of},
 };
 use adw::prelude::*;
 use gtk::glib::{self, clone};
@@ -15,12 +16,12 @@ fn column() -> gtk::Box {
 
 /// The sign-in button, or how to finish while a browser is open.
 pub fn planning_center_button(session: &Rc<Session>) -> gtk::Stack {
-    let start = button("Sign In with Planning Center", "suggested-action");
+    let start = button(tr("Sign In with Planning Center"), "suggested-action");
     let waiting = gtk::Box::builder().spacing(10).valign(gtk::Align::Center).build();
     let spinner = gtk::Spinner::builder().spinning(true).build();
-    let cancel = button("Cancel", "");
+    let cancel = button(tr("Cancel"), "");
     waiting.append(&spinner);
-    waiting.append(&gtk::Label::new(Some("Finish in your browser")));
+    waiting.append(&gtk::Label::new(Some(tr("Finish in your browser"))));
     waiting.append(&cancel);
     let stack = gtk::Stack::builder().hhomogeneous(false).valign(gtk::Align::Center).build();
     stack.add_named(&start, Some("start"));
@@ -37,9 +38,9 @@ pub fn planning_center_button(session: &Rc<Session>) -> gtk::Stack {
 /// Choosing a plan saves it and puts it on every screen.
 pub fn plan_picker(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Widget {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).valign(gtk::Align::Start).css_classes(["boxed-list"]).build();
-    let empty = adw::StatusPage::builder().icon_name("x-office-calendar-symbolic").title("No upcoming plans").css_classes(["compact"]).build();
-    let failed = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").title("Could not load plans").css_classes(["compact"]).build();
-    let again = button("Try Again", "pill");
+    let empty = adw::StatusPage::builder().icon_name("x-office-calendar-symbolic").title(tr("No upcoming plans")).css_classes(["compact"]).build();
+    let failed = adw::StatusPage::builder().icon_name("dialog-warning-symbolic").title(tr("Could not load plans")).css_classes(["compact"]).build();
+    let again = button(tr("Try Again"), "pill");
     again.set_halign(gtk::Align::Center);
     failed.set_child(Some(&again));
     let loading = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).halign(gtk::Align::Center).build();
@@ -70,18 +71,24 @@ pub fn plan_picker(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Widget
             };
             list.remove_all();
             for plan in &plans {
-                let detail = [plan.title.as_str(), if plan.saved { "Saved" } else { "" }].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                let detail = [plan.title.as_str(), if plan.saved { tr("Saved") } else { "" }].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
                 let row = row(&plan.kind, &detail);
                 row.add_suffix(&gtk::Label::new(Some(&plan.date)));
                 row.set_activatable(true);
                 let id = plan.id.clone();
                 row.connect_activated(clone!(#[strong] session, #[strong] finished, #[weak] list, move |row| {
-                    list.set_sensitive(false);
-                    let (own, id, finished) = (session.clone(), id.clone(), finished.clone());
-                    session.attempt(row, async move {
-                        let done = own.use_plan(&id).await;
-                        list.set_sensitive(true);
-                        done.map(|()| finished())
+                    let (parent, id, finished) = (row.clone(), id.clone(), finished.clone());
+                    session.with_timer(row, |own, timer| {
+                        list.set_sensitive(false);
+                        async move {
+                            if timer.loaded() && !confirm(&parent, tr("Replace the current timer?"), tr("The service loads fresh from Planning Center."), tr("Load"), false).await {
+                                list.set_sensitive(true);
+                                return Ok(());
+                            }
+                            let done = own.use_plan(&id, &timer).await;
+                            list.set_sensitive(true);
+                            done.map(|()| finished())
+                        }
                     });
                 }));
                 list.append(&row);
@@ -91,11 +98,15 @@ pub fn plan_picker(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Widget
     });
     load();
     again.connect_clicked(move |_| load());
-    stack.upcast()
+    let picker = gtk::Box::builder().orientation(gtk::Orientation::Vertical).vexpand(true).build();
+    picker.append(&super::pages::control_banner(session));
+    picker.append(&stack);
+    session.watch(&stack, |stack, session| stack.set_sensitive(session.can_load()));
+    picker.upcast()
 }
 
 pub fn plan_dialog(session: &Rc<Session>, parent: &impl IsA<gtk::Widget>) {
-    let dialog = adw::Dialog::builder().title("Choose a service").content_width(460).content_height(480).build();
+    let dialog = adw::Dialog::builder().title(tr("Choose a service")).content_width(460).content_height(480).build();
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     let picker = plan_picker(session, Rc::new(clone!(#[weak] dialog, move || { dialog.close(); })));
@@ -108,21 +119,21 @@ pub fn plan_dialog(session: &Rc<Session>, parent: &impl IsA<gtk::Widget>) {
 
 fn administrator(session: &Rc<Session>) -> gtk::Box {
     let column = column();
-    let username = adw::EntryRow::builder().title("Username").build();
-    let password = adw::PasswordEntryRow::builder().title("Password (at least 8 characters)").build();
-    let confirm = adw::PasswordEntryRow::builder().title("Confirm password").build();
+    let username = adw::EntryRow::builder().title(tr("Username")).build();
+    let password = adw::PasswordEntryRow::builder().title(tr("Password (at least 8 characters)")).build();
+    let confirm = adw::PasswordEntryRow::builder().title(tr("Confirm password")).build();
     let fields = adw::PreferencesGroup::new();
     for field in [username.upcast_ref::<gtk::Widget>(), password.upcast_ref(), confirm.upcast_ref()] {
         fields.add(field);
     }
     let problem = text("", "error");
     problem.set_visible(false);
-    let create = button("Continue", "suggested-action");
+    let create = button(tr("Continue"), "suggested-action");
     create.add_css_class("pill");
     create.set_halign(gtk::Align::Start);
     create.set_sensitive(false);
-    column.append(&text("Create the administrator", "title-2"));
-    column.append(&text("This account controls the kiosk from phones and other computers. It is separate from Planning Center.", "dim-label"));
+    column.append(&text(tr("Create the administrator"), "title-2"));
+    column.append(&text(tr("This account controls the kiosk from phones and other computers. It is separate from Planning Center."), "dim-label"));
     column.append(&fields);
     column.append(&problem);
     column.append(&create);
@@ -139,7 +150,7 @@ fn administrator(session: &Rc<Session>) -> gtk::Box {
             problem.set_visible(!message.is_empty());
         };
         if password.text() != confirm.text() {
-            return say(&problem, "The passwords do not match.");
+            return say(&problem, tr("The passwords do not match."));
         }
         create.set_sensitive(false);
         let body = json!({ "username": username.text().trim(), "password": password.text().as_str() });
@@ -168,11 +179,11 @@ pub fn setup_view(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Stack {
     stack.add_named(&administrator(session), Some("administrator"));
 
     let connect = column();
-    connect.append(&text("Connect Planning Center", "title-2"));
-    connect.append(&text("Sign in with your own Planning Center account in your browser. The kiosk only reads services.", "dim-label"));
+    connect.append(&text(tr("Connect Planning Center"), "title-2"));
+    connect.append(&text(tr("Sign in with your own Planning Center account in your browser. The kiosk only reads services."), "dim-label"));
     let actions = gtk::Box::builder().spacing(12).build();
     actions.append(&planning_center_button(session));
-    let later = button("Not Now", "");
+    let later = button(tr("Not Now"), "");
     later.connect_clicked(clone!(#[strong] finished, move |_| finished()));
     actions.append(&later);
     connect.append(&actions);
@@ -187,7 +198,7 @@ pub fn setup_view(session: &Rc<Session>, finished: Rc<dyn Fn()>) -> gtk::Stack {
         };
         if step == "plans" && stack.child_by_name("plans").is_none() {
             let plans = column();
-            plans.append(&text("Choose a service", "title-2"));
+            plans.append(&text(tr("Choose a service"), "title-2"));
             let picker = plan_picker(session, finished.clone());
             plans.append(&picker);
             stack.add_named(&plans, Some("plans"));

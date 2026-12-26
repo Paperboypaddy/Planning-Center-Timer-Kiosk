@@ -1,4 +1,6 @@
 //! The windows: the kiosk screen, and the settings that open from it.
+mod control;
+mod cues;
 mod pages;
 mod screen;
 mod session;
@@ -6,6 +8,7 @@ mod setup;
 mod signin;
 mod widgets;
 
+use crate::i18n::{self, tr};
 use crate::{colors, host::Host, options::Options};
 use adw::prelude::*;
 use gtk::{
@@ -101,11 +104,11 @@ impl Kiosk {
     fn new(app: &adw::Application, options: Options, failed: Rc<Cell<bool>>) -> Rc<Self> {
         let screen = KioskScreen::new();
         let controls = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).halign(gtk::Align::End).valign(gtk::Align::End).margin_end(24).margin_bottom(24).css_classes(["controls"]).build();
-        let sign_in = button("Sign In on This Computer", "sign-in");
+        let sign_in = button(tr("Sign In on This Computer"), "sign-in");
         sign_in.set_visible(false);
         let more = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).visible(false).build();
-        let settings = button("Settings", "");
-        let close = button("Close Screen", "");
+        let settings = button(tr("Settings"), "");
+        let close = button(tr("Close Screen"), "");
         close.set_visible(!options.dedicated);
         more.append(&settings);
         more.append(&close);
@@ -176,7 +179,7 @@ impl Kiosk {
         for signal in [2, 15] {
             glib_unix::unix_signal_add_local_once(signal, clone!(#[weak(rename_to = app)] self.app, move || app.quit()));
         }
-        self.app.inhibit(Some(&self.window), gtk::ApplicationInhibitFlags::IDLE, Some("Showing the service timer"));
+        self.app.inhibit(Some(&self.window), gtk::ApplicationInhibitFlags::IDLE, Some(tr("Showing the service timer")));
 
         let kiosk = self.clone();
         glib::spawn_future_local(async move {
@@ -185,10 +188,10 @@ impl Kiosk {
             let host = match started {
                 Ok(Ok(host)) => host,
                 failure => {
-                    let reason = failure.map_or_else(|_| "Unexpected error.".into(), |result| result.err().map(|error| error.to_string()).unwrap_or_default());
+                    let reason = failure.map_or_else(|_| tr("Unexpected error.").into(), |result| result.err().map(|error| error.to_string()).unwrap_or_default());
                     eprintln!("Service Timer could not start: {reason}");
                     kiosk.failed.set(true);
-                    kiosk.screen.start_with(&format!("Could not start. {reason}"));
+                    kiosk.screen.start_with(&i18n::start_failed(tr(&reason)));
                     if kiosk.options.dedicated {
                         // Long enough to read; the service then tries again.
                         glib::timeout_future(Duration::from_secs(15)).await;
@@ -256,7 +259,7 @@ impl Kiosk {
 
     fn show_setup(self: &Rc<Self>) {
         let Some(session) = self.session.get().filter(|_| self.setup.borrow().is_none()) else { return };
-        let dialog = adw::Dialog::builder().title("Set up Service Timer").content_width(460).build();
+        let dialog = adw::Dialog::builder().title(tr("Set up Service Timer")).content_width(460).build();
         let setup = setup::setup_view(session, Rc::new(clone!(#[weak] dialog, move || { dialog.close(); })));
         for set in [gtk::Widget::set_margin_start, gtk::Widget::set_margin_end, gtk::Widget::set_margin_bottom] {
             set(setup.upcast_ref(), 28);
@@ -301,17 +304,17 @@ impl Kiosk {
             return groups;
         }
         let start = group("");
-        let login = adw::SwitchRow::builder().title("Open at login").subtitle("The kiosk screen appears by itself after this computer restarts.").active(autostart().is_some_and(|file| file.exists())).build();
+        let login = adw::SwitchRow::builder().title(tr("Open at login")).subtitle(tr("The kiosk screen appears by itself after this computer restarts.")).active(autostart().is_some_and(|file| file.exists())).build();
         login.connect_active_notify(|row| {
             if let Err(error) = set_autostart(row.is_active()) {
-                row.set_subtitle(&format!("This did not work: {error}"));
+                row.set_subtitle(&i18n::action_failed(error));
             }
         });
         start.add(&login);
         let shown = self.window.clone();
-        let screen = row("Kiosk screen", "Phones and TVs stay connected while this app is open.");
+        let screen = row(tr("Kiosk screen"), tr("Phones and TVs stay connected while this app is open."));
         let toggle = button("", "");
-        let label = |visible| if visible { "Hide" } else { "Show" };
+        let label = |visible| if visible { tr("Hide") } else { tr("Show") };
         toggle.set_label(label(shown.is_visible()));
         shown.connect_visible_notify(clone!(#[weak] toggle, move |window| toggle.set_label(label(window.is_visible()))));
         toggle.connect_clicked(clone!(#[weak(rename_to = kiosk)] self, move |_| {
@@ -324,7 +327,7 @@ impl Kiosk {
         if monitors.len() > 1 && !self.options.windowed {
             let names: Vec<_> = monitors.iter().map(monitor_name).collect();
             let current = self.monitor().map(|monitor| monitor_name(&monitor));
-            let choice = adw::ComboRow::builder().title("Display").subtitle("Where the kiosk screen appears")
+            let choice = adw::ComboRow::builder().title(tr("Display")).subtitle(tr("Where the kiosk screen appears"))
                 .model(&gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())).build();
             choice.set_selected(names.iter().position(|name| Some(name) == current.as_ref()).unwrap_or(0) as u32);
             choice.connect_selected_notify(clone!(#[weak(rename_to = kiosk)] self, move |choice| {
@@ -370,13 +373,14 @@ type Build = Box<dyn Fn() -> gtk::Widget>;
 
 fn settings_window(kiosk: &Rc<Kiosk>, session: &Rc<Session>) -> adw::ApplicationWindow {
     let own = kiosk.own_settings();
-    let pages: [(&str, &str, Build); 6] = [
-        ("Timer", "alarm-symbolic", Box::new(clone!(#[strong] session, move || pages::timer(&session)))),
-        ("Services", "x-office-calendar-symbolic", Box::new(clone!(#[strong] session, move || pages::services(&session)))),
+    let pages: [(&str, &str, Build); 7] = [
+        (tr("Timer"), "alarm-symbolic", Box::new(clone!(#[strong] session, move || pages::timer(&session)))),
+        (tr("Services"), "x-office-calendar-symbolic", Box::new(clone!(#[strong] session, move || pages::services(&session)))),
+        ("ProPresenter", "video-display-symbolic", Box::new(clone!(#[strong] session, move || cues::settings(&session)))),
         ("Planning Center", "network-workgroup-symbolic", Box::new(clone!(#[strong] session, move || pages::planning_center(&session)))),
-        ("Phones and displays", "phone-symbolic", Box::new(clone!(#[strong] session, move || pages::displays(&session)))),
-        ("Accounts", "system-users-symbolic", Box::new(clone!(#[strong] session, move || pages::accounts(&session)))),
-        ("This computer", "computer-symbolic", Box::new(clone!(#[strong] session, move || pages::device(&session, &own)))),
+        (tr("Phones and displays"), "phone-symbolic", Box::new(clone!(#[strong] session, move || pages::displays(&session)))),
+        (tr("Accounts"), "system-users-symbolic", Box::new(clone!(#[strong] session, move || pages::accounts(&session)))),
+        (tr("This computer"), "computer-symbolic", Box::new(clone!(#[strong] session, move || pages::device(&session, &own)))),
     ];
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
     let stack = gtk::Stack::new();
@@ -402,8 +406,8 @@ fn settings_window(kiosk: &Rc<Kiosk>, session: &Rc<Session>) -> adw::Application
     let side = adw::ToolbarView::new();
     side.add_top_bar(&adw::HeaderBar::new());
     side.set_content(Some(&widgets::scroll(&list)));
-    let content = adw::NavigationPage::builder().title("Timer").build();
-    let lost = adw::Banner::new("Reconnecting to the kiosk…");
+    let content = adw::NavigationPage::builder().title(tr("Timer")).build();
+    let lost = adw::Banner::new(tr("Reconnecting to the kiosk…"));
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
     stack.set_vexpand(true);
     body.append(&stack);
@@ -415,9 +419,9 @@ fn settings_window(kiosk: &Rc<Kiosk>, session: &Rc<Session>) -> adw::Application
     let titles: Vec<_> = pages.iter().map(|(title, ..)| *title).collect();
     let show = clone!(#[weak] stack, #[weak] content, #[weak] list, #[weak] session, move || {
         let setup = session.needs_administrator.get();
-        let title = list.selected_row().and_then(|row| titles.get(row.index() as usize).copied()).unwrap_or("Timer");
+        let title = list.selected_row().and_then(|row| titles.get(row.index() as usize).copied()).unwrap_or(tr("Timer"));
         stack.set_visible_child_name(if setup { "setup" } else { title });
-        content.set_title(if setup { "Set up Service Timer" } else { title });
+        content.set_title(if setup { tr("Set up Service Timer") } else { title });
         list.set_sensitive(!setup);
     });
     list.connect_row_selected(clone!(#[strong] show, #[weak] split, move |_, _| {
@@ -430,7 +434,7 @@ fn settings_window(kiosk: &Rc<Kiosk>, session: &Rc<Session>) -> adw::Application
         show();
     });
 
-    let window = adw::ApplicationWindow::builder().application(&kiosk.app).title("Service Timer Settings").default_width(1040).default_height(720).content(&split).build();
+    let window = adw::ApplicationWindow::builder().application(&kiosk.app).title(tr("Service Timer Settings")).default_width(1040).default_height(720).content(&split).build();
     window.set_size_request(360, 360);
     if kiosk.options.dedicated {
         window.maximize();

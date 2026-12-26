@@ -19,10 +19,10 @@ public sealed class ProtectedStore(string folder)
             : null;
     }
 
-    public void Save(string name, byte[] data)
+    public void Save(string name, byte[] data, bool overwrite = true)
     {
         Directory.CreateDirectory(Folder);
-        WriteAtomically(File(name), ProtectedData.Protect(data, Purpose(name), DataProtectionScope.CurrentUser));
+        WriteAtomically(File(name), ProtectedData.Protect(data, Purpose(name), DataProtectionScope.CurrentUser), overwrite);
     }
 
     public void Remove(string name) => System.IO.File.Delete(File(name));
@@ -30,14 +30,20 @@ public sealed class ProtectedStore(string folder)
     public bool Exists(string name) => System.IO.File.Exists(File(name));
 
     /// <summary>A power cut leaves either the old file or the new one.</summary>
-    internal static void WriteAtomically(string file, byte[] data)
+    internal static void WriteAtomically(string file, byte[] data, bool overwrite = true)
     {
-        var temporary = file + ".new";
-        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        // Two Windows sessions can initialize the same profile at once.
+        var temporary = file + "." + Path.GetRandomFileName();
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
         {
-            stream.Write(data);
-            stream.Flush(flushToDisk: true);
+            using (stream)
+            {
+                stream.Write(data);
+                stream.Flush(flushToDisk: true);
+            }
+            System.IO.File.Move(temporary, file, overwrite);
         }
-        System.IO.File.Move(temporary, file, overwrite: true);
+        finally { System.IO.File.Delete(temporary); }
     }
 }

@@ -49,7 +49,7 @@ struct Person: Codable, Equatable {
     // Another device could pass on some other kiosk's sign-in and collect the code.
     guard let url = started["url"] as? String, let binding = started["binding"] as? String,
       Self.validate(url, .identity)?.state == Self.hash("\(binding).\(kioskID)")
-    else { throw KioskError(status: 502, message: "This kiosk could not prove that the sign-in is its own.") }
+    else { throw KioskError(status: 502, message: kioskText("This kiosk could not prove that the sign-in is its own.")) }
     try await kiosk.post("auth/planning-center/finish", try await authorize(url, .identity))
   }
 
@@ -66,7 +66,7 @@ struct Person: Codable, Equatable {
     let reply = try await Self.form("token", ["grant_type": "authorization_code", "redirect_uri": Self.callback, "code": code, "code_verifier": verifier])
     if let token = (reply["refresh_token"] ?? reply["access_token"]) as? String { _ = try? await Self.form("revoke", ["token": token]) }
     guard let person = Self.read(reply["id_token"] as? String ?? "", nonce: nonce) else {
-      throw KioskError(status: 502, message: "Planning Center did not say who signed in. Try again.")
+      throw KioskError(status: 502, message: kioskText("Planning Center did not say who signed in. Try again."))
     }
     return person
   }
@@ -75,14 +75,14 @@ struct Person: Codable, Equatable {
 
   private func authorize(_ text: String?, _ scope: Scope) async throws -> JSON {
     guard let (url, state) = Self.validate(text ?? "", scope) else {
-      throw KioskError(status: 502, message: "The kiosk sent an invalid Planning Center address.")
+      throw KioskError(status: 502, message: kioskText("The kiosk sent an invalid Planning Center address."))
     }
     cancel()
     let listener = LoopbackListener(state: state)
     self.listener = listener
     defer { listener.stop(); if self.listener === listener { self.listener = nil } }
     try await listener.start()
-    guard open(url) else { throw KioskError(status: 0, message: "Could not open your browser.") }
+    guard open(url) else { throw KioskError(status: 0, message: kioskText("Could not open your browser.")) }
     return ["code": try await listener.code(), "state": state]
   }
 
@@ -113,7 +113,7 @@ struct Person: Codable, Equatable {
       claims["nonce"] as? String == nonce, let expires = claims["exp"] as? Double, expires > now.timeIntervalSince1970 - 600,
       let id = number(claims["sub"]), let organizationID = number(claims["organization_id"])
     else { return nil }
-    return Person(id: id, name: claims["name"] as? String ?? "Planning Center user", organizationID: organizationID,
+    return Person(id: id, name: claims["name"] as? String ?? kioskText("Planning Center user"), organizationID: organizationID,
       organization: claims["organization_name"] as? String ?? "")
   }
   nonisolated private static func number(_ value: Any?) -> String? {
@@ -139,7 +139,7 @@ struct Person: Codable, Equatable {
     defer { session.finishTasksAndInvalidate() }
     let (data, response) = try await session.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode ?? 500 < 300 else {
-      throw KioskError(status: 502, message: "Planning Center could not complete sign-in. Try again.")
+      throw KioskError(status: 502, message: kioskText("Planning Center could not complete sign-in. Try again."))
     }
     return (try? JSONSerialization.jsonObject(with: data) as? JSON) ?? [:]
   }
@@ -166,7 +166,7 @@ private final class LoopbackListener: @unchecked Sendable {
       }
     }
     queue.asyncAfter(deadline: .now() + 600) { [weak self] in
-      self?.finish(.failure(KioskError(status: 0, message: "Sign-in timed out. Try again.")))
+      self?.finish(.failure(KioskError(status: 0, message: kioskText("Sign-in timed out. Try again."))))
     }
   }
 
@@ -174,7 +174,7 @@ private final class LoopbackListener: @unchecked Sendable {
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 3001)
     parameters.allowLocalEndpointReuse = true
-    let busy = KioskError(status: 409, message: "Another sign-in is open on this Mac. Close it and try again.")
+    let busy = KioskError(status: 409, message: kioskText("Another sign-in is open on this Mac. Close it and try again."))
     guard let listener = try? NWListener(using: parameters) else { throw busy }
     listener.newConnectionHandler = { [weak self] in self?.accept($0) }
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -227,21 +227,31 @@ private final class LoopbackListener: @unchecked Sendable {
       let values = { (name: String) in query?.queryItems?.filter { $0.name == name }.compactMap(\.value) ?? [] }
       let title, text: String
       if result != nil || query?.path != "/api/pco/oauth/callback" || values("state") != [state] {
-        (title, text) = ("This page has expired", "Return to Service Timer and start again.")
+        (title, text) = (kioskText("This page has expired"), kioskText("Return to Service Timer and start again."))
       } else if values("code").count == 1, let code = values("code").first, !code.isEmpty, code.count <= 2048 {
         finish(.success(code))
-        (title, text) = ("You are signed in", "Close this page and return to Service Timer.")
+        (title, text) = (kioskText("You are signed in"), kioskText("Close this page and return to Service Timer."))
       } else {
-        finish(.failure(KioskError(status: 400, message: "Planning Center sign-in was cancelled.")))
-        (title, text) = ("Sign-in cancelled", "Return to Service Timer to try again.")
+        finish(.failure(KioskError(status: 400, message: kioskText("Planning Center sign-in was cancelled."))))
+        (title, text) = (kioskText("Sign-in cancelled"), kioskText("Return to Service Timer to try again."))
       }
-      let page = """
-        <!doctype html><html lang="en"><meta charset="utf-8"><title>Service Timer</title>
-        <style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;display:grid;place-content:center;height:90vh;text-align:center}h1{font-size:28px;margin:0}</style>
-        <h1>\(title)</h1><p>\(text)</p></html>
-        """
+      let page = signInPage(title: title, text: text)
       let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n"
       connection.send(content: Data((head + page).utf8), completion: .contentProcessed { _ in connection.cancel() })
     }
   }
+}
+
+/// Callback copy uses the same language as the app that opened the browser.
+func signInPage(title: String, text: String) -> String {
+  func escaped(_ value: String) -> String {
+    value.replacingOccurrences(of: "&", with: "&amp;")
+      .replacingOccurrences(of: "<", with: "&lt;")
+      .replacingOccurrences(of: ">", with: "&gt;")
+  }
+  return """
+    <!doctype html><html lang="\(KioskStrings.language)"><meta charset="utf-8"><title>\(escaped(title)) · Service Timer</title>
+    <style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;display:grid;place-content:center;height:90vh;text-align:center}h1{font-size:28px;margin:0}</style>
+    <h1>\(escaped(title))</h1><p>\(escaped(text))</p></html>
+    """
 }

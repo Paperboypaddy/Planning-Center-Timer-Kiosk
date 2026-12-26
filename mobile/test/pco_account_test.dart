@@ -146,15 +146,6 @@ void main() {
       expect(browser.url.queryParameters['state'], isNot(first));
     });
 
-    test('its address passes the check that every sign-in goes through', () {
-      return expectLater(
-        account().signIn(
-          PcoSignIn(openSession: (url) async => 'not completed'),
-        ),
-        throwsA(isA<ApiException>().having((e) => e.status, 'status', 400)),
-      );
-    });
-
     test('a token for another sign-in is refused and still revoked', () async {
       changes = {'nonce': 'another nonce'};
       await expectLater(

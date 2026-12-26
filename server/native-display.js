@@ -27,8 +27,9 @@ function nativeDisplays(app, { store, secure: isSecure, trusted, fingerprint, ad
     return { rows: cachedRows, ttl: qrTtl() || 60000 };
   }
   const prune = () => {
-    for (const [code, entry] of pending) if (entry.until <= now()) pending.delete(code);
-    for (const [id, time] of seen) if (time + 10000 <= now()) seen.delete(id);
+    const at = now();
+    for (const [code, entry] of pending) if (entry.until <= at) pending.delete(code);
+    for (const [id, time] of seen) if (time + 10000 <= at) seen.delete(id);
   };
   const secure = next => (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -46,22 +47,26 @@ function nativeDisplays(app, { store, secure: isSecure, trusted, fingerprint, ad
     if (req.headers.origin || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) return res.status(403).json({ error: 'Use the TV app.' });
     const code = typeof req.body?.code === 'string' ? req.body.code.toLowerCase().replace(/\s|-/g, '') : '';
     if (!/^[a-f0-9]{20}$/.test(code)) return res.status(400).json({ error: 'Enter the setup code.' });
-    const entry = pending.get(digest(code));
+    const key = digest(code);
+    const entry = pending.get(key);
     if (!entry) return res.status(401).json({ error: 'Setup code expired or invalid.' });
     if (store.list().length >= maxDisplays) return res.status(409).json({ error: 'Display limit reached.' });
     const token = crypto.randomBytes(32).toString('hex');
     const id = crypto.randomUUID();
     if (!save([...store.list(), { id, name: entry.name, tokenHash: digest(token) }], res, 'Could not save display.')) return;
-    pending.delete(digest(code));
+    pending.delete(key);
     res.json({ id, token, name: entry.name });
   }));
   app.get('/api/tv-display/snapshot', secure((req, res) => {
     const token = /^Bearer ([a-f0-9]{64})$/.exec(req.headers.authorization || '')?.[1];
-    const display = token && store.list().find(d => d.tokenHash === digest(token));
+    // Digest crosses the native bridge. Do it once per poll, irrespective
+    // of how many TVs are enrolled, and always consult the current list.
+    const tokenHash = token && digest(token);
+    const display = tokenHash && store.list().find(d => d.tokenHash === tokenHash);
     if (!display) return res.status(401).json({ error: 'Display enrollment required.' });
     prune();
     seen.set(display.id, now());
-    const { locator, network, symbols, symbolsTtl, ...snapshot } = screen();
+    const { locator, network, symbols, symbolsTtl, ...snapshot } = screen(req.headers['accept-language']);
     res.json({ ...snapshot, pairing: symbols ? { emojis: symbols, ttl: symbolsTtl } : {}, qr: qrRows(locator), display: display.name });
   }));
   return {

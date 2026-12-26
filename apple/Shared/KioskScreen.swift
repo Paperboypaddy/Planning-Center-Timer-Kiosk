@@ -5,9 +5,8 @@ import SwiftUI
 /// sizes match linux/src/ui/screen.rs and the Android TV layout.
 struct KioskScreen: View {
   let snapshot: DisplaySnapshot?
-  /// `ProcessInfo.systemUptime` when the snapshot was taken.
-  let received: TimeInterval
-  var startingMessage = "Starting…"
+  let received: SnapshotTime
+  var startingMessage = kioskText("Starting…")
   var badge = ""
   var showsCode = true
 
@@ -23,7 +22,7 @@ struct KioskScreen: View {
   }
 
   @ViewBuilder private func content(unit u: Double) -> some View {
-    let age = max(0, ProcessInfo.processInfo.systemUptime - received)
+    let age = received.age()
     let view = snapshot?.content ?? DisplaySnapshot.View(screen: "starting", title: startingMessage)
     let timing = view.screen == "timer"
     let remaining = snapshot?.remaining(age: age) ?? 0
@@ -31,6 +30,8 @@ struct KioskScreen: View {
     let danger = over || snapshot?.hold == true
     let warning = timing && remaining <= (snapshot?.warning ?? 60) * 1000
     let clock = timing ? countdown(remaining) : "--:--"
+    let freshRows = (snapshot?.qr?.ttl ?? 0) > age * 1000
+    let showCode = showsCode && (snapshot?.locator != nil || freshRows)
 
     VStack(spacing: 1.7 * u) {
       Text([badge, view.eyebrow].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -38,14 +39,16 @@ struct KioskScreen: View {
       Text(view.title).font(.system(size: 6 * u, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.6)
         .accessibilityAddTraits(.isHeader)
       Group {
-        if view.qr == "large" {
+        if showCode, view.qr == "large" {
           code.aspectRatio(1, contentMode: .fit).frame(maxWidth: 44 * u, maxHeight: 44 * u)
         } else if timing || view.screen == "ready" {
           Text(clock)
             .font(.system(size: (clock.count > 6 ? 21 : 26) * u, weight: .heavy).monospacedDigit())
             .lineLimit(1).minimumScaleFactor(0.4)
-            .foregroundStyle(!timing ? KioskColors.stroke : danger ? KioskColors.danger : warning ? KioskColors.warning : KioskColors.accent)
-            .accessibilityLabel(timing ? "Countdown \(clock)" : "No countdown")
+            .foregroundStyle(!timing ? KioskColors.muted : danger ? KioskColors.danger : warning ? KioskColors.warning : KioskColors.accent)
+            .accessibilityLabel(timing ? (over ? kioskText("Overtime") : kioskText("Countdown")) : kioskText("No countdown"))
+            .accessibilityValue(timing ? spokenDuration(remaining) : "")
+            .accessibilityAddTraits(.updatesFrequently)
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       line(over && !view.overtime.isEmpty ? view.overtime : view.message, 3.3 * u, .semibold, danger ? KioskColors.danger : KioskColors.muted, 2)
@@ -53,14 +56,15 @@ struct KioskScreen: View {
       line(view.next, 3.2 * u, .medium, KioskColors.text, 1)
       HStack(spacing: 2.4 * u) {
         if let symbols = pairing(age: age) {
-          Text("Match on phone").font(.system(size: 3 * u))
-          Text(symbols).font(.system(size: 5 * u)).accessibilityLabel("Pairing symbols \(symbols)")
+          Text(kioskText("Match on phone")).font(.system(size: 3 * u))
+          Text(symbols).font(.system(size: 5 * u)).accessibilityLabel(kioskText("Pairing symbols %@", symbols))
         }
-        if showsCode, view.qr == "small" || snapshot?.qr.map({ $0.ttl > age * 1000 }) == true && view.qr != "large" {
+        // Older external kiosks send rows without a QR size.
+        if showCode, view.qr != "large", view.qr == "small" || freshRows {
           code.frame(width: 14 * u, height: 14 * u)
         }
         // No width limit here: it would push the code away from the centre.
-        let status = snapshot != nil && age > 2.5 ? "Reconnecting · \(Int(age))s ago" : view.detail
+        let status = snapshot != nil && age > 2.5 ? kioskText("Reconnecting · %@s ago", String(Int(age))) : view.detail
         if !status.isEmpty { Text(status).font(.system(size: 2.3 * u, weight: .medium)).foregroundStyle(KioskColors.muted).lineLimit(1) }
       }.frame(minHeight: 5 * u)
     }
@@ -119,7 +123,7 @@ struct QRCode: View {
         Image(decorative: image, scale: 1).resizable().interpolation(.none).padding(side * 0.07)
           .frame(width: side, height: side)
           .background(.white, in: RoundedRectangle(cornerRadius: side * 0.04))
-          .accessibilityElement().accessibilityLabel("Code to scan in Service Timer")
+          .accessibilityElement().accessibilityLabel(kioskText("Code to scan in Service Timer"))
       }
     }
   }

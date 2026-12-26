@@ -19,7 +19,8 @@ function start() {
   // tv-host/build.js leaves this out of every other platform's bundle.
   const linux = process.env.TV_HOST_LINUX ? require('./linux').createLinux(bridge) : null;
   let demoConfig;
-  const host = createHost({ demo, desktop, linux, configPath: demo ? null : 'host',
+  const host = createHost({ demo, desktop, linux, elapsedMs: bridge.elapsedMs,
+    cueHttp: bridge.cueOutput(globalThis.TVNative), configPath: demo ? null : 'host',
     store: demo ? { load: () => demoConfig, save: config => { demoConfig = config; } } :
       { load: () => linux ? linux.normalize(read('host.config')) : read('host.config'), save: config => save('host.config', config) },
     credentials: demo ? { load: async () => null, save: async () => { throw new Error('Demo has no credentials'); }, clear: async () => {} } :
@@ -37,6 +38,7 @@ function start() {
   if (desktop) globalThis.serviceTimerDispatchLocal = async raw => JSON.stringify(await host.dispatchLocal(JSON.parse(raw)));
   globalThis.serviceTimerDisplay = raw => JSON.stringify(host.display(JSON.parse(raw)));
   globalThis.serviceTimerRefresh = async () => { await host.refresh(); return true; };
+  if (host.cueTick || linux) globalThis.serviceTimerCueTick = () => { host.cueTick?.(); return true; };
   if (linux) {
     globalThis.serviceTimerTick = async () => { await host.tick(); return true; };
     globalThis.serviceTimerNetwork = async () => { await host.watch(); return true; };

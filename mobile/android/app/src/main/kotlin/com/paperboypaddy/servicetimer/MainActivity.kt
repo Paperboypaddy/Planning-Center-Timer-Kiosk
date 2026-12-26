@@ -56,7 +56,11 @@ class MainActivity : FlutterFragmentActivity() {
                 when (call.method) {
                     "loadPreferences" -> result.success(settings.getString("preferences", null))
                     "savePreferences" -> {
+                        val previousLocale = operatorLocale()
                         check(settings.edit().putString("preferences", call.arguments as String).commit())
+                        if (previousLocale != operatorLocale()) {
+                            runCatching { production?.refreshLanguage() }
+                        }
                         result.success(null)
                     }
                     "writeWidget" -> {
@@ -65,7 +69,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     else -> result.notImplemented()
                 }
-            } catch (error: Exception) { result.error("operator", "Could not update device preferences", null) }
+            } catch (error: Exception) { result.error("operator", operatorContext().getString(R.string.settings_failed), null) }
         }
         MethodChannel(messenger, "servicetimer/device").setMethodCallHandler { call, result ->
             try {
@@ -81,7 +85,7 @@ class MainActivity : FlutterFragmentActivity() {
                     "save" -> { save(call.arguments as String); result.success(null) }
                     "loadAccount" -> result.success(preferences.getString("account", null)?.let { decrypt(it, accountAlias) })
                     "saveAccount" -> {
-                        check(preferences.edit().putString("account", encrypt(call.arguments as String, accountAlias)).commit()) { "Secure storage write failed" }
+                        check(preferences.edit().putString("account", encrypt(call.arguments as String, accountAlias)).commit()) { operatorContext().getString(R.string.write_failed) }
                         result.success(null)
                     }
                     "recover" -> { recover(call.arguments as String); result.success(null) }
@@ -96,7 +100,7 @@ class MainActivity : FlutterFragmentActivity() {
     private fun key(keyAlias: String, create: Boolean = true): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(keyAlias, null) as? SecretKey)?.let { return it }
-        check(create) { "Saved encryption key unavailable" }
+        check(create) { operatorContext().getString(R.string.key_unavailable) }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -120,7 +124,7 @@ class MainActivity : FlutterFragmentActivity() {
     private fun save(value: String) {
         val keyAlias = activeAlias()
         val encoded = encrypt(value, keyAlias)
-        check(preferences.edit().putString("data", encoded).putString("keyAlias", keyAlias).commit()) { "Secure storage write failed" }
+        check(preferences.edit().putString("data", encoded).putString("keyAlias", keyAlias).commit()) { operatorContext().getString(R.string.write_failed) }
     }
 
     private fun recover(value: String) {
@@ -133,9 +137,9 @@ class MainActivity : FlutterFragmentActivity() {
             // Keep a ciphertext-only backup and the associated Keystore alias.
             editor.putString("unreadable_backup", previous).putString("unreadable_backup_alias", oldAlias)
         }
-        check(editor.commit()) { "Secure storage recovery failed" }
+        check(editor.commit()) { operatorContext().getString(R.string.recovery_failed) }
         val legacy = getSharedPreferences("session", Context.MODE_PRIVATE)
-        if (legacy.all.isNotEmpty()) check(legacy.edit().clear().commit()) { "Legacy session cleanup failed" }
+        if (legacy.all.isNotEmpty()) check(legacy.edit().clear().commit()) { operatorContext().getString(R.string.cleanup_failed) }
     }
 
     private fun load(): String? {
@@ -159,7 +163,7 @@ class MainActivity : FlutterFragmentActivity() {
         val migrated = records.toString()
         save(migrated)
         // Remove plaintext legacy sessions only after the merged encrypted store was saved.
-        check(legacy.edit().clear().commit()) { "Legacy session cleanup failed" }
+        check(legacy.edit().clear().commit()) { operatorContext().getString(R.string.cleanup_failed) }
         return migrated
     }
 
@@ -173,7 +177,14 @@ class MainActivity : FlutterFragmentActivity() {
             override fun onDiscoveryStarted(type: String) {}
             override fun onDiscoveryStopped(type: String) {}
             override fun onServiceLost(service: NsdServiceInfo) {}
-            override fun onStartDiscoveryFailed(type: String, error: Int) { handler.post { if (stamp == generation) { emitError("Discovery failed ($error)"); stopDiscovery() } } }
+            override fun onStartDiscoveryFailed(type: String, error: Int) {
+                handler.post {
+                    if (stamp == generation) {
+                        emitError(operatorContext().getString(R.string.discovery_failed, error))
+                        stopDiscovery()
+                    }
+                }
+            }
             override fun onStopDiscoveryFailed(type: String, error: Int) {}
             override fun onServiceFound(service: NsdServiceInfo) {
                 handler.post { if (stamp == generation && pending.size < 64 && pending.none { it.serviceName == service.serviceName }) { pending.add(service); resolveNext(stamp) } }

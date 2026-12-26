@@ -5,12 +5,12 @@ enum ControlPage: String, CaseIterable, Identifiable {
   var id: Self { self }
   var title: String {
     switch self {
-    case .timer: "Timer"
-    case .services: "Services"
+    case .timer: kioskText("Timer")
+    case .services: kioskText("Services")
     case .planningCenter: "Planning Center"
-    case .displays: "Phones and displays"
-    case .accounts: "Accounts"
-    case .device: "This Mac"
+    case .displays: kioskText("Phones and displays")
+    case .accounts: kioskText("Accounts")
+    case .device: kioskText("This Mac")
     }
   }
   var symbol: String {
@@ -57,12 +57,18 @@ struct ControlView<Device: View>: View {
           }
         }
       }
-      .navigationTitle(session.needsAdministrator ? "Set up Service Timer" : page.title)
+      .navigationTitle(session.needsAdministrator ? kioskText("Set up Service Timer") : page.title)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .safeAreaInset(edge: .top) {
+      if page == .timer || page == .services, !session.needsAdministrator,
+        let timer = session.timer, let control = timer.control, control.enabled || session.isAdmin {
+        ControllerBar(session: session, control: control, role: timer.role)
+      }
     }
     .safeAreaInset(edge: .bottom) {
       if !session.reachable {
-        Label("Reconnecting to the kiosk…", systemImage: "wifi.exclamationmark")
+        Label(kioskText("Reconnecting to the kiosk…"), systemImage: "wifi.exclamationmark")
           .padding(.horizontal, 16).padding(.vertical, 8).background(.regularMaterial, in: Capsule()).padding(.bottom, 12)
       }
     }
@@ -74,8 +80,42 @@ struct ControlView<Device: View>: View {
 extension View {
   func errorAlert(_ message: Binding<String?>) -> some View {
     alert("Service Timer", isPresented: Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })) {
-      Button("OK") {}
+      Button(kioskText("OK")) {}
     } message: { Text(message.wrappedValue ?? "") }
+  }
+}
+
+private struct ControllerBar: View {
+  let session: KioskSession
+  let control: TimerControl
+  let role: String
+  @State private var releasing: TimerControl?
+
+  var body: some View {
+    HStack {
+      if session.isAdmin {
+        Toggle(kioskText("One controller at a time"), isOn: Binding(
+          get: { control.enabled },
+          set: { session.changeControl($0 ? "enable" : "disable", revision: control.revision) }
+        ))
+      }
+      Spacer()
+      Text(control.status).lineLimit(1).foregroundStyle(.secondary)
+      if let action = control.handoff(role: role) {
+        Button(action == "take" ? kioskText("Take control") : kioskText("Release control")) {
+          if action == "release" && !control.mine { releasing = control }
+          else { session.changeControl(action, revision: control.revision) }
+        }
+      }
+    }
+    .padding(.horizontal).padding(.vertical, 8).background(.bar)
+    .confirmationDialog(kioskText("Release another device?"), isPresented: Binding(
+      get: { releasing != nil }, set: { if !$0 { releasing = nil } }
+    ), presenting: releasing) { previous in
+      Button(kioskText("Release control"), role: .destructive) {
+        session.changeControl("release", revision: previous.revision)
+      }
+    } message: { previous in Text(kioskText("%@. The countdown will continue.", previous.status)) }
   }
 }
 
@@ -84,8 +124,9 @@ extension View {
 struct TimerPage: View {
   let session: KioskSession
   @State private var cue = ""
-  @State private var replacing: Service?
-  @State private var releasing = false
+  @State private var replacing: ServiceSelection?
+  @State private var releasing: TimerState?
+  @State private var showingCues = false
 
   var body: some View {
     if let timer = session.timer, timer.loaded {
@@ -94,19 +135,20 @@ struct TimerPage: View {
         order(timer).frame(minWidth: 240, idealWidth: 300, maxWidth: 420)
       }
       .toolbar { serviceMenu }
+      .sheet(isPresented: $showingCues) { PresenterSheet(session: session) }
       .modifier(ReplaceService(session: session, service: $replacing))
-      .confirmationDialog("Release the emergency hold?", isPresented: $releasing) {
-        Button("Release Hold") { session.command("releaseHold") }
-      } message: { Text("The timer stays paused.") }
+      .confirmationDialog(kioskText("Release the emergency hold?"), isPresented: Binding(get: { releasing != nil }, set: { if !$0 { releasing = nil } }), presenting: releasing) { held in
+        Button(kioskText("Release Hold")) { session.command("releaseHold", confirmed: held) }
+      } message: { _ in Text(kioskText("The timer stays paused.")) }
     } else {
       ContentUnavailableView {
-        Label("No service loaded", systemImage: "timer")
+        Label(kioskText("No service loaded"), systemImage: "timer")
       } description: {
-        Text(session.services.isEmpty ? "Add a service from Planning Center first." : "Choose a saved service to show it on every screen.")
+        Text(session.services.isEmpty ? kioskText("Add a service from Planning Center first.") : kioskText("Choose a saved service to show it on every screen."))
       } actions: {
-        if session.canOperate {
+        if session.canControl, let revision = session.timer?.revision {
           ForEach(session.services.suffix(5)) { service in
-            Button(service.name) { session.attempt { try await session.load(service) } }
+            Button(service.name) { session.attempt { try await session.load(ServiceSelection(service: service, revision: revision)) } }
           }
         }
       }
@@ -114,69 +156,98 @@ struct TimerPage: View {
   }
 
   private var serviceMenu: some View {
-    Menu("Service", systemImage: "calendar") {
-      ForEach(session.services) { service in Button(service.name) { replacing = service } }
-    }.disabled(!session.canOperate || session.timer?.held == true)
+    Menu(kioskText("Service"), systemImage: "calendar") {
+      ForEach(session.services) { service in
+        Button(service.name) {
+          if let timer = session.timer { replacing = ServiceSelection(service: service, revision: timer.revision) }
+        }
+      }
+    }.disabled(!session.canControl || session.timer?.held == true)
   }
 
   @ViewBuilder private func controls(_ timer: TimerState) -> some View {
-    let locked = !session.canOperate || timer.held
+    let locked = !session.canControl || timer.held
     VStack(spacing: 24) {
       TimerFace(timer: timer, size: 88)
       HStack(spacing: 12) {
-        Button("Back", systemImage: "backward.fill") { session.step(-1) }.disabled(locked || timer.index <= 0)
-        Button(timer.running ? "Pause" : "Start", systemImage: timer.running ? "pause.fill" : "play.fill") { session.toggle() }
+        Button(kioskText("Back"), systemImage: "backward.fill") { session.step(-1) }.disabled(locked || timer.index <= 0)
+        Button(timer.running ? kioskText("Pause") : kioskText("Start"), systemImage: timer.running ? "pause.fill" : "play.fill") { session.toggle() }
           .buttonStyle(.borderedProminent).disabled(locked)
-        Button("Next", systemImage: "forward.fill") { session.step(1) }.disabled(locked || timer.index >= timer.items.count - 1)
-      }.controlSize(.extraLarge)
+        Button(kioskText("Next"), systemImage: "forward.fill") { session.step(1) }.disabled(locked || timer.index >= timer.items.count - 1)
+      }.controlSize(.extraLarge).lineLimit(1).minimumScaleFactor(0.8)
       HStack {
-        Button(timer.held ? "Release Hold…" : "Emergency Hold", systemImage: "hand.raised.fill", role: .destructive) {
-          if timer.held { releasing = true } else { session.command("hold") }
-        }.tint(.red).disabled(!session.canOperate)
-        Button("Undo", systemImage: "arrow.uturn.backward") { session.command("undo") }.disabled(!timer.canUndo || !session.canOperate)
+        Button(timer.held ? kioskText("Release Hold…") : kioskText("Emergency Hold"), systemImage: "hand.raised.fill", role: .destructive) {
+          if timer.held { releasing = timer } else { session.command("hold") }
+        }.tint(.red).disabled(!session.canOperate || (timer.held && !session.canControl))
+        Button(kioskText("Undo"), systemImage: "arrow.uturn.backward") { session.command("undo") }.disabled(!timer.canUndo || !session.canControl)
       }
 
       Form {
-        LabeledContent("Adjust this item") {
+        if let cues = timer.automation {
+          HStack {
+            Toggle(kioskText("Automatic cues"), isOn: Binding(get: { cues.enabled }, set: { session.setCues($0, revision: cues.revision) }))
+              .disabled(!session.canOperate || (!cues.enabled && (!cues.configured || !session.canControl)))
+            Button(kioskText("ProPresenter…")) { showingCues = true }
+          }
+          if let next = cues.next { LabeledContent(kioskText("Next cue"), value: next) }
+          if let issue = cues.issue { Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+        }
+        LabeledContent(kioskText("Adjust this item")) {
           HStack {
             Button("−1 min") { session.command("adjust", ["seconds": -60]) }
+              .accessibilityLabel(kioskText("Subtract one minute"))
             Button("+1 min") { session.command("adjust", ["seconds": 60]) }
-            Button("Reset") { session.command("reset") }.disabled(timer.index < 0)
+              .accessibilityLabel(kioskText("Add one minute"))
+            Button(kioskText("Reset")) { session.command("reset") }.disabled(timer.index < 0)
           }
         }.disabled(locked || timer.anchored)
-        LabeledContent("Stage cue") {
+        LabeledContent(kioskText("Stage cue")) {
           HStack {
-            TextField("Stage cue", text: $cue, prompt: Text("Message for the screens")).labelsHidden().onSubmit(sendCue)
-            Button("Send", action: sendCue).disabled(cue.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Clear") { session.command("clearCue") }.disabled(timer.cue == nil)
+            TextField(kioskText("Stage cue"), text: $cue, prompt: Text(kioskText("Message for the screens"))).labelsHidden().onSubmit(sendCue)
+            Button(kioskText("Send"), action: sendCue).disabled(cue.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button(kioskText("Clear")) { session.command("clearCue") }.disabled(timer.cue == nil)
           }
-        }.disabled(!session.canOperate)
-        Picker("Countdown", selection: mode(timer)) {
-          Text("Full item length").tag("full")
+        }.disabled(!session.canControl)
+        Picker(kioskText("Countdown"), selection: mode(timer)) {
+          Text(kioskText("Full item length")).tag("full")
           if timer.canSchedule {
             ForEach(timer.times) { time in
-              let when = time.start.formatted(.dateTime.weekday().hour().minute())
-              Text("End items on time · \(when)").tag("end|" + time.id)
-              Text("Follow the clock · \(when)").tag("follow|" + time.id)
+              let when = time.label()
+              Text(kioskText("End items on time · %@", when)).tag("end|" + time.id)
+              Text(kioskText("Follow the clock · %@", when)).tag("follow|" + time.id)
             }
           }
         }.disabled(locked)
-        Picker("Warning color", selection: Binding(get: { timer.warning }, set: { session.command("settings", ["seconds": $0, "showNext": timer.showNext]) })) {
+        Picker(kioskText("Warning color"), selection: Binding(get: { timer.warning }, set: { session.command("settings", ["seconds": $0, "showNext": timer.showNext]) })) {
           ForEach(Array(Set([0, 30, 60, 120, 300, timer.warning])).sorted(), id: \.self) { seconds in
-            Text(seconds == 0 ? "Off" : seconds < 60 ? "\(seconds) seconds left" : "\(countdown(Double(seconds) * 1000)) left").tag(seconds)
+            Text(warningLabel(seconds)).tag(seconds)
           }
-        }.disabled(!session.canOperate)
-        Toggle("Show the next item", isOn: Binding(get: { timer.showNext }, set: { session.command("settings", ["seconds": timer.warning, "showNext": $0]) }))
-          .disabled(!session.canOperate)
+        }.disabled(!session.canControl)
+        Toggle(kioskText("Show the next item"), isOn: Binding(get: { timer.showNext }, set: { session.command("settings", ["seconds": timer.warning, "showNext": $0]) }))
+          .disabled(!session.canControl)
         if let variance = timer.variance, let finish = timer.finish {
-          LabeledContent("Finishes about", value: Date(timeIntervalSince1970: finish / 1000).formatted(date: .omitted, time: .shortened)
-            + " · \(countdown(abs(variance))) \(variance > 0 ? "behind" : "ahead")")
+          let time = Date(timeIntervalSince1970: finish / 1000).formatted(date: .omitted, time: .shortened)
+          let difference = countdown(abs(variance))
+          let detail = variance > 0 ? kioskText("%@ behind", difference) : kioskText("%@ ahead", difference)
+          LabeledContent(kioskText("Finishes about"), value: time + " · " + detail)
         }
-        if let last = timer.lastAction { LabeledContent("Last change", value: last) }
+        if let last = timer.lastAction { LabeledContent(kioskText("Last change"), value: last) }
       }.formStyle(.grouped).scrollDisabled(true).padding(.horizontal, -20)
     }.frame(maxWidth: 620).frame(maxWidth: .infinity)
   }
-  private func sendCue() { session.command("cue", ["text": cue]); cue = "" }
+  private func warningLabel(_ seconds: Int) -> String {
+    switch seconds {
+    case 0: kioskText("Off")
+    case 1: kioskText("1 second left")
+    case 2..<60: kioskText("%@ seconds left", String(seconds))
+    default: kioskText("%@ left", countdown(Double(seconds) * 1000))
+    }
+  }
+
+  private func sendCue() {
+    let sent = cue
+    session.command("cue", ["text": sent]) { if cue == sent { cue = "" } }
+  }
 
   private func mode(_ timer: TimerState) -> Binding<String> {
     Binding {
@@ -205,7 +276,7 @@ struct TimerPage: View {
           }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!session.canOperate || timer.held)
+        .disabled(!session.canControl || timer.held)
         .listRowBackground(item.id == timer.index ? RoundedRectangle(cornerRadius: 6).fill(.tint.opacity(0.18)).padding(.horizontal, 6) : nil)
         .accessibilityAddTraits(item.id == timer.index ? .isSelected : [])
       }
@@ -237,11 +308,11 @@ struct TimerFace: View {
 
 private struct ReplaceService: ViewModifier {
   let session: KioskSession
-  @Binding var service: Service?
+  @Binding var service: ServiceSelection?
   func body(content: Content) -> some View {
-    content.confirmationDialog("Replace the current timer?", isPresented: Binding(get: { service != nil }, set: { if !$0 { service = nil } }), presenting: service) { service in
-      Button("Load \(service.name)") { session.attempt { try await session.load(service) } }
-    } message: { _ in Text("The service loads fresh from Planning Center.") }
+    content.confirmationDialog(kioskText("Replace the current timer?"), isPresented: Binding(get: { service != nil }, set: { if !$0 { service = nil } }), presenting: service) { service in
+      Button(kioskText("Load %@", service.service.name)) { session.attempt { try await session.load(service) } }
+    } message: { _ in Text(kioskText("The service loads fresh from Planning Center.")) }
   }
 }
 
@@ -250,82 +321,111 @@ private struct ReplaceService: ViewModifier {
 struct ServicesPage: View {
   let session: KioskSession
   @State private var adding = false
-  @State private var removing: Service?
-  @State private var replacing: Service?
+  @State private var removing: ServiceSelection?
+  @State private var replacing: ServiceSelection?
 
   var body: some View {
     List {
       ForEach(session.services) { service in
         LabeledContent {
-          Button("Load") {
-            if session.timer?.loaded == true { replacing = service } else { session.attempt { try await session.load(service) } }
-          }.disabled(!session.canOperate || session.timer?.held == true)
-          if session.isAdmin { Button("Remove", systemImage: "trash", role: .destructive) { removing = service }.labelStyle(.iconOnly) }
+          Button(kioskText("Load")) {
+            guard let timer = session.timer else { return }
+            let selection = ServiceSelection(service: service, revision: timer.revision)
+            if timer.loaded { replacing = selection } else { session.attempt { try await session.load(selection) } }
+          }.disabled(!session.canControl || session.timer?.held == true)
+          if session.isAdmin, let timer = session.timer {
+            Button(kioskText("Remove"), systemImage: "trash", role: .destructive) {
+              removing = ServiceSelection(service: service, revision: timer.revision)
+            }.labelStyle(.iconOnly)
+              .disabled(timer.serviceID == service.id && !session.canControl)
+          }
         } label: {
           Text(service.name)
-          if session.timer?.serviceID == service.id && session.timer?.loaded == true { Text("On the screens now") }
+          if session.timer?.serviceID == service.id && session.timer?.loaded == true { Text(kioskText("On the screens now")) }
         }.padding(.vertical, 4)
       }
     }
     .overlay {
       if session.services.isEmpty {
-        ContentUnavailableView("No services yet", systemImage: "calendar", description: Text("Add an upcoming plan from Planning Center."))
+        ContentUnavailableView(kioskText("No services yet"), systemImage: "calendar", description: Text(kioskText("Add an upcoming plan from Planning Center.")))
       }
     }
     .toolbar {
-      Button("Clear Screens", systemImage: "xmark.rectangle") { session.attempt { try await session.clear() } }
-        .disabled(session.timer?.loaded != true || session.timer?.held == true || !session.canOperate)
-      Button("Add from Planning Center", systemImage: "plus") { adding = true }.disabled(session.planningCenter?.connected != true)
+      Button(kioskText("Clear Screens"), systemImage: "xmark.rectangle") {
+        if let revision = session.timer?.revision { session.attempt { try await session.clear(revision: revision) } }
+      }
+        .disabled(session.timer?.loaded != true || session.timer?.held == true || !session.canControl)
+      Button(kioskText("Add from Planning Center"), systemImage: "plus") { adding = true }.disabled(!session.canControl || session.planningCenter?.connected != true)
     }
     .sheet(isPresented: $adding) { PlanPicker(session: session).frame(width: 460, height: 480) }
     .modifier(ReplaceService(session: session, service: $replacing))
-    .confirmationDialog("Remove this service?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { service in
-      Button("Remove", role: .destructive) {
-        session.attempt { try await session.connection.post("services/remove", ["id": service.id]); await session.refresh() }
+    .confirmationDialog(kioskText("Remove this service?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { service in
+      Button(kioskText("Remove"), role: .destructive) {
+        session.attempt { try await session.remove(service) }
       }
-    } message: { Text("\($0.name) stays in Planning Center.") }
+    } message: { Text(kioskText("%@ stays in Planning Center.", $0.service.name)) }
   }
 }
 
 /// Choosing a plan saves it and puts it on every screen.
 struct PlanPicker: View {
+  private struct Choice {
+    let plan: Plan
+    let revision: String
+  }
   let session: KioskSession
   @Environment(\.dismiss) private var dismiss
   @State private var plans: [Plan]?
+  @State private var replacing: Choice?
+  @State private var loading: Task<Void, Never>?
   @State private var busy = false
   @State private var message = ""
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("Choose a service").font(.title2.bold()).padding([.horizontal, .top], 20).padding(.bottom, 8)
+      Text(kioskText("Choose a service")).font(.title2.bold()).padding([.horizontal, .top], 20).padding(.bottom, 8)
       List(plans ?? []) { plan in
-        Button { choose(plan) } label: {
+        Button {
+          guard let timer = session.timer else { return }
+          let choice = Choice(plan: plan, revision: timer.revision)
+          if timer.loaded { replacing = choice } else { choose(choice) }
+        } label: {
           LabeledContent {
             Text(plan.date)
           } label: {
             Text(plan.type)
-            Text([plan.title, plan.saved ? "Saved" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+            Text([plan.title, plan.saved ? kioskText("Saved") : ""].filter { !$0.isEmpty }.joined(separator: " · "))
           }.padding(.vertical, 4).contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(busy)
+        }.buttonStyle(.plain).disabled(busy || !session.canControl || session.timer?.held == true)
       }
       .overlay {
-        if let plans { if plans.isEmpty { ContentUnavailableView("No upcoming plans", systemImage: "calendar") } } else if message.isEmpty { ProgressView() }
+        if let plans { if plans.isEmpty { ContentUnavailableView(kioskText("No upcoming plans"), systemImage: "calendar") } } else if message.isEmpty { ProgressView() }
       }
       HStack {
         Text(message).foregroundStyle(.red)
         Spacer()
-        Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+        Button(kioskText("Cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
       }.padding(16)
     }
+    .interactiveDismissDisabled(busy)
+    .onDisappear { loading?.cancel() }
+    .confirmationDialog(kioskText("Replace the current timer?"), isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }), presenting: replacing) { choice in
+      Button(kioskText("Load %@", choice.plan.type + " · " + choice.plan.date)) { choose(choice) }
+    } message: { _ in Text(kioskText("The service loads fresh from Planning Center.")) }
     .task {
       do { plans = try await session.plans() } catch { message = error.localizedDescription }
     }
   }
-  private func choose(_ plan: Plan) {
+  private func choose(_ choice: Choice) {
+    guard !busy else { return }
     busy = true
-    Task {
-      defer { busy = false }
-      do { try await session.use(plan); dismiss() } catch { message = error.localizedDescription }
+    loading = Task {
+      defer { busy = false; loading = nil }
+      do {
+        try await session.use(choice.plan, revision: choice.revision)
+        if !Task.isCancelled { dismiss() }
+      } catch is CancellationError {
+      } catch { message = error.localizedDescription }
     }
   }
 }
@@ -339,32 +439,32 @@ struct PlanningCenterPage: View {
     Form {
       if let status = session.planningCenter, status.connected {
         LabeledContent {
-          Button("Disconnect…") { disconnecting = true }
+          Button(kioskText("Disconnect…")) { disconnecting = true }
         } label: {
           Text(status.organization ?? "Planning Center")
-          Text("Connected. The kiosk renews this sign-in by itself.")
+          Text(kioskText("Connected. The kiosk renews this sign-in by itself."))
         }
       } else {
         Section {
           LabeledContent {
             PlanningCenterButton(session: session)
           } label: {
-            Text("On this Mac")
-            Text("Opens Planning Center in your browser. The kiosk never sees your password.")
+            Text(kioskText("On this Mac"))
+            Text(kioskText("Opens Planning Center in your browser. The kiosk never sees your password."))
           }
           LabeledContent {
-            Button("Show Code on Screens") { session.attempt { try await session.connection.post("pairing/showqr") } }
+            Button(kioskText("Show Code on Screens")) { session.attempt { try await session.connection.post("pairing/showqr") } }
           } label: {
-            Text("On your phone")
-            Text("Open Service Timer on your phone and scan the code on the kiosk screen.")
+            Text(kioskText("On your phone"))
+            Text(kioskText("Open Service Timer on your phone and scan the code on the kiosk screen."))
           }
         }
       }
     }
     .formStyle(.grouped)
-    .confirmationDialog("Disconnect Planning Center?", isPresented: $disconnecting) {
-      Button("Disconnect", role: .destructive) { session.attempt { try await session.disconnectPlanningCenter() } }
-    } message: { Text("Saved services stay, but no new plans load until someone signs in again.") }
+    .confirmationDialog(kioskText("Disconnect Planning Center?"), isPresented: $disconnecting) {
+      Button(kioskText("Disconnect"), role: .destructive) { session.attempt { try await session.disconnectPlanningCenter() } }
+    } message: { Text(kioskText("Saved services stay, but no new plans load until someone signs in again.")) }
   }
 }
 
@@ -374,11 +474,11 @@ struct PlanningCenterButton: View {
     if session.signingIn {
       HStack {
         ProgressView().controlSize(.small)
-        Text("Finish in your browser")
-        Button("Cancel") { session.cancelSignIn() }
+        Text(kioskText("Finish in your browser"))
+        Button(kioskText("Cancel")) { session.cancelSignIn() }
       }
     } else {
-      Button("Sign In with Planning Center") { session.attempt { try await session.connectPlanningCenter() } }.buttonStyle(.borderedProminent)
+      Button(kioskText("Sign In with Planning Center")) { session.attempt { try await session.connectPlanningCenter() } }.buttonStyle(.borderedProminent)
     }
   }
 }
@@ -398,22 +498,22 @@ struct SetupView: View {
   var body: some View {
     if session.needsAdministrator || session.planningCenter == nil {
       VStack(alignment: .leading, spacing: 14) {
-        Text("Create the administrator").font(.title2.bold())
-        Text("This account controls the kiosk from phones and other computers. It is separate from Planning Center.").foregroundStyle(.secondary)
-        TextField("Username", text: $username).textContentType(.username)
-        SecureField("Password (at least 8 characters)", text: $password).textContentType(.newPassword)
-        SecureField("Confirm password", text: $confirm).textContentType(.newPassword).onSubmit(create)
+        Text(kioskText("Create the administrator")).font(.title2.bold())
+        Text(kioskText("This account controls the kiosk from phones and other computers. It is separate from Planning Center.")).foregroundStyle(.secondary)
+        TextField(kioskText("Username"), text: $username).textContentType(.username)
+        SecureField(kioskText("Password (at least 8 characters)"), text: $password).textContentType(.newPassword)
+        SecureField(kioskText("Confirm password"), text: $confirm).textContentType(.newPassword).onSubmit(create)
         if !message.isEmpty { Text(message).foregroundStyle(.red) }
-        Button("Continue", action: create).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        Button(kioskText("Continue"), action: create).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
           .disabled(busy || username.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty)
       }.textFieldStyle(.roundedBorder).controlSize(.large)
     } else if session.planningCenter?.connected != true {
       VStack(alignment: .leading, spacing: 14) {
-        Text("Connect Planning Center").font(.title2.bold())
-        Text("Sign in with your own Planning Center account in your browser. The kiosk only reads services.").foregroundStyle(.secondary)
+        Text(kioskText("Connect Planning Center")).font(.title2.bold())
+        Text(kioskText("Sign in with your own Planning Center account in your browser. The kiosk only reads services.")).foregroundStyle(.secondary)
         HStack {
           PlanningCenterButton(session: session)
-          Button("Not Now", action: finished)
+          Button(kioskText("Not Now"), action: finished)
         }
       }.controlSize(.large)
     } else {
@@ -422,7 +522,7 @@ struct SetupView: View {
   }
   private func create() {
     guard !busy else { return }
-    guard password == confirm else { message = "The passwords do not match."; return }
+    guard password == confirm else { message = kioskText("The passwords do not match."); return }
     busy = true
     Task {
       defer { busy = false }
@@ -448,41 +548,41 @@ struct DisplaysPage: View {
 
   var body: some View {
     Form {
-      Section("Phones") {
+      Section(kioskText("Phones")) {
         LabeledContent {
-          Button("Show Code on Screens") { session.attempt { try await session.connection.post("pairing/showqr") } }
+          Button(kioskText("Show Code on Screens")) { session.attempt { try await session.connection.post("pairing/showqr") } }
         } label: {
-          Text("Pair a phone")
-          Text("Scan the code in the Service Timer app. It shows for one minute.")
+          Text(kioskText("Pair a phone"))
+          Text(kioskText("Scan the code in the Service Timer app. It shows for one minute."))
         }
       }
       Section {
         ForEach(displays) { display in
           LabeledContent {
-            Button("Remove") { session.attempt { try await session.connection.post("displays/revoke", ["id": display.id]); await refresh() } }
+            Button(kioskText("Remove")) { session.attempt { try await session.connection.post("displays/revoke", ["id": display.id]); await refresh() } }
           } label: {
             Text(display.name)
-            Text(display.connected ? "Online" : "Offline")
+            Text(display.connected ? kioskText("Online") : kioskText("Offline"))
           }
         }
         if let enrollment {
           VStack(alignment: .leading, spacing: 6) {
-            Text("On the TV open Settings, choose Connect external kiosk and enter:")
+            Text(kioskText("On the TV open Settings, choose Connect external kiosk and enter:"))
             Grid(alignment: .leadingFirstTextBaseline, verticalSpacing: 6) {
-              GridRow { Text("Address").foregroundStyle(.secondary); Text(enrollment.address) }
-              GridRow { Text("Fingerprint").foregroundStyle(.secondary); Text(enrollment.fingerprint) }
-              GridRow { Text("Setup code").foregroundStyle(.secondary); Text(enrollment.code) }
+              GridRow { Text(kioskText("Address")).foregroundStyle(.secondary); Text(enrollment.address) }
+              GridRow { Text(kioskText("Fingerprint")).foregroundStyle(.secondary); Text(enrollment.fingerprint) }
+              GridRow { Text(kioskText("Setup code")).foregroundStyle(.secondary); Text(enrollment.code) }
             }.monospaced().textSelection(.enabled)
           }
         }
-        LabeledContent("Follow this kiosk from another TV") { Button("Add…") { name = ""; naming = true } }
-      } header: { Text("TV displays") }
+        LabeledContent(kioskText("Follow this kiosk from another TV")) { Button(kioskText("Add…")) { name = ""; naming = true } }
+      } header: { Text(kioskText("TV displays")) }
     }
     .formStyle(.grouped)
-    .alert("Add a TV display", isPresented: $naming) {
-      TextField("Main auditorium", text: $name)
-      Button("Create Code", action: enroll)
-      Button("Cancel", role: .cancel) {}
+    .alert(kioskText("Add a TV display"), isPresented: $naming) {
+      TextField(kioskText("Main auditorium"), text: $name)
+      Button(kioskText("Create Code"), action: enroll)
+      Button(kioskText("Cancel"), role: .cancel) {}
     }
     .task { while !Task.isCancelled { await refresh(); try? await Task.sleep(for: .seconds(5)) } }
   }
@@ -493,7 +593,7 @@ struct DisplaysPage: View {
   private func enroll() {
     session.attempt {
       let result = try await session.connection.post("displays/enroll", ["name": name])
-      enrollment = (result["address"] as? String ?? "Connect the kiosk to the network", result["fingerprint"] as? String ?? "", result["code"] as? String ?? "")
+      enrollment = (result["address"] as? String ?? kioskText("Connect the kiosk to the network"), result["fingerprint"] as? String ?? "", result["code"] as? String ?? "")
       try await Task.sleep(for: .milliseconds(result["ttl"] as? Int ?? 300_000))
       enrollment = nil
     }
@@ -505,8 +605,8 @@ struct DisplaysPage: View {
 struct AccountsPage: View {
   struct Account: Identifiable, Hashable { var username, role: String; let primary: Bool; var id: String { username } }
   struct Person: Identifiable { let id, name, role: String; let isSelf: Bool }
-  static let roles = [("admin", "Administrator"), ("operator", "Operator"), ("viewer", "Viewer")]
-  static let access = roles + [("none", "No access")]
+  static let roles = [("admin", kioskText("Administrator")), ("operator", kioskText("Operator")), ("viewer", kioskText("Viewer"))]
+  static let access = roles + [("none", kioskText("No access"))]
   let session: KioskSession
   /// Nil while the kiosk belongs to no church, and on kiosks before this existed.
   @State private var people: [Person]?
@@ -521,19 +621,20 @@ struct AccountsPage: View {
         ForEach(accounts) { account in
           LabeledContent {
             if !account.primary {
-              Button("Edit…") { editing = account }
-              Button("Remove") { removing = account }
+              Button(kioskText("Edit…")) { editing = account }
+              Button(kioskText("Remove")) { removing = account }
             }
           } label: {
             Text(account.username)
-            Text((Self.roles.first { $0.0 == account.role }?.1 ?? account.role) + (account.primary ? " · primary" : ""))
+            let role = Self.roles.first { $0.0 == account.role }?.1 ?? account.role
+            Text(account.primary ? kioskText("%@ · primary", role) : role)
           }
         }
-        Button("Add an Account…") { editing = Account(username: "", role: "operator", primary: false) }
-      } footer: { Text("Administrators change settings, operators run the timer, and viewers only watch.") }
+        Button(kioskText("Add an Account…")) { editing = Account(username: "", role: "operator", primary: false) }
+      } footer: { Text(kioskText("Administrators change settings, operators run the timer, and viewers only watch.")) }
       if let people {
         Section {
-          Picker("New people", selection: choice(newPeople) { ["role": $0] }) {
+          Picker(kioskText("New people"), selection: choice(newPeople) { ["role": $0] }) {
             ForEach(Self.access.dropFirst(), id: \.0) { Text($0.1).tag($0.0) }
           }
           ForEach(people) { person in
@@ -541,21 +642,21 @@ struct AccountsPage: View {
               ForEach(Self.access, id: \.0) { Text($0.1).tag($0.0) }
             } label: {
               Text(person.name)
-              if person.isSelf { Text("You") }
+              if person.isSelf { Text(kioskText("You")) }
             }.disabled(person.isSelf)
           }
-        } header: { Text("Planning Center people") } footer: {
-          Text("Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once.")
+        } header: { Text(kioskText("Planning Center people")) } footer: {
+          Text(kioskText("Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once."))
         }
       }
     }
     .formStyle(.grouped)
     .sheet(item: $editing) { AccountEditor(session: session, account: $0) { await refresh() } }
-    .confirmationDialog("Remove this account?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { account in
-      Button("Remove", role: .destructive) {
+    .confirmationDialog(kioskText("Remove this account?"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { account in
+      Button(kioskText("Remove"), role: .destructive) {
         session.attempt { try await session.connection.post("operators/remove", ["username": account.username]); await refresh() }
       }
-    } message: { Text("\($0.username) is signed out everywhere.") }
+    } message: { Text(kioskText("%@ is signed out everywhere.", $0.username)) }
     .task { await refresh() }
   }
   private func refresh() async {
@@ -595,16 +696,16 @@ private struct AccountEditor: View {
   }
   var body: some View {
     Form {
-      if isNew { TextField("Username", text: $account.username) } else { LabeledContent("Username", value: account.username) }
-      Picker("Role", selection: $account.role) { ForEach(AccountsPage.roles, id: \.0) { Text($0.1).tag($0.0) } }
-      SecureField(isNew ? "Password" : "New password", text: $password, prompt: Text(isNew ? "At least 8 characters" : "Leave empty to keep"))
+      if isNew { TextField(kioskText("Username"), text: $account.username) } else { LabeledContent(kioskText("Username"), value: account.username) }
+      Picker(kioskText("Role"), selection: $account.role) { ForEach(AccountsPage.roles, id: \.0) { Text($0.1).tag($0.0) } }
+      SecureField(isNew ? kioskText("Password") : kioskText("New password"), text: $password, prompt: Text(isNew ? kioskText("At least 8 characters") : kioskText("Leave empty to keep")))
         .textContentType(.newPassword)
       if !message.isEmpty { Text(message).foregroundStyle(.red) }
     }
     .formStyle(.grouped).frame(width: 420)
     .toolbar {
-      ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-      ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(account.username.isEmpty || isNew && password.isEmpty) }
+      ToolbarItem(placement: .cancellationAction) { Button(kioskText("Cancel")) { dismiss() } }
+      ToolbarItem(placement: .confirmationAction) { Button(kioskText("Save"), action: save).disabled(account.username.isEmpty || isNew && password.isEmpty) }
     }
   }
   private func save() {

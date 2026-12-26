@@ -3,7 +3,8 @@
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId, PcoError } = require('../server/pco');
+const { fingerprint } = require('../server/timer-history');
+const { listItems, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId, PcoError } = require('../server/pco');
 const { startMockPco } = require('./helpers/mock-pco');
 
 const before = beforeEach || ((fn) => fn);
@@ -137,4 +138,42 @@ test('resolveServiceTypeId finds the service type a plan belongs to', async () =
     delete process.env.KIOSK_PCO_API_BASE;
     await mock.close();
   }
+});
+
+test('short Planning Center pages keep all service items and times', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    const { pathname, searchParams } = new URL(url);
+    const offset = Number(searchParams.get('offset'));
+    const rows = pathname.endsWith('/items')
+      ? [{ title: 'Welcome', length: 60 }, { title: 'Talk', length: 300 }]
+      : [{ time_type: 'rehearsal' }, { time_type: 'service' }];
+    const data = rows.slice(offset, offset + 1).map(attributes => ({ attributes }));
+    const meta = offset === 0 ? { next: { offset: 1 } } : {};
+    return { ok: true, json: async () => ({ data, meta }) };
+  });
+  const items = await listItems('12', '1');
+  assert.deepEqual(items.map(item => item.title), ['Welcome', 'Talk']);
+  const times = await listPlanTimes('12', '1');
+  assert.deepEqual(times.map(time => time.timeType), ['rehearsal', 'service']);
+});
+
+test('a repeated offset fails the import instead of returning duplicate rows', async t => {
+  const page = { data: [{ attributes: {} }], meta: { next: { offset: 0 } } };
+  const request = t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => page }));
+  await assert.rejects(listPlanTimes('12', '1'), PcoError);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('plan changes depend on which service times are excluded, regardless of response order', async t => {
+  const data = [{ id: '1', attributes: { title: 'Welcome', length: 60 } }];
+  const excluded = id => ({ type: 'ItemTime', attributes: { exclude: true },
+    relationships: { item: { data: { id: '1' } }, plan_time: { data: { id } } } });
+  const included = [excluded('am'), excluded('pm')];
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ data, included }) }));
+  const read = async () => fingerprint(await listItems('12', '1'), []);
+  const original = await read();
+  included.reverse();
+  assert.equal(await read(), original);
+  included.pop();
+  assert.notEqual(await read(), original);
 });

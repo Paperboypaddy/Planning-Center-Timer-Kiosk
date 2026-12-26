@@ -63,7 +63,8 @@ public sealed record DisplaySnapshot
             timing ? TimeText.Clock(left) : View.Screen == "ready" ? "--:--" : null,
             Hold || over ? Tone.Danger : timing && left <= Warning * 1000 ? Tone.Warning : Tone.Normal,
             over && View.Overtime != "" ? View.Overtime : View.Message,
-            Symbols is { Length: > 0 } && SymbolsTtl > age ? Symbols : null);
+            Symbols is { Length: > 0 } && SymbolsTtl > age ? Symbols : null,
+            age > 2500 ? Strings.LocalUpdateDelayed((long)(age / 1000)) : View.Detail);
     }
 
     /// <summary>Compares only what an operator changes, not the passing of time.</summary>
@@ -74,4 +75,4 @@ public sealed record DisplaySnapshot
 
 /// <param name="Clock">The countdown, or null on screens without one.</param>
 /// <param name="Symbols">Emoji to compare while a phone or remote is pairing.</param>
-public sealed record DisplayFrame(string? Clock, Tone Tone, string Message, string? Symbols);
+public sealed record DisplayFrame(string? Clock, Tone Tone, string Message, string? Symbols, string Detail);

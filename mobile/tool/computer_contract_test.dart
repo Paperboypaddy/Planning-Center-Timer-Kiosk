@@ -186,7 +186,7 @@ void main() {
         if (next.setupToken != null || c.claiming) {
           await c.connectSetupLocator(next);
         } else {
-          await c.select((await c.verifyPairingLocator(next))!, scanned: true);
+          await c.select((await c.verifyPairingLocator(next))!);
         }
       } else {
         await c.connectSetupLocator(locator);
@@ -202,9 +202,8 @@ void main() {
         expect(device.records.single.address, _building);
       }
       expect(c.supportsPcoSignIn, isTrue);
-      // The scan makes sign-in due, once, on every kind of kiosk.
-      expect(c.takePcoSignIn(), isTrue);
-      expect(c.takePcoSignIn(), isFalse);
+      // The phone never signs in by itself. A tap does.
+      expect(c.pcoConnected, isFalse);
       expect(await c.connectPlanningCenter(), isTrue, reason: c.message);
 
       // Another phone opens the kiosk with only a Planning Center account.

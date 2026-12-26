@@ -12,32 +12,34 @@ public static class LegacyImport
 {
     public static void Run(ProtectedStore store)
     {
-        if (KioskIdentity.Exists(store) || store.Exists("host.config")) return;
+        // Identity is written last. Retry an interrupted upgrade without
+        // replacing settings or a timer that already made it to disk.
+        if (KioskIdentity.Exists(store)) return;
 
-        if (Read(store, "config.json") is { } text)
+        if (!store.Exists("host.config") && Read(store, "config.json") is { } text)
         {
-            if (Json.ParseObject(text) is { } old)
-            {
-                store.Save("host.config", Encoding.UTF8.GetBytes(Convert(old).ToJsonString()));
-                AppLog.Write("Imported the settings of the older kiosk app");
-            }
-            else AppLog.Write("The older config.json is damaged and was not imported");
+            var old = Json.ParseObject(text) ?? throw new InvalidDataException("Restore the older config.json before importing.");
+            store.Save("host.config", Encoding.UTF8.GetBytes(Convert(old).ToJsonString()), overwrite: false);
+            AppLog.Write("Imported the settings of the older kiosk app");
         }
-        if (Read(store, "config.json.timer.json") is { } timer && Json.ParseObject(timer) != null)
+        var timerPath = Path.Combine(store.Folder, HostPlatform.TimerFile);
+        if (!File.Exists(timerPath) && Read(store, "config.json.timer.json") is { } timer && Json.ParseObject(timer) != null)
         {
-            ProtectedStore.WriteAtomically(Path.Combine(store.Folder, HostPlatform.TimerFile), Encoding.UTF8.GetBytes(timer));
+            ProtectedStore.WriteAtomically(timerPath, Encoding.UTF8.GetBytes(timer), overwrite: false);
         }
-        if (Read(store, "kiosk-cert.pem") is { } certificate && Read(store, "kiosk-key.pem") is { } key)
-        {
-            AppLog.Write(KioskIdentity.Import(store, certificate, key)
-                ? "Kept the older kiosk certificate" : "The older kiosk certificate could not be used");
-        }
+        var certificate = Read(store, "kiosk-cert.pem");
+        var key = Read(store, "kiosk-key.pem");
+        if (certificate == null && key == null) return;
+        if (certificate == null || key == null || !KioskIdentity.Import(store, certificate, key))
+            throw new InvalidDataException("The older kiosk certificate and key must be restored together.");
+        AppLog.Write("Kept the older kiosk certificate");
     }
 
     private static string? Read(ProtectedStore store, string name)
     {
-        var file = Path.Combine(store.Folder, name);
-        return File.Exists(file) ? File.ReadAllText(file) : null;
+        // Access and sharing errors must stop the import until a retry.
+        try { return File.ReadAllText(Path.Combine(store.Folder, name)); }
+        catch (FileNotFoundException) { return null; }
     }
 
     internal static JsonObject Convert(JsonObject old)
@@ -46,6 +48,8 @@ public static class LegacyImport
         var username = admin.Text("username");
         var hash = admin.Text("passwordHash");
         var hasAdmin = !string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(hash);
+        if (!hasAdmin && old["admin"] != null && (admin == null || admin["username"] != null || admin["passwordHash"] != null))
+            throw new InvalidDataException("Restore the administrator in the older config.json before importing.");
 
         static JsonArray Copy(IEnumerable<JsonObject> items, params string[] fields) =>
             new(items.Select(item => new JsonObject(fields.Select(field => KeyValuePair.Create(field, item[field]?.DeepClone())))).ToArray<JsonNode?>());

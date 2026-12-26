@@ -8,7 +8,7 @@ class _Nearby extends StatelessWidget {
   Future<void> _open(BuildContext context, app.NearbyKiosk kiosk) async {
     if (await _confirm(
       context,
-      context.korean ? '${kiosk.name}을(를) 설정할까요?' : 'Set up ${kiosk.name}?',
+      context.phrase('Set up {name}?', {'name': kiosk.name}),
       'Continue only if this kiosk is yours and it is next to you.',
       action: 'Continue',
     )) {
@@ -224,6 +224,7 @@ class _Network extends StatelessWidget {
                   ? 'The kiosk uses this password to join. This phone does not keep it.'
                   : 'The setup Wi-Fi of the kiosk closes when it joins. This phone does not keep the password.',
             ),
+            literalTitle: wifi != null,
           );
     if (details != null && context.mounted) {
       await c.joinNetwork(details.$1, details.$2);
@@ -232,7 +233,7 @@ class _Network extends StatelessWidget {
 
   List<Widget> _handover(BuildContext context, String ssid) => [
     _Heading(
-      context.korean ? '이 휴대폰을 $ssid에 연결하세요' : 'Join $ssid on this phone',
+      context.phrase('Join {ssid} on this phone', {'ssid': ssid}),
       detail: context.tr(
         'The kiosk closed its setup Wi-Fi and is joining this network now.',
       ),

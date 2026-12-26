@@ -1,6 +1,7 @@
 plugins { id("com.android.application") }
 
 android {
+    sourceSets.getByName("main").java.srcDir("../shared/src/main/java")
     buildTypes {
         getByName("debug") { isDefault = false }
         getByName("release") { isDefault = true }

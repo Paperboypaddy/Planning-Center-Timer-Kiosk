@@ -4,6 +4,15 @@ import WidgetKit
 private let appGroup = "group.com.paperboypaddy.servicetimer"
 private let snapshotKey = "ServiceTimerWidgetSnapshot"
 
+// Match the phone console: round signed seconds up, then show overtime with a plus.
+func formattedCountdown(_ milliseconds: Int64) -> String {
+    let seconds = milliseconds / 1000 + (milliseconds % 1000 > 0 ? 1 : 0)
+    let value = abs(seconds)
+    let hours = value >= 3600 ? "\(value / 3600):" : ""
+    let clock = String(format: "%02lld:%02lld", value / 60 % 60, value % 60)
+    return (seconds < 0 ? "+" : "") + hours + clock
+}
+
 struct TimerWidgetSnapshot: Codable {
     let service: String
     let title: String
@@ -42,7 +51,7 @@ struct TimerProvider: TimelineProvider {
         var dates = [now]
         if let snapshot, snapshot.running, let deadline = snapshot.deadline {
             let low = deadline.addingTimeInterval(-Double(snapshot.warningSeconds))
-            if low > now { dates.append(low) }
+            if snapshot.warningSeconds > 0, low > now { dates.append(low) }
             if deadline > now { dates.append(deadline) }
             // An estimated countdown is meaningful for the current item only.
             // The next item requires a fresh snapshot from the actual kiosk.
@@ -69,11 +78,6 @@ struct ServiceTimerWidgetView: View {
         if snapshot.warningSeconds > 0 && remaining <= Double(snapshot.warningSeconds) { return Color(red: 1, green: 202/255, blue: 119/255) }
         return snapshot.running ? Color(red: 113/255, green: 225/255, blue: 196/255) : foreground
     }
-    private func formatted(_ seconds: TimeInterval) -> String {
-        let value = Int(abs(seconds).rounded(.up))
-        let sign = seconds < 0 ? "+" : ""
-        return value >= 3600 ? String(format: "%@%d:%02d:%02d", sign, value / 3600, value / 60 % 60, value % 60) : String(format: "%@%02d:%02d", sign, value / 60, value % 60)
-    }
     @ViewBuilder private func countdown(_ snapshot: TimerWidgetSnapshot) -> some View {
         if snapshot.running, let deadline = snapshot.deadline {
             if deadline > entry.date {
@@ -83,9 +87,14 @@ struct ServiceTimerWidgetView: View {
                     Text(deadline, style: .timer)
                 }
             } else {
-                HStack(spacing: 0) { Text("+"); Text(deadline, style: .timer) }
+                HStack(spacing: 0) {
+                    Text("+").accessibilityLabel(localized("Overtime", "시간 초과"))
+                    Text(deadline, style: .timer)
+                }.accessibilityElement(children: .combine)
             }
-        } else { Text(formatted(snapshot.remaining(at: entry.date))) }
+        } else {
+            Text(formattedCountdown(snapshot.remainingMs))
+        }
     }
     private var contents: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -95,7 +104,7 @@ struct ServiceTimerWidgetView: View {
                 Text(snapshot.title).font(.caption.bold()).foregroundStyle(foreground).lineLimit(2)
                 countdown(snapshot).font(.system(size: family == .systemSmall ? 28 : 36, weight: .bold, design: .monospaced))
                     .minimumScaleFactor(0.45).foregroundStyle(timeColor(snapshot)).lineLimit(1)
-                    .accessibilityLabel(localized("Estimated countdown", "예상 카운트다운"))
+                    .accessibilityHint(localized("Estimated countdown", "예상 카운트다운"))
                 if let next = snapshot.next { Text(localized("Next: ", "다음: ") + next).font(.caption2).foregroundStyle(foreground.opacity(0.85)).lineLimit(1) }
                 Spacer(minLength: 0)
                 HStack(spacing: 3) {

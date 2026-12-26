@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../ui/localization.dart';
 import 'api.dart';
 import 'controller.dart';
 import 'models.dart';
@@ -14,7 +15,7 @@ TimerController createDemoController({
   OperatorSettings? settings,
   PlanPreview? plan,
 }) {
-  final api = _DemoApi(plan);
+  final api = _DemoApi(plan, ServiceTimerStrings(settings?.language ?? 'en'));
   return TimerController(
     api,
     _DemoDevice(api.kiosk),
@@ -64,7 +65,7 @@ class _DemoDevice implements DevicePlatform {
 }
 
 class _DemoApi implements KioskApi {
-  _DemoApi(this.plan) {
+  _DemoApi(this.plan, this.strings) {
     if (plan != null) {
       _order = plan!.items
           .map((item) => Map<String, dynamic>.from(item))
@@ -77,24 +78,28 @@ class _DemoApi implements KioskApi {
     }
   }
   final PlanPreview? plan;
+  final ServiceTimerStrings strings;
   Json? _cue, _undo;
   bool _held = false;
-  final kiosk = Kiosk(
-    name: 'Demo auditorium',
+  late final kiosk = Kiosk(
+    name: strings.tr('Demo auditorium'),
     address: Uri.parse('https://demo.invalid'),
     der: Uint8List.fromList([83, 84, 68, 69, 77, 79]),
   );
-  List<Json> _order = [
-    {'title': 'Pre-service countdown', 'seconds': 300, 'pre': true},
-    {'title': 'Welcome & prayer', 'seconds': 120},
-    {'title': 'Opening worship', 'seconds': 480},
-    {'title': 'Announcements', 'seconds': 180},
-    {'title': 'Message', 'seconds': 1500},
-    {'title': 'Closing prayer', 'seconds': 120},
+  late List<Json> _order = [
+    {'title': strings.tr('Pre-service countdown'), 'seconds': 300, 'pre': true},
+    {'title': strings.tr('Welcome & prayer'), 'seconds': 120},
+    {'title': strings.tr('Opening worship'), 'seconds': 480},
+    {'title': strings.tr('Announcements'), 'seconds': 180},
+    {'title': strings.tr('Message'), 'seconds': 1500},
+    {'title': strings.tr('Closing prayer'), 'seconds': 120},
   ];
-  List<Json> _services = [
-    {'id': 'demo-morning', 'name': 'Sunday Worship · Morning service'},
-    {'id': 'demo-rehearsal', 'name': 'Wednesday Rehearsal'},
+  late List<Json> _services = [
+    {
+      'id': 'demo-morning',
+      'name': strings.tr('Sunday Worship · Morning service'),
+    },
+    {'id': 'demo-rehearsal', 'name': strings.tr('Wednesday Rehearsal')},
   ];
   final Stopwatch _clock = Stopwatch()..start();
   late final int _epoch = DateTime.now().millisecondsSinceEpoch;
@@ -104,13 +109,13 @@ class _DemoApi implements KioskApi {
       [
         {
           'id': 'morning',
-          'timeType': 'Morning service',
+          'timeType': strings.tr('Morning service'),
           'startsAt': DateTime.fromMillisecondsSinceEpoch(_now + 600000)
               .toIso8601String(),
         },
         {
           'id': 'evening',
-          'timeType': 'Evening service',
+          'timeType': strings.tr('Evening service'),
           'startsAt': DateTime.fromMillisecondsSinceEpoch(_now + 3600000)
               .toIso8601String(),
         },
@@ -156,7 +161,7 @@ class _DemoApi implements KioskApi {
       'times': _times,
       'starts': _starts,
       if (plan != null) 'capabilities': {'productionSuite': 1},
-      'hold': _held ? {'by': 'Rehearsal', 'at': _now} : null,
+      'hold': _held ? {'by': strings.tr('Rehearsal'), 'at': _now} : null,
       'cue': _cue,
       'canUndo': _undo != null && !_held,
     };
@@ -271,7 +276,7 @@ class _DemoApi implements KioskApi {
         if (text.isEmpty || text.runes.length > 180) {
           throw const ApiException(400, 'Enter a stage cue.');
         }
-        _cue = {'text': text, 'by': 'Rehearsal', 'at': _now};
+        _cue = {'text': text, 'by': strings.tr('Rehearsal'), 'at': _now};
       case 'clearCue':
         _cue = null;
       case 'undo':
@@ -355,7 +360,7 @@ class _DemoApi implements KioskApi {
           'nonce': 'c2VydmljZS10aW1lci1kZW1v',
           'ttl': 30000,
         }, null);
-      case 'pairing/finish':
+      case 'pairing/reveal' || 'pairing/finish':
         return const ApiResult({}, null);
     }
     if (!_authenticated) {
@@ -389,17 +394,17 @@ class _DemoApi implements KioskApi {
             {
               'serviceTypes': [
                 {
-                  'name': 'Sunday Worship',
+                  'name': strings.tr('Sunday Worship'),
                   'plans': [
-                    plan('demo-evening', 'Evening service', 1),
-                    plan('demo-next-week', 'Next Sunday', 7),
+                    plan('demo-evening', strings.tr('Evening service'), 1),
+                    plan('demo-next-week', strings.tr('Next Sunday'), 7),
                   ],
                 },
                 {
-                  'name': 'Youth & Community',
+                  'name': strings.tr('Youth & Community'),
                   'plans': [
-                    plan('demo-youth', 'Youth gathering', 3),
-                    plan('demo-prayer', 'Prayer night', 5),
+                    plan('demo-youth', strings.tr('Youth gathering'), 3),
+                    plan('demo-prayer', strings.tr('Prayer night'), 5),
                   ],
                 },
               ],
@@ -407,11 +412,11 @@ class _DemoApi implements KioskApi {
           ],
         }, null);
       case 'pco/import':
-        const names = {
-          'demo-evening': 'Sunday Worship · Evening service',
-          'demo-next-week': 'Sunday Worship · Next Sunday',
-          'demo-youth': 'Youth gathering',
-          'demo-prayer': 'Prayer night',
+        final names = {
+          'demo-evening': strings.tr('Sunday Worship · Evening service'),
+          'demo-next-week': strings.tr('Sunday Worship · Next Sunday'),
+          'demo-youth': strings.tr('Youth gathering'),
+          'demo-prayer': strings.tr('Prayer night'),
         };
         for (final id in body?['planIds'] as List? ?? []) {
           if (names.containsKey(id) &&

@@ -18,6 +18,26 @@ class PlanPreview {
   bool get loaded => data['loaded'] == true;
 }
 
+/// The kiosk returns the full order, including items excluded at a service
+/// time. Keep unmatched cues in the list until an administrator removes them.
+class CueSettings {
+  CueSettings(Json data)
+    : serviceId = data['serviceId'] as String?,
+      revision = data['revision'] as String,
+      connection = data['connection'] as Json?,
+      cues = List.unmodifiable(jsonList(data['cues'])),
+      items = {
+        for (final item in jsonList(data['items']))
+          if (item['id'] is String)
+            item['id'] as String: item['title']?.toString() ?? '',
+      };
+  final String? serviceId;
+  final String revision;
+  final Json? connection;
+  final List<Json> cues;
+  final Map<String, String> items;
+}
+
 class KioskOverview {
   const KioskOverview(this.id, {this.snapshot, this.syncedAt, this.error});
   final String id;
@@ -226,6 +246,7 @@ Json displaySnapshot(
     'kioskName': kioskName,
     'service': timer.name,
     'title': timer.title,
+    if (timer.hasTitleLabel) 'titleLabel': true,
     'next': timer.nextTitle,
     'running': timer.running,
     'held': timer.held,

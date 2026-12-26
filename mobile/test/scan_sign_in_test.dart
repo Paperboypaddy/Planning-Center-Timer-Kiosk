@@ -170,6 +170,8 @@ class ScanApi implements KioskApi {
       case 'auth/logout':
         signedIn = false;
         return const ApiResult({'ok': true}, null);
+      case 'pairing/reveal':
+        return const ApiResult({'ok': true}, null);
       case 'pairing/start':
         return ApiResult({
           'id': 'pair',
@@ -262,10 +264,14 @@ class Phone {
     await settle();
   }
 
-  Future<void> scan(String code) async {
+  /// [confirm] agrees when the app asks before setting up a kiosk.
+  Future<void> scan(String code, {bool confirm = true}) async {
     await tap('Scan kiosk QR');
     camera.show(code);
     await settle();
+    if (confirm && find.text('Set up this kiosk?').evaluate().isNotEmpty) {
+      await tap('Continue');
+    }
   }
 
   Future<void> submitAccount(String button) async {
@@ -293,15 +299,39 @@ void main() {
     await phone.close();
   });
 
+  const signInButton = 'Sign in to Planning Center';
+
   scenario(
-    'a first-run code leads through the account to sign-in and services',
+    'a setup code shows the address and contacts nothing until agreed',
+    ScanApi(needsSetup: true),
+    paired: false,
+    (phone) async {
+      await phone.scan(phone.api.code(setup: true), confirm: false);
+      expect(find.text('Set up this kiosk?'), findsOneWidget);
+      final address = phone.api.kiosk.address;
+      expect(
+        find.textContaining('${address.host}:${address.port}'),
+        findsOneWidget,
+      );
+      expect(phone.api.paths, isEmpty);
+      await phone.tap('Cancel');
+      expect(phone.controller.page, Page.kiosks);
+      expect(phone.api.paths, isEmpty);
+    },
+  );
+
+  scenario(
+    'a first-run code leads to the account, then sign-in waits for a tap',
     ScanApi(needsSetup: true),
     paired: false,
     (phone) async {
       await phone.scan(phone.api.code(setup: true));
       expect(phone.controller.page, Page.login);
-      expect(phone.signIn.urls, isEmpty);
       await phone.submitAccount('Create account');
+      expect(phone.controller.page, Page.timer);
+      expect(phone.signIn.urls, isEmpty);
+      expect(phone.api.paths, isNot(contains('pco/oauth/start')));
+      await phone.tap(signInButton);
       expect(phone.signIn.urls, ['https://sign-in.invalid']);
       expect(phone.signIn.scopes, [pcoConnectScope]);
       expect(phone.controller.pcoConnected, isTrue);
@@ -310,7 +340,7 @@ void main() {
   );
 
   scenario(
-    'a later code signs in after the five symbols and the account',
+    'a later code never signs in by itself',
     ScanApi(signedIn: false),
     paired: false,
     (phone) async {
@@ -318,42 +348,23 @@ void main() {
       expect(find.text('Match the TV'), findsOneWidget);
       await phone.tap('They match');
       expect(phone.controller.page, Page.login);
-      expect(phone.signIn.urls, isEmpty);
       await phone.submitAccount('Sign in');
-      expect(phone.signIn.urls, hasLength(1));
-      expect(find.text('Import from Planning Center'), findsOneWidget);
+      expect(phone.controller.page, Page.timer);
+      expect(phone.signIn.urls, isEmpty);
     },
   );
 
-  scenario(
-    'a later code for a kiosk with a saved session signs in',
-    ScanApi(),
-    (phone) async {
-      await phone.scan(phone.api.code());
-      expect(phone.signIn.urls, hasLength(1));
-      expect(find.text('Import from Planning Center'), findsOneWidget);
-    },
-  );
-
-  scenario('canceling stops there and offers another try', ScanApi(), (
+  scenario('canceling the sign-in offers another try', ScanApi(), (
     phone,
   ) async {
-    phone.signIn.cancel = true;
     await phone.scan(phone.api.code());
+    expect(phone.signIn.urls, isEmpty);
+    phone.signIn.cancel = true;
+    await phone.tap(signInButton);
     expect(phone.signIn.urls, hasLength(1));
     expect(find.textContaining('sign-in was canceled'), findsOneWidget);
-    // Polling, backgrounding and reopening the kiosk never start it again.
-    await phone.tester.pump(const Duration(seconds: 10));
-    await phone.controller.lifecycle(false);
-    await phone.controller.lifecycle(true);
-    await phone.settle();
-    await phone.controller.findKiosks();
-    await phone.controller.select(phone.api.kiosk);
-    await phone.settle();
-    expect(phone.controller.page, Page.timer);
-    expect(phone.signIn.urls, hasLength(1));
     phone.signIn.cancel = false;
-    await phone.tap('Sign in to Planning Center');
+    await phone.tap(signInButton);
     expect(phone.signIn.urls, hasLength(2));
     expect(find.text('Import from Planning Center'), findsOneWidget);
   });
@@ -382,38 +393,13 @@ void main() {
   });
 
   scenario(
-    'backing out of a scan forgets it before an ordinary sign-in',
-    ScanApi(signedIn: false),
-    (phone) async {
-      await phone.scan(phone.api.code());
-      expect(phone.controller.page, Page.login);
-      await phone.controller.findKiosks();
-      await phone.controller.select(phone.api.kiosk);
-      await phone.settle();
-      await phone.submitAccount('Sign in');
-      expect(phone.controller.page, Page.timer);
-      expect(phone.signIn.urls, isEmpty);
-    },
-  );
-
-  scenario(
-    'disconnecting later does not reuse an earlier scan',
-    ScanApi(connected: true),
-    (phone) async {
-      await phone.scan(phone.api.code());
-      expect(await phone.controller.disconnectPlanningCenter(), isTrue);
-      await phone.settle();
-      expect(phone.signIn.urls, isEmpty);
-    },
-  );
-
-  scenario(
     'a lock during sign-in holds the code until the app is unlocked',
     ScanApi(),
     (phone) async {
       await phone.settings.setBiometricEnabled(true);
       phone.signIn.browser = Completer();
       await phone.scan(phone.api.code());
+      await phone.tap(signInButton);
       expect(phone.signIn.urls, hasLength(1));
       phone.settings.lock();
       phone.signIn.browser!.complete();

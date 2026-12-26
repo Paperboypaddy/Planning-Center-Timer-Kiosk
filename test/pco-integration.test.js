@@ -43,11 +43,13 @@ test('a key from an older release keeps working until Planning Center sign-in', 
   assert.equal((await start(mock, null).local('pco/plans')).status, 400);
 });
 
-test('a key can come from the environment of an older installation', async t => {
-  const mock = await startMockPco({ requiredAuth: 'environment-key' });
-  t.after(() => mock.close());
-  const kiosk = createKiosk({ device: { legacyKey: 'environment-key' }, pcoBase: `http://127.0.0.1:${mock.port}/services/v2` }).boot();
-  assert.equal((await kiosk.local('pco/plans')).status, 200);
+test('the bundled kiosk reads both older key formats from the environment', async t => {
+  for (const legacyKey of ['environment-key', 'app:synthetic', 'app:synthétic']) {
+    const mock = await startMockPco({ requiredAuth: legacyKey });
+    t.after(() => mock.close());
+    const kiosk = createKiosk({ device: { legacyKey }, pcoBase: `http://127.0.0.1:${mock.port}/services/v2` }).boot();
+    assert.equal((await kiosk.local('pco/plans')).status, 200);
+  }
 });
 
 test('Planning Center errors reach the phone with a code', async t => {

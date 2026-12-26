@@ -8,7 +8,8 @@ struct KioskError: LocalizedError {
   let status: Int
   let message: String
   var code: String?
-  var errorDescription: String? { message }
+  var localizedMessage: String?
+  var errorDescription: String? { localizedMessage ?? message }
 }
 
 /// How the control pages reach a kiosk. The kiosk app's own settings window
@@ -23,7 +24,24 @@ extension KioskConnection {
 
 func checked(_ body: JSON, status: Int) throws -> JSON {
   guard status >= 400 else { return body }
-  throw KioskError(status: status, message: body["error"] as? String ?? "The kiosk could not complete this request.", code: body["code"] as? String)
+  // Keep the wire message and code intact. The host supplies localizedError
+  // for display. Some listener errors occur before a request reaches the host.
+  let message = body["error"] as? String ?? kioskText("The kiosk could not complete this request.")
+  var localized = body["localizedError"] as? String
+  if localized?.isEmpty != false {
+    switch message {
+    case "The kiosk is starting. Try again in a moment.": localized = kioskText("The kiosk is starting. Try again in a moment.")
+    case "Invalid host response.": localized = kioskText("Invalid host response.")
+    case "Could not complete the kiosk request.": localized = kioskText("Could not complete the kiosk request.")
+    case "Request too large.": localized = kioskText("Request too large.")
+    case "Invalid request.": localized = kioskText("Invalid request.")
+    case "Invalid request headers.": localized = kioskText("Invalid request headers.")
+    case "Invalid request body.": localized = kioskText("Invalid request body.")
+    case "Invalid JSON.": localized = kioskText("Invalid JSON.")
+    default: localized = nil
+    }
+  }
+  throw KioskError(status: status, message: message, code: body["code"] as? String, localizedMessage: localized)
 }
 
 /// A kiosk on the network, identified by its certificate.
@@ -81,7 +99,7 @@ final class NetworkConnection: KioskConnection {
 
   init(_ kiosk: KioskAddress) throws {
     guard let fingerprint = kiosk.fingerprint, let host = kiosk.url.host, kiosk.url.scheme == "https" else {
-      throw KioskError(status: 0, message: "This kiosk's address is not valid.")
+      throw KioskError(status: 0, message: kioskText("This kiosk's address is not valid."))
     }
     self.kiosk = kiosk
     cookie = kiosk.cookie
@@ -94,24 +112,33 @@ final class NetworkConnection: KioskConnection {
   }
   deinit { session.invalidateAndCancel() }
 
-  func send(_ method: String, _ path: String, _ body: JSON?) async throws -> JSON {
+  func makeRequest(_ method: String, _ path: String, _ body: JSON?) throws -> URLRequest {
     var request = URLRequest(url: kiosk.url.appendingPathComponent("api/" + path), cachePolicy: .reloadIgnoringLocalCacheData)
     request.httpMethod = method
+    request.setValue(KioskStrings.language, forHTTPHeaderField: "Accept-Language")
     // The kiosk may be waiting for Planning Center.
     request.timeoutInterval = method == "POST" || path.hasPrefix("pco/") ? 35 : 6
-    if let cookie, !path.hasPrefix("pairing/start"), !path.hasPrefix("pairing/finish") { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+    // Showing the QR code is a signed-in operator action.
+    if let cookie, !["pairing/start", "pairing/reveal", "pairing/finish"].contains(path) {
+      request.setValue(cookie, forHTTPHeaderField: "Cookie")
+    }
     if let body {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       request.httpBody = try JSONSerialization.data(withJSONObject: body)
     }
+    return request
+  }
+
+  func send(_ method: String, _ path: String, _ body: JSON?) async throws -> JSON {
+    let request = try makeRequest(method, path, body)
     let (data, response): (Data, URLResponse)
     do { (data, response) = try await session.data(for: request) }
     catch let error as URLError where error.code != .cancelled {
-      throw KioskError(status: 0, message: "The kiosk is not answering. Check that both devices are on the same network.")
+      throw KioskError(status: 0, message: kioskText("The kiosk is not answering. Check that both devices are on the same network."))
     }
     guard let response = response as? HTTPURLResponse, !(300..<400).contains(response.statusCode),
       let json = try? JSONSerialization.jsonObject(with: data) as? JSON
-    else { throw KioskError(status: 502, message: "The kiosk sent an unexpected answer.") }
+    else { throw KioskError(status: 502, message: kioskText("The kiosk sent an unexpected answer.")) }
     if let header = response.value(forHTTPHeaderField: "Set-Cookie"), let pair = header.split(separator: ";").first, pair.hasPrefix("kiosk_session=") {
       cookie = pair == "kiosk_session=" ? nil : String(pair)
     }
@@ -134,7 +161,7 @@ func inspect(_ endpoint: NWEndpoint) async throws -> (certificate: Data, address
   let parameters = NWParameters(tls: tls)
   (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
   let connection = NWConnection(to: endpoint, using: parameters)
-  let failure = KioskError(status: 0, message: "The kiosk is not answering. Check that both devices are on the same network.")
+  let failure = KioskError(status: 0, message: kioskText("The kiosk is not answering. Check that both devices are on the same network."))
   return try await withCheckedThrowingContinuation { continuation in
     @Sendable func finish(_ result: Result<(certificate: Data, address: URL), Error>) {
       guard !box.done else { return }

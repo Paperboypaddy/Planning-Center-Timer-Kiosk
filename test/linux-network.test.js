@@ -120,6 +120,64 @@ test('the hotspot opens without Bluetooth and gives way to a slow router', async
   assert.ok(!radio.addresses.some(({ address }) => address === '10.42.0.1'));
 });
 
+test('a dropped hotspot recovers without a saved network, but a brief address change leaves it alone', async () => {
+  const { radio, pass, count, kiosk, code } = start({ config: claimed });
+  await pass(35 * SECOND);
+  const first = kiosk.display().network.hotspot;
+  const original = radio.addresses;
+  radio.addresses = [];
+  await pass(20 * SECOND);
+  radio.addresses = original;
+  await pass(MINUTE);
+  assert.equal(count('hotspot-start'), 1);
+
+  // NetworkManager can drop the shared connection after it successfully
+  // started. With no known networks there will be no periodic reconnect.
+  radio.addresses = [];
+  await pass(25 * SECOND);
+  assert.equal(count('hotspot-start'), 1);
+  await pass(10 * SECOND);
+  assert.equal(count('hotspot-start'), 2);
+  assert.equal(count('wifi-resume'), 0);
+  assert.equal(code().get('address'), 'https://10.42.0.1:8443');
+  assert.deepEqual(kiosk.display().network.hotspot, first);
+});
+
+test('after losing a hotspot the kiosk prefers Bluetooth if it has become available', async () => {
+  const { radio, pass, count, kiosk, code } = start({ config: claimed });
+  await pass(35 * SECOND);
+  radio.addresses = [];
+  radio.bluetooth = true;
+  await pass(40 * SECOND);
+  assert.equal(code().get('bluetooth'), '1');
+  assert.equal(kiosk.display().network.hotspot, null);
+  assert.equal(count('hotspot-start'), 1);
+  radio.addresses = [CABLE];
+  await pass(5 * SECOND);
+  assert.equal(radio.running, false);
+  assert.equal(kiosk.display().network.offline, false);
+});
+
+test('Wi-Fi settings follow a removed and restored adapter while Ethernet stays up', async () => {
+  const { world, pass, count, kiosk } = start({ config: claimed, addresses: [CABLE] });
+  const available = async () => (await kiosk.local('state')).data.wifi.supported;
+  const networks = async () => (await kiosk.local('network')).data.networks.map(network => network.ssid);
+  await kiosk.watch();
+  assert.equal(await available(), true);
+  assert.deepEqual(await networks(), ['Hall', 'Guests']);
+  world.managed = false;
+  await pass(MINUTE);
+  assert.equal(await available(), false);
+  assert.deepEqual(await networks(), []);
+  world.managed = true;
+  await pass(MINUTE);
+  assert.equal(await available(), true);
+  assert.deepEqual(await networks(), ['Hall', 'Guests']);
+  assert.equal(count('wifi-devices'), 3);
+  assert.equal(count('hotspot-start'), 0);
+  assert.equal(kiosk.display().network.offline, false);
+});
+
 test('Bluetooth that stops working leads to the hotspot, and the settings choose', async () => {
   const both = start({ bluetooth: true });
   await both.pass(35 * SECOND);

@@ -25,13 +25,13 @@ internal sealed partial class PairDialog : ContentDialog
     private PairDialog(KioskEndpoint kiosk)
     {
         this.kiosk = kiosk;
-        Title = "Compare five symbols";
-        PrimaryButtonText = "They match";
-        CloseButtonText = "Cancel";
+        Title = Strings.CompareSymbols;
+        PrimaryButtonText = Strings.Match;
+        CloseButtonText = Strings.Cancel;
         DefaultButton = ContentDialogButton.Primary;
         AutomationProperties.SetAutomationId(symbols, "PairSymbols");
         var panel = new StackPanel { Spacing = 16, Width = 400 };
-        panel.Children.Add(new TextBlock { Text = "Look at the kiosk screen. Continue only if it shows the same symbols in the same order.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = Strings.CompareDescription, TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(symbols);
         panel.Children.Add(time);
         panel.Children.Add(error);
@@ -56,8 +56,8 @@ internal sealed partial class PairDialog : ContentDialog
         error.IsOpen = false;
         prompt = null;
         symbols.Text = "";
-        time.Text = "Asking the kiosk…";
-        PrimaryButtonText = "They match";
+        time.Text = Strings.Asking;
+        PrimaryButtonText = Strings.Match;
         try
         {
             prompt = await Pairing.StartAsync(kiosk);
@@ -75,7 +75,7 @@ internal sealed partial class PairDialog : ContentDialog
     private void Fail(string message)
     {
         prompt = null;
-        PrimaryButtonText = "Try again";
+        PrimaryButtonText = Strings.Retry;
         error.Message = message;
         error.IsOpen = true;
     }
@@ -83,10 +83,14 @@ internal sealed partial class PairDialog : ContentDialog
     private void Tick()
     {
         if (prompt == null) return;
-        time.Text = $"{prompt.SecondsLeft} seconds left";
-        if (prompt.SecondsLeft > 0) return;
+        var seconds = prompt.SecondsLeft;
+        if (seconds > 0)
+        {
+            time.Text = seconds == 1 ? Strings.OneSecondLeft : Strings.SecondsLeft(seconds);
+            return;
+        }
         symbols.Text = time.Text = "";
-        Fail("The symbols expired.");
+        Fail(Strings.SymbolsExpired);
     }
 
     private async void OnPrimary(ContentDialog sender, ContentDialogButtonClickEventArgs args)
@@ -115,7 +119,7 @@ internal sealed partial class PairDialog : ContentDialog
             var reason = KioskException.Explain(error);
             args.Cancel = true;
             // The kiosk answers 409 until its own screen has shown the symbols.
-            this.error.Message = reason.Status == 409 ? "The kiosk screen has not shown the symbols yet. Wait a moment and try again." : reason.Message;
+            this.error.Message = reason.Status == 409 ? Strings.SymbolsPending : reason.Message;
             this.error.IsOpen = true;
         }
         finally

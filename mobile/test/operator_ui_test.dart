@@ -37,7 +37,6 @@ void main() {
   late FakeApi api;
   setUp(() {
     platform = _PreferencesPlatform();
-    settings = OperatorSettings(platform: platform);
     device = FakeDevice();
     api = FakeApi();
   });
@@ -49,6 +48,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(390, 844),
   }) async {
+    settings = OperatorSettings(platform: platform);
     controller = TimerController(api, device, operatorSettings: settings);
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -256,6 +256,25 @@ void main() {
     expect(find.textContaining('Prayer night'), findsNothing);
     await press(tester, find.textContaining('Youth gathering'));
     expect(find.text('Youth gathering'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('Spanish preference switches the console, dialogs and demo', (
+    tester,
+  ) async {
+    await open(tester);
+    await press(tester, find.byTooltip('App preferences'));
+    await press(tester, find.text('Español'));
+    expect(platform.saved['locale'], 'es');
+    expect(find.text('Preferencias de la aplicación'), findsOneWidget);
+    await press(tester, find.byTooltip('Cerrar'));
+    expect(find.text('Elige un quiosco'), findsOneWidget);
+    await press(tester, find.text('Probar la demostración').last);
+    expect(find.text('Servicio de demostración'), findsOneWidget);
+    expect(find.text('Elemento 1 de 6'), findsOneWidget);
+    await press(tester, find.byTooltip('Modo de concentración'));
+    expect(find.text('Iniciar'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await close(tester);
   });
 

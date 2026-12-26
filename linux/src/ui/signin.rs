@@ -1,6 +1,7 @@
 //! Signs in to Planning Center with a browser on this computer. docs/ACCOUNTS.md
 //! describes the exchange. The host keeps the PKCE verifier and the tokens; this
 //! only passes on the one-time code that the browser brings back.
+use crate::i18n::{self, tr};
 use gtk::glib;
 use std::{
     cell::RefCell,
@@ -64,8 +65,9 @@ fn visit(request: &str, state: &str) -> Visit {
 }
 
 fn page(title: &str, text: &str) -> String {
+    let language = i18n::language();
     let page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Service Timer</title>\
+        "<!doctype html><html lang=\"{language}\"><meta charset=\"utf-8\"><title>Service Timer</title>\
          <style>:root{{color-scheme:light dark}}body{{font:17px/1.5 system-ui;display:grid;place-content:center;height:90vh;text-align:center}}h1{{font-size:28px;margin:0}}</style>\
          <h1>{title}</h1><p>{text}</p></html>"
     );
@@ -94,20 +96,20 @@ fn answer(mut stream: TcpStream, state: &str, done: &AtomicBool, outcome: &async
     let (title, text) = match visit {
         Visit::Code(code) if first => {
             let _ = outcome.try_send(Ok(code));
-            ("You are signed in", "Close this page and return to Service Timer.")
+            (tr("You are signed in"), tr("Close this page and return to Service Timer."))
         }
         Visit::Cancelled if first => {
-            let _ = outcome.try_send(Err("Planning Center sign-in was cancelled.".into()));
-            ("Sign-in cancelled", "Return to Service Timer to try again.")
+            let _ = outcome.try_send(Err(tr("Planning Center sign-in was cancelled.").into()));
+            (tr("Sign-in cancelled"), tr("Return to Service Timer to try again."))
         }
-        _ => ("This page has expired", "Return to Service Timer and start again."),
+        _ => (tr("This page has expired"), tr("Return to Service Timer and start again.")),
     };
     stream.write_all(page(title, text).as_bytes())
 }
 
 /// Waits on this computer's own address for the browser to return. Says so once
 /// it is open, then gives the code or the reason there is none.
-fn listen(state: String, cancelled: Arc<AtomicBool>) -> (async_channel::Receiver<Result<(), String>>, async_channel::Receiver<Outcome>) {
+fn listen(state: String, cancelled: Arc<AtomicBool>, port: u16) -> (async_channel::Receiver<Result<u16, String>>, async_channel::Receiver<Outcome>) {
     let (opened, is_open) = async_channel::bounded(1);
     let (outcome, result) = async_channel::bounded(1);
     thread::spawn(move || {
@@ -116,18 +118,21 @@ fn listen(state: String, cancelled: Arc<AtomicBool>) -> (async_channel::Receiver
             if attempt > 0 {
                 thread::sleep(Duration::from_millis(200));
             }
-            TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)).and_then(|listener| listener.set_nonblocking(true).map(|()| listener)).ok()
+            TcpListener::bind((Ipv4Addr::LOCALHOST, port)).and_then(|listener| {
+                listener.set_nonblocking(true)?;
+                Ok((listener.local_addr()?.port(), listener))
+            }).ok()
         });
-        let Some(listener) = listener else {
-            let _ = opened.try_send(Err("Another sign-in is open on this computer. Close it and try again.".into()));
+        let Some((bound_port, listener)) = listener else {
+            let _ = opened.try_send(Err(tr("Another sign-in is open on this computer. Close it and try again.").into()));
             return;
         };
-        let _ = opened.try_send(Ok(()));
+        let _ = opened.try_send(Ok(bound_port));
         let done = Arc::new(AtomicBool::new(false));
         let deadline = Instant::now() + Duration::from_secs(600);
         while !done.load(Ordering::Acquire) && !cancelled.load(Ordering::Acquire) {
             if Instant::now() > deadline {
-                let _ = outcome.try_send(Err("Sign-in timed out. Try again.".into()));
+                let _ = outcome.try_send(Err(tr("Sign-in timed out. Try again.").into()));
                 return;
             }
             match listener.accept() {
@@ -219,16 +224,16 @@ impl SignIn {
 
     /// The code and the state, None when the person cancelled, or a message.
     pub async fn authorize(&self, url: &str, window: Option<&gtk::Window>) -> Result<Option<(String, String)>, String> {
-        let state = validate(url).ok_or("The kiosk sent an invalid Planning Center address.")?;
+        let state = validate(url).ok_or(tr("The kiosk sent an invalid Planning Center address."))?;
         self.cancel();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.current.replace(Some(cancelled.clone()));
-        let (is_open, result) = listen(state.clone(), cancelled.clone());
-        is_open.recv().await.unwrap_or_else(|_| Err("Could not start the sign-in.".into()))?;
+        let (is_open, result) = listen(state.clone(), cancelled.clone(), PORT);
+        is_open.recv().await.unwrap_or_else(|_| Err(tr("Could not start the sign-in.").into()))?;
 
-        const NO_BROWSER: &str = "Could not open a browser. Install one, or scan the code on the kiosk screen with your phone.";
+        let no_browser = tr("Could not open a browser. Install one, or scan the code on the kiosk screen with your phone.");
         let mut browser = None;
-        if self.synthetic {
+        if cfg!(any(test, debug_assertions, feature = "qa")) && self.synthetic {
             let state = state.clone();
             thread::spawn(move || {
                 let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, PORT))?;
@@ -236,10 +241,10 @@ impl SignIn {
                 stream.read_to_string(&mut String::new())
             });
         } else if self.dedicated {
-            browser = Some(KioskBrowser::open(url).ok_or(NO_BROWSER).inspect_err(|_| self.cancel())?);
+            browser = Some(KioskBrowser::open(url).ok_or(no_browser).inspect_err(|_| self.cancel())?);
         } else if gtk::UriLauncher::new(url).launch_future(window).await.is_err() {
             self.cancel();
-            return Err(NO_BROWSER.into());
+            return Err(no_browser.into());
         }
 
         let outcome = loop {
@@ -305,22 +310,30 @@ mod tests {
 
     #[test]
     fn the_listener_answers_once_and_closes() {
-        let (is_open, result) = listen("abc".into(), Arc::new(AtomicBool::new(false)));
-        is_open.recv_blocking().unwrap().unwrap();
+        // Parallel suites and the running app must not share the callback port.
+        let (is_open, result) = listen("abc".into(), Arc::new(AtomicBool::new(false)), 0);
+        let port = is_open.recv_blocking().unwrap().unwrap();
         let get = |target: &str| {
-            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, PORT)).unwrap();
+            let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
             write!(stream, "GET {target} HTTP/1.1\r\n\r\n").unwrap();
             let mut reply = String::new();
             stream.read_to_string(&mut reply).unwrap();
             reply
         };
         // An idle connection must not hold up the browser.
-        let _idle = TcpStream::connect((Ipv4Addr::LOCALHOST, PORT)).unwrap();
-        assert!(get("/favicon.ico").contains("expired"));
+        let _idle = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        assert!(get("/favicon.ico").contains(tr("This page has expired")));
         let reply = get("/api/pco/oauth/callback?code=fixture&state=abc");
-        assert!(reply.contains("You are signed in") && reply.contains("no-store") && !reply.contains("fixture"));
+        assert!(reply.contains(tr("You are signed in")) && reply.contains("no-store") && !reply.contains("fixture"));
+        assert!(reply.contains(&format!("lang=\"{}\"", i18n::language())));
+        let (headers, body) = reply.split_once("\r\n\r\n").unwrap();
+        assert!(headers.contains(&format!("Content-Length: {}", body.len())));
         assert_eq!(result.recv_blocking().unwrap(), Ok("fixture".into()));
-        thread::sleep(Duration::from_millis(300));
-        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, PORT)).is_err());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !is_open.is_closed() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(is_open.is_closed());
+        assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
     }
 }

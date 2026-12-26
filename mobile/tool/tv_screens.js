@@ -77,7 +77,17 @@ function client(port) {
 }
 
 async function ownKiosk() {
-  adb('install', '-r', apk);
+  // The emulator can briefly drop its adb connection just after boot.
+  // Only retry that transport error, leaving APK failures visible.
+  await until(() => {
+    try {
+      adb('install', '-r', apk);
+      return true;
+    } catch (error) {
+      if (error.stderr?.includes('adb: device offline')) return false;
+      throw error;
+    }
+  }, 'the TV emulator to come online for installation', 15);
   adb('logcat', '-c');
   adb('shell', 'am', 'start', '-W', '-n', `${TV}/.MainActivity`, '--ez', 'qaSyntheticPco', 'true');
   const first = await until(async () => scan(await capture('01-setup')), 'the first-run code');
@@ -113,7 +123,9 @@ async function ownKiosk() {
   await call.timer('duration', { seconds: 1 });
   assert.ok(scan(await capture('08-overtime-cue-code', 5000)), 'the code beside a full timer scans');
   await call.timer('clearCue');
-  await call('pairing/start', {});
+  const nonce = require('node:crypto').randomBytes(32).toString('base64');
+  const { id } = await call('pairing/start', { commit: require('node:crypto').createHash('sha256').update(nonce).digest('base64url') });
+  await call('pairing/reveal', { id, nonce });
   await capture('09-pairing-symbols');
   await call.timer('hold');
   await capture('10-hold');

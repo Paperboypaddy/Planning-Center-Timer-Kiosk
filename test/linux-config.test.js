@@ -8,8 +8,14 @@ const { cronFromTime, parseCron } = require('../tv-host/linux/cron');
 const empty = { admin: null, operators: [], services: [], nativeDisplays: [], organization: null, church: null, pco: { apiKey: null },
   tv: { autoOn: false, leadMinutes: 30 }, reboot: { cron: null }, update: { includePrereleases: false } };
 
-test('a missing or unreadable config starts a new kiosk', () => {
+test('a missing config or empty legacy administrator allows first setup', () => {
   for (const value of [undefined, null, 'junk', 7, [], { services: 'x', operators: {}, admin: { username: null, passwordHash: null } }]) assert.deepEqual(normalize(value), empty);
+});
+
+test('a partial administrator does not reset the kiosk to first setup', () => {
+  for (const admin of ['owner', [], { username: 'owner' }, { username: '', passwordHash: 'saved' }, { passwordHash: 'saved' }]) {
+    assert.throws(() => normalize({ admin }), /Restore the administrator/);
+  }
 });
 
 test('a config from an older kiosk keeps accounts, services, TVs and schedules', () => {
@@ -39,6 +45,29 @@ test('a config from an older kiosk keeps accounts, services, TVs and schedules',
   assert.equal(config.update.includePrereleases, true);
   assert.deepEqual(Object.keys(config).sort(), Object.keys(empty).sort());
   assert.deepEqual(normalize(config), config);
+});
+
+test('single device control is opt-in and never restores a previous controller', () => {
+  for (const value of [false, 1, 'true', {}, null]) {
+    assert.deepEqual(normalize({ singleController: value, holder: 'somebody' }), empty);
+  }
+  assert.deepEqual(normalize({ singleController: true, holder: 'somebody' }), { ...empty, singleController: true });
+});
+
+test('only a private connection and well-formed per-service cues survive normalization', () => {
+  const cue = { id: 'welcome', itemId: '45', when: 'start', action: 'stage', value: 'Welcome' };
+  const proPresenter = { address: '172.31.0.1', port: 1025 };
+  const saved = normalize({ proPresenter: { ...proPresenter, path: '/other' }, cuesRevision: 'abc',
+    services: [{ id: 'a', serviceId: '1', cues: [{ ...cue, extra: true }] }] });
+  assert.deepEqual(saved.proPresenter, proPresenter);
+  assert.equal(saved.cuesRevision, 'abc');
+  assert.deepEqual(saved.services[0].cues, [cue]);
+  assert.deepEqual(normalize(saved), saved);
+  saved.proPresenter.address = '172.32.0.1';
+  saved.services[0].cues.push(cue);
+  const restored = normalize(saved);
+  assert.equal(restored.proPresenter, undefined);
+  assert.deepEqual(restored.services[0].cues, []);
 });
 
 test('cron expressions match the minutes they name', () => {

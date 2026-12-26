@@ -20,6 +20,16 @@ Future<HttpServer> bind(int id, void Function(HttpRequest) handle) async {
 }
 
 void main() {
+  test('the pairing seed matches the kiosk and each commitment is new', () {
+    expect(
+      pairingSeed('kiosk', 'phone'),
+      'BKutokGAi4PQZr4vIpQVLQSKSIIMgtkhxltBuBqORsc=',
+    );
+    final one = pairingCommitment(), two = pairingCommitment();
+    expect(base64Decode(one.nonce), hasLength(32));
+    expect(one.commit, matches(r'^[A-Za-z0-9_-]{43}$'));
+    expect(one.nonce, isNot(two.nonce));
+  });
   test('discovery sends no HTTP; requests pin exact leaf and reject changed identity before cookies are sent', () async {
     final requests = <String>[];
     final cookies = <String?>[];
@@ -47,14 +57,23 @@ void main() {
       'Test',
     );
     expect(requests, isEmpty);
-    final paired = await client.request(
+    for (final step in ['start', 'reveal', 'finish']) {
+      final paired = await client.request(
+        kiosk,
+        'pairing/$step',
+        body: {},
+        cookie: 'kiosk_session=secret',
+      );
+      expect(paired.cookie, isNull);
+      expect(cookies.last, isNull);
+    }
+    await client.request(
       kiosk,
-      'pairing/start',
+      'pairing/showqr',
       body: {},
-      cookie: 'kiosk_session=secret',
+      cookie: 'kiosk_session=synthetic',
     );
-    expect(paired.cookie, isNull);
-    expect(cookies.single, isNull);
+    expect(cookies.last, 'kiosk_session=synthetic');
     final result = await client.request(
       kiosk,
       'auth/status',
@@ -77,7 +96,13 @@ void main() {
       ),
       throwsA(isA<HandshakeException>()),
     );
-    expect(requests, ['/api/pairing/start', '/api/auth/status']);
+    expect(requests, [
+      '/api/pairing/start',
+      '/api/pairing/reveal',
+      '/api/pairing/finish',
+      '/api/pairing/showqr',
+      '/api/auth/status',
+    ]);
   });
   test('a kiosk redirect is refused with no second request', () async {
     final paths = <String>[];

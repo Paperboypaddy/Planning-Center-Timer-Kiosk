@@ -6,18 +6,18 @@ namespace ServiceTimer.Controls;
 
 public sealed partial class AccountsPage : CardPage
 {
-    private static readonly (string Id, string Name)[] Roles = [("admin", "Administrator"), ("operator", "Operator"), ("viewer", "Viewer")];
-    private static readonly (string Id, string Name)[] Access = [.. Roles, ("none", "No access")];
+    private static readonly (string Id, string Name)[] Roles = [("admin", Strings.Administrator), ("operator", Strings.Operator), ("viewer", Strings.Viewer)];
+    private static readonly (string Id, string Name)[] Access = [.. Roles, ("none", Strings.NoAccess)];
     private readonly StackPanel list = Group();
     private readonly StackPanel people = Group();
     private string drawnPeople = "";
     private string drawn = "";
 
     public AccountsPage(ControlSession session)
-        : base(session, "Accounts", "Administrators change settings, operators run the timer, and viewers only watch.")
+        : base(session, Strings.Accounts, Strings.AccountsDescription)
     {
         Body.Children.Add(list);
-        Body.Children.Add(Action("Add an account", "", "Add…", () => EditAsync(null, "operator")));
+        Body.Children.Add(Action(Strings.AddAccount, "", Strings.AddMore, () => EditAsync(null, "operator")));
         Body.Children.Add(people);
     }
 
@@ -36,9 +36,9 @@ public sealed partial class AccountsPage : CardPage
             var name = item.Text("username") ?? "";
             var role = item.Text("role") ?? "";
             var label = Roles.FirstOrDefault(known => known.Id == role).Name ?? role;
-            return item.Flag("primary") ? Ui.Card(name, label + " · primary") : Ui.Card(name, label,
-                Ui.Button("Edit", name, Session.Click(() => EditAsync(name, role))),
-                Ui.Button("Remove", name, Session.Click(() => RemoveAsync(name))));
+            return item.Flag("primary") ? Ui.Card(name, Strings.PrimaryRole(label)) : Ui.Card(name, label,
+                Ui.Button(Strings.Edit, name, Session.Click(() => EditAsync(name, role))),
+                Ui.Button(Strings.Remove, name, Session.Click(() => RemoveAsync(name))));
         }));
     }
 
@@ -51,15 +51,15 @@ public sealed partial class AccountsPage : CardPage
         drawnPeople = key;
         people.Show(key == "" ? [] :
         [
-            Section("Planning Center people"),
-            Ui.Card("New people", "Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once.",
-                Choice("New people", Access[1..], answer.Text("newPeople"), null)),
+            Section(Strings.People),
+            Ui.Card(Strings.NewPeople, Strings.NewPeopleDescription,
+                Choice(Strings.NewPeople, Access[1..], answer.Text("newPeople"), null)),
             .. known.Select(person =>
             {
                 var name = person.Text("name") ?? "";
                 var picker = Choice(name, Access, person.Text("role"), person.Text("id"));
                 picker.IsEnabled = !person.Flag("self");
-                return Ui.Card(name, person.Flag("self") ? "You" : "", picker);
+                return Ui.Card(name, person.Flag("self") ? Strings.You : "", picker);
             }),
         ]);
     }
@@ -68,7 +68,7 @@ public sealed partial class AccountsPage : CardPage
     private ComboBox Choice(string name, (string Id, string Name)[] roles, string? current, string? person)
     {
         var picker = new ComboBox { MinWidth = 160, ItemsSource = roles.Select(item => item.Name).ToList(), SelectedIndex = Array.FindIndex(roles, item => item.Id == current) };
-        AutomationProperties.SetName(picker, "Access for " + name);
+        AutomationProperties.SetName(picker, Strings.AccessFor(name));
         picker.SelectionChanged += (_, _) => Session.Attempt(async () =>
         {
             if (picker.SelectedIndex < 0) return;
@@ -88,17 +88,17 @@ public sealed partial class AccountsPage : CardPage
 
     private async Task RemoveAsync(string name)
     {
-        if (await Dialogs.ConfirmAsync(this, "Remove this account?", name + " is signed out everywhere.", "Remove",
+        if (await Dialogs.ConfirmAsync(this, Strings.RemoveAccount, Strings.SignedOutEverywhere(name), Strings.Remove,
             () => Session.Kiosk.PostAsync("operators/remove", new JsonObject { ["username"] = name }))) await RefreshAsync();
     }
 
     private async Task EditAsync(string? name, string role)
     {
-        var username = Dialogs.Text("Username");
-        var password = Dialogs.Password(name == null ? "Password" : "New password (leave empty to keep)");
-        var picker = new ComboBox { Header = "Role", ItemsSource = Roles.Select(item => item.Name).ToList(), SelectedIndex = Array.FindIndex(Roles, item => item.Id == role) };
-        AutomationProperties.SetName(picker, "Role");
-        if (await Dialogs.FormAsync(this, name == null ? "Add an account" : "Edit " + name, "", "Save", name == null ? [username, picker, password] : [picker, password], () =>
+        var username = Dialogs.Text(Strings.Username);
+        var password = Dialogs.Password(name == null ? Strings.Password : Strings.NewPassword);
+        var picker = new ComboBox { Header = Strings.Role, ItemsSource = Roles.Select(item => item.Name).ToList(), SelectedIndex = Array.FindIndex(Roles, item => item.Id == role) };
+        AutomationProperties.SetName(picker, Strings.Role);
+        if (await Dialogs.FormAsync(this, name == null ? Strings.AddAccount : Strings.EditAccount(name), "", Strings.Save, name == null ? [username, picker, password] : [picker, password], () =>
         {
             var body = new JsonObject { ["username"] = name ?? username.Text.Trim(), ["role"] = Roles[Math.Max(0, picker.SelectedIndex)].Id };
             if (password.Password != "" || name == null) body["password"] = password.Password;

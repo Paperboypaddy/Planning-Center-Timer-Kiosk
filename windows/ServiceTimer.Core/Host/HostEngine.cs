@@ -10,18 +10,25 @@ internal sealed class HostEngine : IDisposable
 {
     private readonly BlockingCollection<Action> work = [];
     private readonly Thread thread;
+    private readonly PresenterOutput presenter;
+    private ScriptObject? checkCues;
     private V8ScriptEngine engine = null!;
     private ScriptObject invoke = null!;
 
-    private HostEngine() => thread = new Thread(Work) { IsBackground = true, Name = "Service Timer host" };
-
-    public static async Task<HostEngine> StartAsync(HostPlatform platform)
+    private HostEngine(HttpMessageHandler? output)
     {
-        var host = new HostEngine();
+        presenter = new PresenterOutput(output);
+        thread = new Thread(Work) { IsBackground = true, Name = "Service Timer host" };
+    }
+
+    public static async Task<HostEngine> StartAsync(HostPlatform platform, HttpMessageHandler? output = null)
+    {
+        var host = new HostEngine(output);
         host.thread.Start();
         try
         {
-            await host.RunAsync(() => host.Load(platform));
+            var language = Strings.Language;
+            await host.RunAsync(() => host.Load(platform, language));
             return host;
         }
         catch
@@ -33,23 +40,40 @@ internal sealed class HostEngine : IDisposable
 
     private void Work()
     {
-        foreach (var item in work.GetConsumingEnumerable()) item();
+        // Poll on this thread even with the kiosk window closed. A slow
+        // Planning Center request must not accumulate a queue of old ticks.
+        var next = Environment.TickCount64 + 250;
+        while (!work.IsCompleted)
+        {
+            if (work.TryTake(out var item, (int)Math.Clamp(next - Environment.TickCount64, 0, 250))) item();
+            if (Environment.TickCount64 < next || work.IsAddingCompleted) continue;
+            try { checkCues?.InvokeAsFunction(); }
+            catch (Exception error) { AppLog.Write("Cue check failed", error); }
+            next = Environment.TickCount64 + 250;
+        }
+        presenter.Dispose();
         engine?.Dispose();
     }
 
-    private bool Load(HostPlatform platform)
+    private bool Load(HostPlatform platform, string language)
     {
         engine = new V8ScriptEngine();
-        // The script sees one function of ours and nothing else of .NET.
+        // The script sees only the bridge functions, never the HTTP client.
         var prepare = (ScriptObject)engine.Evaluate(
             """
-            (function (bridge) {
+            (function (bridge, language, send) {
+              globalThis.TVNativeLanguage = language;
               globalThis.TVNativeDesktop = true;
-              globalThis.TVNative = Object.freeze({ call: (method, raw) => bridge(method, raw) });
+              globalThis.TVNative = Object.freeze({
+                call: (method, raw) => bridge(method, raw),
+                sendCue: (raw, done) => send(raw, done)
+              });
             })
             """);
-        prepare.InvokeAsFunction(new Func<string, string, string>(platform.Call));
+        prepare.InvokeAsFunction(new Func<string, string, string>(platform.Call), language,
+            new Action<string, ScriptObject>((raw, done) => _ = SendCueAsync(raw, done)));
         engine.Execute("service-timer-host.js", Source());
+        checkCues = (ScriptObject)engine.Global["serviceTimerCueTick"];
         invoke = (ScriptObject)engine.Evaluate(
             """
             (function (name, raw, done, fail) {
@@ -57,6 +81,17 @@ internal sealed class HostEngine : IDisposable
             })
             """);
         return true;
+    }
+
+    private async Task SendCueAsync(string raw, ScriptObject done)
+    {
+        // Only reenter V8 through the work queue, including on a failed send.
+        var sent = false;
+        try { sent = await Task.Run(() => presenter.SendAsync(raw)); }
+        catch (Exception error) { AppLog.Write("ProPresenter request failed", error); }
+        try { await RunAsync(() => done.InvokeAsFunction(sent)); }
+        catch (KioskException error) when (error.Status == 503) { } // Closing
+        catch (Exception error) { AppLog.Write("Cue completion failed", error); }
     }
 
     private static string Source()
@@ -80,7 +115,7 @@ internal sealed class HostEngine : IDisposable
         }
         catch (InvalidOperationException)
         {
-            result.SetException(new KioskException(503, "The kiosk is closing."));
+            result.SetException(new KioskException(503, Strings.KioskClosing));
         }
         return result.Task;
     }
@@ -91,7 +126,7 @@ internal sealed class HostEngine : IDisposable
         var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         await RunAsync(() => invoke.InvokeAsFunction(function, argument,
             new Action<string>(value => result.TrySetResult(value)),
-            new Action(() => result.TrySetException(new KioskException(502, "Could not complete the kiosk request.")))));
+            new Action(() => result.TrySetException(new KioskException(502, Strings.KioskRequestFailed)))));
         return await result.Task;
     }
 

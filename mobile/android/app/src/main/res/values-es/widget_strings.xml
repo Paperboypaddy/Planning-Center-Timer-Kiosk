@@ -1,0 +1,9 @@
+<resources>
+    <string name="service_timer_widget_name">Service Timer</string>
+    <string name="service_timer_widget_description">Muestra la última cuenta regresiva sincronizada y el siguiente elemento del servicio.</string>
+    <string name="widget_open">Abre Service Timer</string>
+    <string name="widget_enable">Activa los widgets en los ajustes</string>
+    <string name="widget_empty">Sin cuenta regresiva compartida</string>
+    <string name="widget_next">Siguiente: %1$s</string>
+    <string name="widget_sync">Última sincronización %1$s · Toca para actualizar</string>
+</resources>

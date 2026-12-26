@@ -7,6 +7,23 @@ final class ControlsTests: XCTestCase {
     XCTAssertEqual(pairingSymbols(certificate: Data("certificate".utf8), nonce: Data(repeating: 7, count: 32)), "🦊 🎩 🍇 🍉 🍩")
   }
 
+  func testPairingSeedMatchesTheKioskServer() {
+    // sha256("kiosk.phone"), as server/pairing-session.js derives it.
+    XCTAssertEqual(pairingSeed(kiosk: "kiosk", phone: "phone").base64EncodedString(), "BKutokGAi4PQZr4vIpQVLQSKSIIMgtkhxltBuBqORsc=")
+  }
+
+  func testShowingTheQRCodeRequiresTheSessionWhilePairingDoesNot() throws {
+    let kiosk = KioskAddress(id: Data(repeating: 1, count: 32).base64EncodedString(),
+      name: "Test", url: URL(string: "https://127.0.0.1:8443")!, cookie: "kiosk_session=synthetic")
+    let connection = try NetworkConnection(kiosk)
+    for path in ["pairing/start", "pairing/reveal", "pairing/finish"] {
+      let request = try connection.makeRequest("POST", path, [:])
+      XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"), path)
+    }
+    let show = try connection.makeRequest("POST", "pairing/showqr", [:])
+    XCTAssertEqual(show.value(forHTTPHeaderField: "Cookie"), kiosk.cookie)
+  }
+
   func testPairingLinksAreStrict() {
     let id = Data(repeating: 1, count: 32).base64EncodedString().addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
     let token = String(repeating: "a", count: 43)
@@ -86,10 +103,133 @@ final class ControlsTests: XCTestCase {
     XCTAssertNil(PlanningCenterSignIn.read("a.b", nonce: "n"))
   }
 
+  func testSpanishResourcesAndDataSubstitution() throws {
+    let url = try XCTUnwrap(KioskStrings.bundle.url(forResource: "Kiosk", withExtension: "strings", subdirectory: nil, localization: "es"))
+    let spanish = try XCTUnwrap(Bundle(url: url.deletingLastPathComponent()))
+    XCTAssertEqual(spanish.localizedString(forKey: "language", value: nil, table: "Kiosk"), "es")
+    XCTAssertEqual(spanish.localizedString(forKey: "Load %@", value: nil, table: "Kiosk"), "Cargar %@")
+    let name = "Paused %@ 100% 🎵"
+    XCTAssertEqual(kioskText("Load %@", name), (KioskStrings.language == "es" ? "Cargar " : "Load ") + name)
+    let timer = TimerState(["name": "Overtime", "index": 0, "items": [["title": "Start"]], "cue": ["text": "Next"]])
+    XCTAssertEqual(timer.name, "Overtime")
+    XCTAssertEqual(timer.title, "Start")
+    XCTAssertEqual(timer.cue, "Next")
+  }
+
+  func testCallbackLanguageAndText() {
+    let page = signInPage(title: "A & B", text: "Vuelve a <Service Timer>.")
+    XCTAssertTrue(page.contains("<html lang=\"\(KioskStrings.language)\">"))
+    XCTAssertTrue(page.contains("<h1>A &amp; B</h1>"))
+    XCTAssertTrue(page.contains("<p>Vuelve a &lt;Service Timer&gt;.</p>"))
+  }
+
+  func testTranslatedErrorsPreserveTheProtocol() {
+    let body: JSON = ["code": "held", "error": "Emergency hold", "localizedError": "Pausa de emergencia"]
+    XCTAssertThrowsError(try checked(body, status: 409)) { thrown in
+      let error = thrown as? KioskError
+      XCTAssertEqual(error?.status, 409)
+      XCTAssertEqual(error?.code, "held")
+      XCTAssertEqual(error?.message, "Emergency hold")
+      XCTAssertEqual(error?.errorDescription, "Pausa de emergencia")
+    }
+    XCTAssertThrowsError(try checked(["error": "Unrecognized detail"], status: 502)) { thrown in
+      XCTAssertEqual((thrown as? KioskError)?.errorDescription, "Unrecognized detail")
+    }
+  }
+
   func testCountdown() {
     XCTAssertEqual(countdown(65_000), "01:05")
     XCTAssertEqual(countdown(3_600_000), "1:00:00")
     XCTAssertEqual(countdown(-30_000), "+00:30")
+  }
+}
+
+final class ServiceActionTests: XCTestCase {
+  func testModePickerDistinguishesRepeatingLocalTimes() throws {
+    let timer = TimerState(["times": [
+      ["startsAt": "2026-11-01T05:30:00Z"],
+      ["id": "first", "startsAt": "2026-11-01T01:30:00-04:00"],
+      ["id": "second", "startsAt": "2026-11-01T01:30:00-05:00"],
+      ["id": "next", "startsAt": "2026-11-08T01:30:00-05:00"],
+    ]])
+    let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+    XCTAssertEqual(timer.times.map(\.id), ["first", "second", "next"])
+    XCTAssertEqual(Set(timer.times.map { $0.label(in: zone) }).count, 3)
+  }
+
+  private final class ChangingKiosk: KioskConnection {
+    var revision = "first"
+    var cancelImport = false
+    var commands: [JSON] = []
+    func send(_ method: String, _ path: String, _ body: JSON?) async throws -> JSON {
+      switch path {
+      case "state": return ["services": revision == "first" ? [] : [["id": "saved", "serviceId": "12"]]]
+      case "pco/import":
+        revision = "second"
+        if cancelImport { withUnsafeCurrentTask { $0?.cancel() } }
+      case "timer" where method == "GET": return ["revision": revision, "index": 3, "hold": ["at": 10]]
+      case "timer", "services/remove", "deselect":
+        commands.append(body ?? [:])
+        if body?["revision"] as? String != revision { throw KioskError(status: 409, message: "Timer changed") }
+      default: break
+      }
+      return [:]
+    }
+  }
+
+  @MainActor func testImportDoesNotAdoptAnotherOperatorsRevision() async throws {
+    let kiosk = ChangingKiosk()
+    let session = KioskSession(connection: kiosk, isLocal: true)
+    await session.refresh()
+    let before = try XCTUnwrap(session.timer)
+    let plan = Plan(id: "12", title: "Sunday", type: "Morning", date: "May 10", saved: false)
+    do {
+      try await session.use(plan, revision: before.revision)
+      XCTFail("Replaced another operator's timer")
+    } catch let error as KioskError { XCTAssertEqual(error.status, 409) }
+    XCTAssertEqual(kiosk.commands.first?["revision"] as? String, "first")
+    XCTAssertEqual(kiosk.commands.first?["id"] as? String, "saved")
+    XCTAssertEqual(session.timer?.revision, "second")
+  }
+
+  @MainActor func testClosingSetupDuringImportDoesNotLoadThePlan() async {
+    let kiosk = ChangingKiosk()
+    kiosk.cancelImport = true
+    let session = KioskSession(connection: kiosk, isLocal: true)
+    let task = Task {
+      try await session.use(Plan(id: "12", title: "Sunday", type: "Morning", date: "May 10", saved: false), revision: "first")
+    }
+    do { try await task.value; XCTFail("The picker closed") }
+    catch { XCTAssertTrue(error is CancellationError) }
+    XCTAssertTrue(kiosk.commands.isEmpty)
+  }
+
+  @MainActor func testRemoveAndClearUseTheConfirmedRevision() async throws {
+    let kiosk = ChangingKiosk()
+    let session = KioskSession(connection: kiosk, isLocal: true)
+    let service = try XCTUnwrap(Service(["id": "saved"]))
+    let selection = ServiceSelection(service: service, revision: kiosk.revision)
+    kiosk.revision = "second"
+    await session.refresh()
+    do { try await session.remove(selection); XCTFail("Removed a changed service") }
+    catch let error as KioskError { XCTAssertEqual(error.status, 409) }
+    try await session.clear(revision: "second")
+    XCTAssertEqual(kiosk.commands.compactMap { $0["revision"] as? String }, ["first", "second"])
+  }
+
+  @MainActor func testReleaseConfirmationPreservesTheOriginalHeldTimer() async throws {
+    let kiosk = ChangingKiosk()
+    let session = KioskSession(connection: kiosk, isLocal: true)
+    await session.refresh()
+    let held = try XCTUnwrap(session.timer)
+    kiosk.revision = "second"
+    await session.refresh()
+    session.command("releaseHold", confirmed: held)
+    for _ in 0..<100 where session.errorMessage == nil { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(session.errorMessage, "Timer changed")
+    XCTAssertEqual(kiosk.commands.count, 1)
+    XCTAssertEqual(kiosk.commands.first?["revision"] as? String, "first")
+    XCTAssertEqual(session.timer?.revision, "second")
   }
 }
 

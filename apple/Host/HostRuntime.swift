@@ -15,6 +15,7 @@ final class TVHostRuntime: @unchecked Sendable {
   private let network = DispatchQueue(label: "servicetimer.tv.listener")
   private var listener: NWListener?
   private var engine: JSContext?
+  private var cueTimer: DispatchSourceTimer?
   private var refreshTimer: DispatchSourceTimer?
   private var port: UInt16 = 0
   private var failed = false
@@ -37,10 +38,24 @@ final class TVHostRuntime: @unchecked Sendable {
           platform.call(method, raw)
         }
         bridge.setObject(call, forKeyedSubscript: "call" as NSString)
+        if !demo {
+          let send: @convention(block) (String, JSValue) -> Void = { [weak self] raw, reply in
+            PresenterOutput.send(raw) { accepted in
+              self?.queue.async { [weak self] in
+                // A TV may have switched to following another kiosk while
+                // the request was in flight. Never resume a retired runtime.
+                guard let engine = self?.engine, engine === reply.context else { return }
+                _ = reply.call(withArguments: [accepted])
+              }
+            }
+          }
+          bridge.setObject(send, forKeyedSubscript: "sendCue" as NSString)
+        }
         context.setObject(bridge, forKeyedSubscript: "TVNative" as NSString)
         context.setObject(demo, forKeyedSubscript: "TVNativeDemo" as NSString)
         #if os(macOS)
           context.setObject(!demo, forKeyedSubscript: "TVNativeDesktop" as NSString)
+          context.setObject(KioskStrings.language, forKeyedSubscript: "TVNativeLanguage" as NSString)
         #endif
         context.evaluateScript(source)
         guard context.exception == nil,
@@ -64,6 +79,15 @@ final class TVHostRuntime: @unchecked Sendable {
         #else
           try listen(localIdentity, on: .any)
         #endif
+        if !demo {
+          let clock = DispatchSource.makeTimerSource(queue: queue)
+          clock.schedule(deadline: .now(), repeating: .milliseconds(250))
+          clock.setEventHandler { [weak self] in
+            _ = self?.engine?.objectForKeyedSubscript("serviceTimerCueTick")?.call(withArguments: [])
+          }
+          cueTimer = clock
+          clock.resume()
+        }
         let refresh = DispatchSource.makeTimerSource(queue: queue)
         refresh.schedule(deadline: .now() + 180, repeating: 180)
         refresh.setEventHandler { [weak self] in
@@ -127,6 +151,8 @@ final class TVHostRuntime: @unchecked Sendable {
 
   func stop() {
     queue.async { [self] in
+      cueTimer?.cancel()
+      cueTimer = nil
       refreshTimer?.cancel()
       refreshTimer = nil
       listener?.cancel()

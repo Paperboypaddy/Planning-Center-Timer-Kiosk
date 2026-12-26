@@ -8,6 +8,7 @@ Use `tool/build-release.sh` for device builds. It installs locked dependencies a
 
 - Use Flutter 3.50.1 (Dart 3.14), JDK 17, Android SDK 37, and Xcode for iOS. Dependencies are pinned in `pubspec.lock`.
 - Android supports API 26 and later; the target SDK is 36. iOS supports iOS 15 and later.
+- Run `android/test.sh` from this directory for the native Java unit tests. They need only JDK 17 or later.
 - From this directory run:
 
 ```sh
@@ -72,8 +73,8 @@ Each store needs only its own keys. To turn uploads on, create an environment na
 
 ## Test on the local network
 
-1. Start a kiosk on the same network. It answers on port 8443 and announces itself as `_servicetimer._tcp`. On iOS grant Local Network permission when prompted.
-2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR** and create the administrator. Planning Center sign-in then opens by itself, followed by choosing a service. A Linux kiosk without a network gets its Wi-Fi first; see [below](#give-a-kiosk-its-wi-fi).
+1. Start a kiosk on the same network. It announces itself as `_servicetimer._tcp`. The [HTTPS port varies by platform](../docs/DEVELOPMENT.md#one-bundle-five-kiosks). Use the port the kiosk actually shows. On iOS grant Local Network permission when prompted.
+2. Connect the phone to the kiosk LAN. On a fresh kiosk use **Scan kiosk QR** and check the address that the app shows, and create the administrator. Then tap **Sign in to Planning Center** and choose a service. A Linux kiosk without a network gets its Wi-Fi first; see [below](#give-a-kiosk-its-wi-fi).
 3. For a configured kiosk choose a discovered device or enter its HTTPS address. Compare the five pairing symbols with the TV and sign in.
 4. Choose or import a Planning Center service. Confirm loading. Verify start/pause, reset, back/next, arbitrary item selection, ±1 minute, schedule following, display preferences, idle and TV identification.
 5. Test loss of Wi-Fi, background/resume, multiple phones, a changed kiosk IP and certificate replacement. Confirm that playback stays on the kiosk and a changed leaf requires a new pairing.
@@ -89,9 +90,11 @@ A computer that is only a kiosk offers this when it has no network. The rules an
 - **Without a screen:** tap **Set up a kiosk without a screen** next to the kiosk. A new kiosk accepts this for 15 minutes after it starts. For a kiosk with an administrator, the app asks for that account first, and only on a phone that has used the kiosk before.
 - **A paired kiosk that does not answer:** tap it in the list to scan its code or to find it nearby.
 
-`BluetoothBridge.swift` and `BluetoothBridge.kt` carry bytes to and from the kiosk and decide nothing. `lib/src/bluetooth.dart` opens a listener on `127.0.0.1` and passes its bytes through, so the ordinary pinned TLS client in `api.dart` does the rest. That address is never saved. `lib/src/network_setup.dart` has the flow. When the phone can reach the kiosk on its network, the app closes Bluetooth.
+`BluetoothBridge.swift` and `BluetoothBridge.kt` carry bytes to and from the kiosk and decide nothing. `lib/src/bluetooth.dart` opens a listener on `127.0.0.1` and passes its bytes through, so the ordinary pinned TLS client in `api.dart` does the rest. That address is never saved. `lib/src/network_setup.dart` has the flow. When the phone can reach the kiosk on its network, the app closes Bluetooth. If a Bluetooth transfer fails or notifications stop on iPhone, the app drops that connection and tries to reconnect on the next request.
 
-The phone asks for Bluetooth permission at the first use. Android 11 and older ask for the location instead, because they allow no Bluetooth search without it. The app never reads the location. Bluetooth hardware is optional. The app does not log or save Wi-Fi passwords or the tokens in a code.
+If Android cannot start a Bluetooth connection, the phone reports the failure immediately so you can retry. The phone asks for Bluetooth permission at the first use. Android 11 and older ask for the location instead, because they allow no Bluetooth search without it. The app never reads the location. Bluetooth hardware is optional. The app does not log or save Wi-Fi passwords or the tokens in a code.
+
+If Android reports a failed Bluetooth write, the phone closes that link. Stay beside the kiosk and try again. The next request opens a new connection. The phone does not resend the failed request by itself.
 
 The tests cover the bridge with a fake radio and real TLS, and every step with fake kiosks. `tool/computer_contract_test.dart` runs each way against the real kiosk code, with stand-ins for its radios. The two native bridges can only be compiled on a runner. Test them with a phone and a Linux kiosk before a release.
 
@@ -101,11 +104,11 @@ The tests cover the bridge with a fake radio and real TLS, and every step with f
 
 Android uses NsdManager and Android Keystore-backed AES-GCM storage. iOS uses Bonjour and device-only Keychain storage. Both use a narrow Flutter platform bridge. Sessions never leave the device except as the intended HTTPS session cookie. Pairing verifies the server identity and does not perform authentication. Certificate rotation requires fresh verification.
 
-The app uses the existing `/api/pairing/start`, `/api/pairing/finish`, `/api/auth/*`, `/api/state`, `/api/timer`, `/api/pco/plans`, `/api/pco/import` and `/api/deselect` endpoints. It extrapolates the countdown using monotonic time and sends the current revision and item index with commands. It does not retry an unconfirmed mutation automatically.
+The app uses the existing `/api/pairing/start`, `/api/pairing/reveal`, `/api/pairing/finish`, `/api/pairing/showqr`, `/api/auth/*`, `/api/state`, `/api/timer`, `/api/pco/plans`, `/api/pco/import` and `/api/deselect` endpoints. It extrapolates the countdown using monotonic time and sends the current revision and item index with commands. It does not retry an unconfirmed mutation automatically.
 
-On first launch the app asks how to sign in: **Sign in with Planning Center** or **Continue local only**. **App preferences > Account** shows the choice and changes it. An install that already has kiosks stays local only until the person chooses. With a Planning Center account, opening a kiosk that belongs to a church signs in through the browser. The kiosk username and password always work too. If a session ends, the browser opens again only after a tap. The app keeps the person's name, their church and both ids in secure storage, and no Planning Center token. Signing out also removes the kiosk sessions that the account opened on this phone. The rules are in [Accounts and sign-in](../docs/ACCOUNTS.md).
+On first launch the app asks how to sign in: **Sign in with Planning Center** or **Continue local only**. **App preferences > Account** shows the choice and changes it. An install that already has kiosks stays local only until the person chooses. With a Planning Center account, tapping a kiosk that belongs to a church signs in through the browser. Scanning its code waits for you to tap **Continue with Planning Center**, even for a saved kiosk. The kiosk username and password always work too. If a session ends, the browser opens again only after a tap. The app keeps the person's name, their church and both ids in secure storage, and no Planning Center token. Signing out also removes the kiosk sessions that the account opened on this phone. The rules are in [Accounts and sign-in](../docs/ACCOUNTS.md).
 
-Scanning any kiosk's QR code starts the real Planning Center sign-in once the person has an administrator session on a kiosk that is not connected. It runs once for each scan. It does not run for operators, viewers, demo kiosks, connected kiosks or kiosks opened without a scan. After a cancel, **Sign in to Planning Center** stays on the main screen. A kiosk without a network gets its Wi-Fi first.
+Anyone can make a code, so before the app contacts a kiosk that a code would set up, it shows the address and asks. Scanning never opens Planning Center by itself: an administrator of a kiosk that is not connected taps **Sign in to Planning Center**. If the app locks during sign-in, unlock it to finish and choose a service. A kiosk without a network gets its Wi-Fi first.
 
 The app does not register `servicetimer://pair` as a system link. A first-run code skips the symbol check and leads to a sign-in that is relayed to the kiosk it names, so it must come from the in-app scanner. A web page or another app could otherwise open such a link, and another app could claim the same scheme and receive the setup token.
 
@@ -132,12 +135,33 @@ For release compilation without publishing, run `flutter build appbundle --relea
 
 The [Mobile workflow](../.github/workflows/mobile.yml) runs the analyzer and tests, builds the phone, Wear OS, Android TV and unsigned iOS apps, and opens the debug TV app on an Android TV emulator. `tool/tv_screens.js` walks that app through setup, sign-in, ready, timer and external-kiosk screens. Download the `tv-screens` and `android-apps` artifacts from the workflow run.
 
+## Phone and Android languages
+
+Choose **App preferences → Language → Español** or leave **System** selected
+to use the first supported phone language. English is the fallback. The phone
+translates its controls, feedback and practice examples. Imported plans, cues
+and names keep their original wording. For new labels, use `context.tr` or
+`context.phrase` with named values, then update `lib/ui/spanish.dart` and
+`lib/ui/localization.dart`. From the repository root, run
+`node --test test/mobile-localization.test.js` to check the catalogs.
+After `flutter pub get --enforce-lockfile` in `mobile/`, run
+`dart tool/check_languages.dart` for a device-free check of language selection,
+formatting and fallback.
+
+Android widgets and notifications use the phone app's saved language, or the
+device language when set to **System**. Wear OS and Android TV follow their own
+device languages. They support Spanish and fall back to English. An Android TV
+following a kiosk requests its own display language. Older kiosks may still
+send their own labels. Keep native strings in each module's `res/values` and
+`res/values-es`. Run `node --test test/android-localization.test.js` from the
+repository root to check keys and formatting arguments.
+
 ## Operator tools (v0.6.0)
 
 - **Stage and timeline:** Enter focus mode for a distraction-free countdown with essential transport controls. The service timeline shows item progress, planned durations, and an estimated finish. A wide phone layout and tablet layout keep the current item and service order visible.
 - **Safe controls:** Control Lock prevents timer mutations on this device. Observer mode provides a local read-only console. Production-suite kiosks also enforce account roles on the server. Haptics distinguish confirmed commands, low time, and overtime. Live time adjustments support 1, 2, and 5 minutes. Production-suite kiosks accept exact second-level adjustments. For earlier kiosks, larger changes use sequential revision-checked minute adjustments that stop on conflict, item change, or failure. The isolated demo also supports 15- and 30-second changes.
 - **Discover and practice:** Guided setup explains LAN discovery and TV-symbol verification. Favorites are stored on this device. Search and filter saved/importable plans. Demo mode uses an isolated, synthetic, in-memory kiosk and does not contact the LAN, use real credentials, or publish widget data.
-- **Appearance and accessibility:** System, light, dark, and AMOLED themes; English and Korean localization with device-local date/time formatting; reduced motion, non-color status cues, focus/semantics improvements, and large-text layouts.
+- **Appearance and accessibility:** System, light, dark, and AMOLED themes; English, Spanish and Korean localization with device-local date/time formatting; reduced motion, non-color status cues, focus/semantics improvements, and large-text layouts.
 - **Reliability:** Connection quality and synchronization time are based on measured kiosk API round-trip time. Polling adapts to running, paused, idle, and recovery states; transient failures keep the current view and disable unconfirmed changes. Repeated failures rediscover the verified kiosk. Diagnostics display connection/storage status without addresses, credentials, or session tokens.
 - **Biometric app unlock:** Enable only after successful enrollment and authentication. A configured app locks when backgrounded and on relaunch; the OS can use device credentials for recovery. The kiosk's own credentials and session validation remain separate.
 - **Home-screen widgets:** Explicitly enable widget sharing from preferences, then add the Service Timer widget through the operating system's widget picker. It displays the most recent synced item, estimated countdown and next item. The app does not retain a live kiosk connection while backgrounded, so the widget labels the last synchronization and requires opening the app to refresh after a change. No commands or session credentials are exposed. Sharing is cleared when disabled or the app is biometrically locked. Android uses an AppWidget and native Chronometer; iOS uses a WidgetKit extension. Configure the `group.com.paperboypaddy.servicetimer` App Group for both iOS targets under the distribution owner's signing team before signing a device build.
@@ -147,7 +171,37 @@ The [Mobile workflow](../.github/workflows/mobile.yml) runs the analyzer and tes
 
 Use **Production tools** for the grouped multi-kiosk dashboard, pre-service readiness checks, operator activity, service history, reminders, control layout, diagnostic export and companion preferences. Set each saved kiosk's custom name and group from the connection screen. The matching kiosk version adds administrator, operator and viewer accounts, schedule variance, exact countdowns, emergency hold, stage messages, revision-checked undo and plan-change detection. Review a plan before loading it or start an isolated rehearsal that leaves the live kiosk untouched. The idle kiosk screen shows a pairing QR code. On a kiosk that already has an administrator, a new phone still compares the five symbols after scanning it.
 
+### One controller at a time
+
+On a [kiosk with this option](../docs/ACCOUNTS.md), an administrator can turn on **Settings › One controller at a time**. Tap **Take control** before choosing a service or running the timer. The timer shows who has control, including in focus mode.
+
+Tap **Release control** to hand over to another operator, then have that operator tap **Take control**. Release before using Observer mode or locking the controls if someone else needs to run the timer. An administrator can also release another controller. Operators can put the service on emergency hold or switch off automatic cues even when someone else has control.
+
+### ProPresenter cues
+
+After loading a service on a [kiosk with cue output](../docs/CUES-PLAN.md), open **ProPresenter cues** below the timer. The kiosk sends the cues, so you can close the app during a service.
+
+1. As an administrator, open **ProPresenter connection**. Save the private IPv4 address and port shown in ProPresenter’s network settings. Only use a trusted network because these messages travel unencrypted.
+2. Choose **Add cue**, a service item, a trigger and an action. To start or stop a timer in ProPresenter, choose **Start timer** or **Stop timer** and enter its **Timer ID**. You can also run a macro by ID, show a stage message or clear it. After a plan change, **Edit cue** can match a missing item to a new one or remove the cue.
+3. During rehearsal, **Send now** asks for confirmation and runs that saved action once, even with automatic cues off. Emergency hold blocks this test.
+4. An operator or administrator can switch **Automatic cues** on or off directly on the timer, including in focus mode. With **One controller at a time**, take control before enabling or testing cues. Check the switch after loading a service or saving changes. Both turn it off. Viewers can see the next cue and recent results.
+
+### Notifications and companion apps
+
+On iPhone, the widget and Live Activity use the same paused time as the phone, including hours and a plus sign for overtime. The widget keeps the timer value available to VoiceOver. The Dynamic Island icon identifies a running timer, a pause or an emergency hold for VoiceOver.
+
+Wear OS waits up to five seconds for a command reply. New countdown snapshots
+from the same kiosk keep the buttons disabled while a command is pending.
+Update both apps to match each reply to its command. If no reply arrives,
+check the phone before trying again.
+
+Android checks the saved reminder when an alarm arrives. Canceling a reminder
+silences a queued alarm. Moving the reminder to a later time keeps the new
+schedule even if the phone has already queued the earlier alarm.
+
 Phone notifications and companion apps require explicit enablement. The watch receives the last verified countdown from its paired phone through WatchConnectivity or Wear OS Data Layer. Its Start/Pause and Back/Next commands require a reachable, active and unlocked phone with a fresh matching timer snapshot and operator privileges. Lock-screen countdowns display the most recent synchronization time and estimate the remaining time locally in the background. The app refreshes when foregrounded. Android reminders are inexact wakeup alarms and are restored after reboot. iOS uses local notifications. Delivery follows operating-system notification settings.
+
+Wear OS, Android TV, and paused Android widgets and notifications round the countdown like the phone console. They show `00:01` through the last fraction of a second and `+00:01` after one full second of overtime.
 
 Build the phone and Wear OS bundles from the mobile directory:
 

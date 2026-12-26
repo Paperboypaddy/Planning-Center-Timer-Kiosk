@@ -35,7 +35,7 @@ let
     installPhase = ''
       runHook preInstall
       mkdir -p $out
-      node tv-host/build.js $out/host.js linux
+      node tv-host/build.js $out/host.js linux --release
       node design/icons.js $out/icons linux
       runHook postInstall
     '';

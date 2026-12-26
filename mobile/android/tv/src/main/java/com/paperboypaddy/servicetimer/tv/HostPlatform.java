@@ -48,7 +48,7 @@ final class HostPlatform {
         certificate = keys.getCertificate(TLS_KEY).getEncoded();
     }
 
-    SSLServerSocketFactory tls() throws Exception {
+    SSLContext tls() throws Exception {
         final PrivateKey privateKey = (PrivateKey) keys.getKey(TLS_KEY, null);
         final java.security.cert.X509Certificate leaf = (java.security.cert.X509Certificate) keys.getCertificate(TLS_KEY);
         X509ExtendedKeyManager manager = new X509ExtendedKeyManager() {
@@ -62,7 +62,7 @@ final class HostPlatform {
         };
         SSLContext ssl = SSLContext.getInstance("TLS");
         ssl.init(new KeyManager[] { manager }, null, random);
-        return ssl.getServerSocketFactory();
+        return ssl;
     }
 
     private byte[] bytes(int count) {
@@ -72,11 +72,6 @@ final class HostPlatform {
     private static byte[] digest(byte[] data) throws Exception { return MessageDigest.getInstance("SHA-256").digest(data); }
     private static String b64(byte[] data) { return Base64.encodeToString(data, Base64.NO_WRAP); }
     private static String b64url(byte[] data) { return Base64.encodeToString(data, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING); }
-    private static String hex(byte[] data) {
-        StringBuilder value = new StringBuilder();
-        for (byte b : data) value.append(String.format(Locale.ROOT, "%02x", b & 255));
-        return value.toString();
-    }
     private String symbols(String nonce) throws Exception {
         ArrayList<Integer> pool = new ArrayList<>();
         ALPHABET.codePoints().forEach(pool::add);
@@ -101,7 +96,7 @@ final class HostPlatform {
         return generator.generateKey();
     }
     private String read(String name) throws Exception {
-        AtomicFile f = file(name); if (!f.getBaseFile().exists()) return null;
+        AtomicFile f = file(name); if (!HostFiles.exists(f.getBaseFile())) return null;
         byte[] data = f.readFully();
         if (name.equals("host.oauth") || name.equals("host.config")) {
             if (data.length < 28) throw new IOException();
@@ -149,11 +144,12 @@ final class HostPlatform {
         try {
             JSONObject a = new JSONObject(raw); Object value = JSONObject.NULL;
             switch (method) {
+                case "elapsedMs": value = android.os.SystemClock.elapsedRealtime(); break;
                 case "qaPco": value = qaPco; break;
                 case "read": { String data = read(a.getString("name")); if(data!=null) value = new JSONObject(data); break; }
                 case "save": write(a.getString("name"), a.getJSONObject("value").toString()); break;
                 case "remove": file(a.getString("name")).delete(); break;
-                case "exists": value = file(a.getString("name")).getBaseFile().exists(); break;
+                case "exists": value = HostFiles.exists(file(a.getString("name")).getBaseFile()); break;
                 case "readText": value = read(a.getString("name")); break;
                 case "writeText": write(a.getString("name"), a.getString("text")); break;
                 case "rename": { String from = a.getString("from"), to = a.getString("to"); write(to, read(from)); file(from).delete(); break; }
@@ -161,10 +157,10 @@ final class HostPlatform {
                 case "randomToken": value = b64url(bytes(32)); break;
                 case "challenge": value = b64url(digest(a.getString("text").getBytes(StandardCharsets.UTF_8))); break;
                 case "equal": value = MessageDigest.isEqual(a.getString("a").getBytes(StandardCharsets.UTF_8), a.getString("b").getBytes(StandardCharsets.UTF_8)); break;
-                case "sha256Hex": value = hex(digest(a.getString("text").getBytes(StandardCharsets.UTF_8))); break;
+                case "sha256Hex": value = Hex.encode(digest(a.getString("text").getBytes(StandardCharsets.UTF_8))); break;
                 case "uuid": value = UUID.randomUUID().toString(); break;
                 case "fingerprint": value = b64(digest(certificate)); break;
-                case "fingerprintHex": value = hex(digest(certificate)); break;
+                case "fingerprintHex": value = Hex.encode(digest(certificate)); break;
                 case "symbols": value = symbols(a.getString("nonce")); break;
                 case "http": value = http(a); break;
                 default: throw new IllegalArgumentException();

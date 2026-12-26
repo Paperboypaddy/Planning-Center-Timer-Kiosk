@@ -1,7 +1,25 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { displayView } = require('../server/display-view');
+const { displaySnapshot, displayView } = require('../server/display-view');
+
+test('a running screen only queries network addresses while showing a code', () => {
+  let reads = 0, ttl = 0;
+  const picture = () => displaySnapshot({
+    location: { get addresses() { reads++; return ['https://192.0.2.' + reads]; }, fingerprint: 'test' },
+    pairing: { qrTtl: () => ttl, display: () => ({ emojis: 'symbols', ttl: 12 }) },
+    timer: { active: () => true, displaySnapshot: () => ({ active: true }) },
+    setupRequired: false,
+  });
+  assert.equal(picture().symbols, 'symbols');
+  assert.equal(reads, 0);
+  ttl = 100;
+  assert.equal(new URL(picture().locator).searchParams.get('address'), 'https://192.0.2.1');
+  assert.equal(new URL(picture().locator).searchParams.get('address'), 'https://192.0.2.2');
+  ttl = 0;
+  assert.equal(picture().locator, null);
+  assert.equal(reads, 2);
+});
 
 test('every kiosk moves through setup, sign-in, ready and timer', () => {
   const idle = { active: false, setupRequired: true, pcoConnected: false, locator: 'servicetimer://pair?x' };

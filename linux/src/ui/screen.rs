@@ -1,13 +1,14 @@
 //! The kiosk screen. Wording comes from the shared host, and the sizes match
 //! apple/Shared/KioskScreen.swift and the Android TV and Windows layouts.
-use crate::colors;
+use crate::{clock::SnapshotTime, colors};
+use crate::i18n::{self, tr};
 use gtk::{gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*};
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// 01:05, 1:00:00, or +00:30 once time has run out.
@@ -37,19 +38,24 @@ struct Picture {
     status: String,
 }
 
+/// Both the screen and the controls count from the host's last sample.
+pub(super) fn remaining(snapshot: &Value, age: Duration) -> f64 {
+    match (snapshot["deadline"].as_f64(), snapshot["now"].as_f64()) {
+        (Some(deadline), Some(now)) => deadline - now - age.as_millis() as f64,
+        _ => snapshot["remaining"].as_f64().unwrap_or(0.0),
+    }
+}
+
 fn picture(snapshot: Option<&Value>, age: Duration, starting: &str) -> Picture {
     let Some(s) = snapshot else {
         return Picture { eyebrow: "Service Timer".into(), title: starting.into(), ..Default::default() };
     };
-    let age_ms = age.as_secs_f64() * 1000.0;
+    let age_ms = age.as_millis() as f64;
     let view = &s["view"];
     let text = |name: &str| view[name].as_str().unwrap_or_default().to_owned();
     let screen = view["screen"].as_str().unwrap_or("ready");
     let timing = screen == "timer";
-    let remaining = match (s["deadline"].as_f64(), s["now"].as_f64()) {
-        (Some(deadline), Some(now)) => deadline - now - age_ms,
-        _ => s["remaining"].as_f64().unwrap_or(0.0),
-    };
+    let remaining = remaining(s, age);
     let over = timing && remaining < 0.0;
     let held = s["hold"].as_bool().unwrap_or(false);
     let danger = over || held;
@@ -78,16 +84,16 @@ fn picture(snapshot: Option<&Value>, age: Duration, starting: &str) -> Picture {
         cue: text("cue"),
         next: text("next"),
         symbols: s["symbols"].as_str().filter(|_| shows_symbols).unwrap_or_default().into(),
-        status: if age_ms > 2500.0 { format!("Reconnecting · {}s ago", age.as_secs()) } else { text("detail") },
+        status: if age_ms > 2500.0 { i18n::reconnecting(age.as_secs()) } else { text("detail") },
     }
 }
 
 impl Picture {
     /// For a screen reader.
     fn spoken(&self) -> String {
-        let clock = self.clock.as_ref().filter(|_| self.timing).map(|(clock, _)| format!("Countdown {clock}"));
-        let symbols = (!self.symbols.is_empty()).then(|| format!("Pairing symbols {}", self.symbols));
-        let code = self.codes.iter().chain(&self.small_codes).next().map(|_| "Code to scan in Service Timer".into());
+        let clock = self.clock.as_ref().filter(|_| self.timing).map(|(clock, _)| i18n::spoken_clock(clock));
+        let symbols = (!self.symbols.is_empty()).then(|| i18n::spoken_symbols(&self.symbols));
+        let code = self.codes.iter().chain(&self.small_codes).next().map(|_| tr("Code to scan in Service Timer").into());
         let lines = [Some(self.eyebrow.clone()), Some(self.title.clone()), clock, Some(self.message.clone()), Some(self.cue.clone()), Some(self.next.clone()),
             symbols, code, Some(self.status.clone())];
         lines.into_iter().flatten().filter(|line| !line.is_empty()).collect::<Vec<_>>().join(". ")
@@ -120,7 +126,7 @@ mod imp {
     #[derive(Default)]
     pub struct KioskScreen {
         pub snapshot: RefCell<Option<Value>>,
-        pub received: Cell<Option<Instant>>,
+        pub received: Cell<Option<SnapshotTime>>,
         pub starting: RefCell<String>,
         pub(super) shown: RefCell<Picture>,
         textures: RefCell<HashMap<String, Option<gdk::Texture>>>,
@@ -147,7 +153,7 @@ mod imp {
 
     impl KioskScreen {
         pub fn refresh(&self) {
-            let age = self.received.get().map_or(Duration::ZERO, |at| at.elapsed());
+            let age = self.received.get().map_or(Duration::ZERO, SnapshotTime::elapsed);
             let next = picture(self.snapshot.borrow().as_ref(), age, &self.starting.borrow());
             if *self.shown.borrow() != next {
                 self.obj().update_property(&[gtk::accessible::Property::Label(&next.spoken())]);
@@ -257,7 +263,7 @@ mod imp {
 
             let mut bottom = Vec::new();
             if !shown.symbols.is_empty() {
-                bottom.push(self.line("Match on phone", 3.0 * u, Weight::Normal, colors::TEXT, full, 1, 1.0));
+                bottom.push(self.line(tr("Match on phone"), 3.0 * u, Weight::Normal, colors::TEXT, full, 1, 1.0));
                 bottom.push(self.line(&shown.symbols, 5.0 * u, Weight::Normal, colors::TEXT, full, 1, 1.0));
             }
             let status = (!shown.status.is_empty()).then(|| self.line(&shown.status, 2.3 * u, Weight::Medium, muted, full, 1, 0.6));
@@ -329,7 +335,7 @@ glib::wrapper! {
 impl KioskScreen {
     pub fn new() -> Self {
         let screen: Self = glib::Object::builder().property("hexpand", true).property("vexpand", true).build();
-        screen.start_with("Starting…");
+        screen.start_with(tr("Starting…"));
         let weak = screen.downgrade();
         glib::timeout_add_local(Duration::from_millis(100), move || match weak.upgrade() {
             Some(screen) => {
@@ -346,7 +352,7 @@ impl KioskScreen {
         self.imp().refresh();
     }
     pub fn update(&self, snapshot: Value) {
-        self.imp().received.set(Some(Instant::now()));
+        self.imp().received.set(Some(SnapshotTime::now()));
         self.imp().snapshot.replace(Some(snapshot));
         self.imp().refresh();
     }
@@ -373,7 +379,7 @@ mod tests {
         assert_eq!(at(&timer, 0).symbols, "🦊 🎩");
         let later = at(&timer, 10);
         assert_eq!(later.clock, Some(("00:55".into(), colors::WARNING)));
-        assert_eq!((later.symbols.as_str(), later.status.as_str()), ("", "Reconnecting · 10s ago"));
+        assert_eq!((later.symbols.as_str(), later.status.as_str()), ("", i18n::reconnecting(10).as_str()));
         let over = at(&timer, 70);
         assert_eq!((over.clock, over.message.as_str(), over.danger), (Some(("+00:05".into(), colors::DANGER)), "Overtime", true));
         assert!(at(&timer, 0).small_codes.is_empty());
@@ -381,7 +387,17 @@ mod tests {
         assert_eq!(at(&timer, 0).small_codes, ["servicetimer://pair"]);
         timer["hold"] = true.into();
         assert_eq!(at(&timer, 0).clock.unwrap().1, colors::DANGER);
-        assert!(at(&timer, 0).spoken().contains("Countdown 01:05"));
+        assert!(at(&timer, 0).spoken().contains(&i18n::spoken_clock("01:05")));
+    }
+
+    #[test]
+    fn wake_expires_symbols_but_keeps_the_held_countdown_frozen() {
+        let held = json!({ "now": 1000, "deadline": null, "remaining": 16_500, "hold": true,
+            "symbols": "🦊 🎩", "symbolsTtl": 3000, "view": { "screen": "timer", "message": "Stand by" } });
+        let wake = picture(Some(&held), Duration::from_secs(3600), "");
+        assert_eq!(wake.clock, Some(("00:17".into(), colors::DANGER)));
+        assert_eq!(wake.message, "Stand by");
+        assert!(wake.symbols.is_empty());
     }
 
     #[test]

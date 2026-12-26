@@ -20,7 +20,8 @@ async function fixture(t) {
   await once(pco, 'listening');
   t.after(() => { pco.close(); pco.closeAllConnections(); });
   const kiosk = createKiosk({ pcoBase: 'http://127.0.0.1:' + pco.address().port, config: { pco: { apiKey: 'synthetic' },
-    services: [{ id: 'morning', name: 'Morning service', serviceId: '12', serviceTypeId: '11' }] } });
+    services: [{ id: 'morning', name: 'Morning service', serviceId: '12', serviceTypeId: '11' },
+      { id: 'evening', name: 'Evening service', serviceId: '13', serviceTypeId: '11' }] } });
   function boot() {
     const host = kiosk.boot();
     return { host, display: host.display, local: host.local, admin: host.phone(), operator: host.phone(), viewer: host.phone() };
@@ -60,6 +61,80 @@ test('server enforces account roles, revokes changed roles and attributes timer 
   assert.equal((await operator('auth/login', {username:'operator',password:'synthetic-operator'})).data.account.role,'viewer');
   assert.equal((await operator('timer', {action:'start',revision:loaded.revision})).status,403);
   assert.equal((await local('timer')).data.account.role,'admin');
+});
+
+test('viewers see the loaded plan and history, operators can preview other services and show the QR', async t => {
+  const { host, local, viewer, operator } = (await fixture(t)).boot();
+  await local('auth/setup', { username: 'owner', password: 'synthetic-owner' });
+  for (const [role, phone] of [['viewer', viewer], ['operator', operator]]) {
+    const account = { username: role, role, password: 'synthetic-password' };
+    assert.equal((await local('operators', account)).status, 200);
+    assert.equal((await phone('auth/login', account)).status, 200);
+    for (const route of ['operators', 'displays', 'network', 'wifi/status', 'update/progress']) {
+      assert.equal((await phone(route)).status, 403, route);
+    }
+    for (const route of ['operators/remove', 'displays/enroll', 'displays/revoke', 'services/remove']) {
+      assert.equal((await phone(route, {})).status, 403, route);
+    }
+    assert.equal((await phone('pco/oauth', undefined, { method: 'DELETE' })).status, 403);
+  }
+  assert.deepEqual((await viewer('state')).data.services, []);
+  assert.equal((await operator('state')).data.services.length, 2);
+  assert.equal((await operator('pco/status')).status, 200);
+  const revision = (await operator('timer')).data.revision;
+  assert.equal((await operator('timer', { action: 'load', id: 'morning', revision })).status, 200);
+  assert.equal((await viewer('timer')).data.items[0].title, 'Welcome');
+  for (const route of ['timer/events', 'timer/history', 'timer/history/summary']) {
+    assert.equal((await viewer(route)).status, 200, route);
+  }
+  assert.equal((await host.phone()('pairing/showqr', {})).status, 401);
+  assert.equal((await viewer('pairing/showqr', {})).status, 403);
+  assert.equal(host.display().locator, null);
+  assert.equal((await operator('pairing/showqr', {})).status, 200);
+  assert.ok(host.display().locator);
+  const state = (await viewer('state')).data;
+  assert.deepEqual(state.services.map(service => service.id), ['morning']);
+  assert.equal(state.reboot, undefined);
+  for (const route of ['timer/plan', 'timer/plan/check']) {
+    assert.equal((await viewer(route + '?id=evening')).status, 403);
+    assert.equal((await viewer(route, { id: 'evening' })).status, 403);
+    assert.equal((await operator(route + '?id=evening')).status, 200);
+  }
+  for (const route of ['pco/status', 'pco/plans', 'tv/status']) assert.equal((await viewer(route)).status, 403, route);
+});
+
+test('removing a service respects holds, ends only its own run and keeps history after restart', async t => {
+  const f = await fixture(t);
+  const { local, display, admin, host } = f.boot();
+  await admin('auth/setup', { username: 'owner', password: 'synthetic-owner', setupToken: setupToken(host) });
+  const remove = id => admin('services/remove', { id });
+  const command = async action => {
+    const { revision } = (await admin('timer')).data;
+    const reply = await admin('timer', { action, revision, id: 'morning' });
+    assert.equal(reply.status, 200);
+    return reply.data;
+  };
+  await command('load');
+  const held = await command('hold');
+  assert.equal((await remove('missing')).status, 404);
+  const refused = await remove('morning');
+  assert.deepEqual([refused.status, refused.data.code], [409, 'held']);
+  assert.equal((await remove('evening')).status, 200);
+  assert.equal((await local('timer')).data.revision, held.revision);
+  assert.equal(display().hold, true);
+  await command('releaseHold');
+  assert.equal((await remove('morning')).status, 200);
+  assert.equal((await remove('morning')).status, 404);
+  assert.equal(display().active, false);
+  const restarted = f.boot();
+  const state = (await restarted.local('state')).data;
+  assert.deepEqual(state.services, []);
+  assert.equal(state.activeServiceId, null);
+  const history = (await restarted.local('timer/history')).data;
+  assert.equal(history.active, null);
+  assert.deepEqual(history.runs.map(run => run.reason), ['deleted']);
+  const event = (await restarted.local('timer/events')).data.events[0];
+  assert.deepEqual([event.action, event.serviceId, event.actor.username], ['deleted', 'morning', 'owner']);
 });
 
 test('live exact duration, hold, cue, undo, stale plan protection and durable history', async t => {

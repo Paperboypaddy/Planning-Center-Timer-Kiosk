@@ -41,6 +41,6 @@ public abstract partial class CardPage : UserControl, IControlPage
     protected async Task ShowCodeAsync()
     {
         await Session.Kiosk.PostAsync("pairing/showqr");
-        Session.Notify("The code is on the kiosk screens for one minute.");
+        Session.Notify(Strings.CodeShown);
     }
 }

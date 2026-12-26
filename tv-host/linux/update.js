@@ -39,11 +39,22 @@ async function getUpdateInfo({ repo, version, includePrereleases = false, fetch 
   if (response.status === 404) return none;
   if (!response.ok) throw new Error(`GitHub answered ${response.status}.`);
   const json = await response.json();
-  const release = Array.isArray(json) ? json[0] : json;
-  if (!parseVersion(release?.tag_name)) return none;
-  const latest = release.tag_name.replace(/^v/, '');
-  return { version, latestVersion: latest, updateAvailable: compareVersions(latest, version) > 0,
-    releaseUrl: `${releasesUrl(repo)}/tag/${release.tag_name}`, publishedAt: release.published_at || null, prerelease: !!release.prerelease };
+  // The first entry may be an unrelated app tag or an older maintenance
+  // release. Only offer versions the Linux updater accepts.
+  let best = none;
+  for (const release of Array.isArray(json) ? json : [json]) {
+    const tag = release?.tag_name;
+    if (release?.draft || typeof tag !== 'string' || tag.trim() !== tag) continue;
+    const latest = tag.replace(/^v/, '');
+    const parsed = parseVersion(tag);
+    if (!parsed || latest.length > 64 || parsed.prerelease?.some(part => !/^[0-9A-Za-z]+$/.test(part))) continue;
+    const prerelease = !!(release.prerelease || parsed.prerelease);
+    if (prerelease && !includePrereleases) continue;
+    if (best.latestVersion && compareVersions(latest, best.latestVersion) <= 0) continue;
+    best = { version, latestVersion: latest, updateAvailable: compareVersions(latest, version) > 0,
+      releaseUrl: `${releasesUrl(repo)}/tag/${tag}`, publishedAt: release.published_at || null, prerelease };
+  }
+  return best;
 }
 
 // The updater runs as root and writes its progress where the app can only read.

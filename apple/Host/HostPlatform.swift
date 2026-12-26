@@ -176,6 +176,7 @@ final class TVHostPlatform {
   let identity: SecIdentity?
   let certificate: Data
   private let folder: URL
+  private let clockOrigin = ContinuousClock().now
   private let qaPco: Bool
   private let demo: Bool
   init(demo: Bool = false) throws {
@@ -263,6 +264,9 @@ final class TVHostPlatform {
       }
       var value: Any = NSNull()
       switch method {
+      case "elapsedMs":
+        let elapsed = clockOrigin.duration(to: ContinuousClock().now).components
+        value = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
       case "qaPco": value = qaPco
       case "read":
         if let data = try secrets.read(secretName()) {

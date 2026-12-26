@@ -13,16 +13,26 @@ import 'src/api.dart';
 import 'src/controller.dart' as app;
 import 'src/models.dart';
 import 'src/platform.dart';
+import 'ui/localization.dart';
 
 part 'ui/design.dart';
 part 'ui/connect.dart';
 part 'ui/console.dart';
+part 'ui/cues.dart';
 part 'ui/sheets.dart';
 part 'ui/preferences.dart';
-part 'ui/localization.dart';
 part 'ui/network.dart';
 part 'ui/plans.dart';
 part 'ui/production.dart';
+
+extension _Strings on BuildContext {
+  ServiceTimerStrings get strings =>
+      ServiceTimerStrings(Localizations.localeOf(this).languageCode);
+
+  String tr(String text) => strings.tr(text);
+  String phrase(String key, Map<String, Object?> values) =>
+      strings.phrase(key, values);
+}
 
 void main() => runApp(
   ServiceTimerApp(
@@ -54,24 +64,6 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     _navigator.currentState?.popUntil((route) => route.isFirst);
   }
 
-  /// A scanned kiosk that still needs Planning Center goes straight to the
-  /// real sign-in, then to choosing a service. This runs once for each scan.
-  void _signInAfterScan() {
-    final c = controller;
-    if (!c.takePcoSignIn()) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || c != controller || !await c.connectPlanningCenter()) {
-        return;
-      }
-      // Unlocking the app rebuilds the navigator, so look it up afterwards.
-      await WidgetsBinding.instance.endOfFrame;
-      final context = _navigator.currentContext;
-      if (context != null && context.mounted && c == controller) {
-        await _services(context, c);
-      }
-    });
-  }
-
   void _setFocus(bool value) => setState(() => _focused = value);
 
   void _toggleDemo() => _swapPractice();
@@ -100,8 +92,6 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     WidgetsBinding.instance.addObserver(this);
     _page = controller.page;
     controller.addListener(_dismissStaleRoutes);
-    // Practice kiosks never sign in, so only the real controller matters.
-    widget.controller.addListener(_signInAfterScan);
     settings.productionPlatform.setCommandHandler(
       (data) => controller.companionCommand(data),
     );
@@ -125,7 +115,6 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
     WidgetsBinding.instance.removeObserver(this);
     settings.productionPlatform.setCommandHandler(null);
     controller.removeListener(_dismissStaleRoutes);
-    widget.controller.removeListener(_signInAfterScan);
     _demo?.dispose();
     widget.controller.dispose();
     super.dispose();
@@ -155,6 +144,7 @@ class _ServiceTimerAppState extends State<ServiceTimerApp>
           supportedLocales: const [
             Locale('en'),
             Locale('ko'),
+            Locale('es'),
             Locale('en', 'GB'),
             Locale('en', 'US'),
             Locale('en', 'AU'),
@@ -223,11 +213,13 @@ class _Session extends InheritedWidget {
 extension _SessionAccess on BuildContext {
   _Session get session => dependOnInheritedWidgetOfExactType<_Session>()!;
   OperatorSettings get prefs => session.settings;
-  bool get restricted =>
+  bool get readOnly =>
       prefs.observerMode ||
       prefs.controlsLocked ||
       !session.controller.canOperate ||
       session.controller.timer?.held == true;
+  bool get restricted =>
+      readOnly || session.controller.timer?.needsControl == true;
 }
 
 KeyEventResult _handleProductionShortcut(
@@ -237,7 +229,7 @@ KeyEventResult _handleProductionShortcut(
 ) {
   if (event is! KeyDownEvent ||
       ModalRoute.of(context)?.isCurrent == false ||
-      !c.canSendProductionCommand ||
+      !c.canUseOperatorControls ||
       c.timer == null) {
     return KeyEventResult.ignored;
   }
@@ -251,7 +243,7 @@ KeyEventResult _handleProductionShortcut(
     unawaited(c.command('hold'));
     return KeyEventResult.handled;
   }
-  if (timer.held) return KeyEventResult.ignored;
+  if (timer.held || timer.needsControl) return KeyEventResult.ignored;
   if ([
     LogicalKeyboardKey.space,
     LogicalKeyboardKey.mediaPlayPause,

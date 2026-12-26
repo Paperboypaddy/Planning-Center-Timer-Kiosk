@@ -11,10 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** One runtime per TV process, independent of its display activity. */
 object HostRuntime {
@@ -22,9 +20,23 @@ object HostRuntime {
     private val worker = Executors.newSingleThreadExecutor()
     private var js: QuickJs? = null
     private var server: NanoHTTPD? = null
-    private var registration: NsdManager.RegistrationListener? = null
+    private val advertisement = HostAdvertisement<NsdManager.RegistrationListener>()
     @Volatile private var ready = false
     @Volatile private var port = 0
+
+    private suspend fun setLanguage(engine: QuickJs, app: Context) {
+        val language = JSONObject.quote(app.getString(R.string.display_language))
+        engine.evaluate<Any?>("globalThis.TVNativeLanguage = $language")
+    }
+
+    // The foreground host outlives the display activity on a language change.
+    @JvmStatic fun updateLanguage(context: Context) {
+        val app = context.applicationContext
+        worker.execute {
+            val engine = js ?: return@execute
+            runBlocking { setLanguage(engine, app) }
+        }
+    }
 
     @JvmStatic fun start(context: Context, qaPco: Boolean) {
         val app = context.applicationContext
@@ -36,7 +48,10 @@ object HostRuntime {
                 engine.define("TVNative") {
                     function("call") { args -> platform.call(args[0] as String, args[1] as String) }
                 }
-                runBlocking { engine.evaluate<Any?>(app.assets.open("service-timer-host.js").bufferedReader().use { it.readText() }) }
+                runBlocking {
+                    setLanguage(engine, app)
+                    engine.evaluate<Any?>(app.assets.open("service-timer-host.js").bufferedReader().use { it.readText() })
+                }
                 js = engine
                 val http = object : NanoHTTPD(0) {
                     override fun serve(session: IHTTPSession): Response {
@@ -64,6 +79,9 @@ object HostRuntime {
                             val headers = result.getJSONObject("headers")
                             for (name in headers.keys()) response.addHeader(name, headers.getString(name))
                             response
+                        } catch (error: TimeoutException) {
+                            newFixedLengthResponse(Response.Status.SERVICE_UNAVAILABLE, "application/json",
+                                "{\"error\":\"TV kiosk is busy. Refresh before trying again.\"}")
                         } catch (error: Exception) {
                             android.util.Log.w("ServiceTimerHost", "Request processing failed: ${error.javaClass.simpleName}")
                             newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"TV request could not be completed.\"}")
@@ -76,22 +94,14 @@ object HostRuntime {
                         if (getRunning().size >= CONNECTIONS) client.close() else super.exec(client)
                     }
                 })
-                http.makeSecure(platform.tls(), arrayOf("TLSv1.2", "TLSv1.3"))
+                val tls = platform.tls()
+                http.makeSecure(tls.serverSocketFactory, HostProtocols.select(tls.supportedSSLParameters.protocols))
                 http.start(15000, false)
                 server = http
                 port = http.listeningPort
                 ready = true
                 android.util.Log.i("ServiceTimerHost", "Local TLS listener ready on port $port")
-                val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
-                val listener = object : NsdManager.RegistrationListener {
-                    override fun onServiceRegistered(info: NsdServiceInfo) {}
-                    override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {}
-                    override fun onServiceUnregistered(info: NsdServiceInfo) {}
-                    override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
-                }
-                registration = listener
-                val info = NsdServiceInfo().apply { serviceName = "Service Timer TV"; serviceType = "_servicetimer._tcp."; port = this@HostRuntime.port }
-                nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+                advertise(app)
             } catch (error: Exception) {
                 android.util.Log.e("ServiceTimerHost", "Host initialization failed: ${error.javaClass.simpleName}")
                 ready = false
@@ -100,29 +110,46 @@ object HostRuntime {
             }
         }
     }
+    private fun advertise(app: Context) {
+        advertisement.ensure {
+            val nsd = app.getSystemService(NsdManager::class.java) ?: return@ensure null
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(info: NsdServiceInfo) {}
+                override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
+                    worker.execute { advertisement.ended(this) }
+                }
+                override fun onServiceUnregistered(info: NsdServiceInfo) {
+                    worker.execute { advertisement.ended(this) }
+                }
+                override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
+            }
+            val info = NsdServiceInfo().apply {
+                serviceName = "Service Timer TV"
+                serviceType = "_servicetimer._tcp."
+                port = this@HostRuntime.port
+            }
+            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+            listener
+        }
+    }
     private fun evaluate(function: String, raw: String): JSONObject {
         check(ready)
-        return worker.submit<JSONObject> {
+        return HostRequest.run(worker, 5000) {
             val engine = checkNotNull(js)
             val value = runBlocking { engine.evaluate<String>("await $function(${JSONObject.quote(raw)})") }
             JSONObject(value)
-        }.get(45, TimeUnit.SECONDS)
+        }
     }
     @JvmStatic fun display(): JSONObject {
-        val addresses = JSONArray()
-        for (network in NetworkInterface.getNetworkInterfaces()) {
-            if (!network.isUp || network.isLoopback) continue
-            for (address in network.inetAddresses) {
-                if (address is Inet4Address && !address.isLoopbackAddress && !address.isLinkLocalAddress) {
-                    addresses.put("https://${address.hostAddress}:$port")
-                }
-            }
-        }
+        val addresses = JSONArray(HostAddresses.current(port))
         return evaluate("serviceTimerDisplay", addresses.toString())
     }
-    @JvmStatic fun refresh() {
+    @JvmStatic fun refresh(context: Context) {
         if (!ready) return
+        val app = context.applicationContext
         worker.execute {
+            if (!ready) return@execute
+            advertise(app)
             try { runBlocking { js?.evaluate<Any?>("serviceTimerRefresh()") } } catch (_: Exception) { }
         }
     }
@@ -130,9 +157,7 @@ object HostRuntime {
         val app = context.applicationContext
         worker.execute {
             ready = false
-            val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
-            registration?.let { try { nsd.unregisterService(it) } catch (_: Exception) {} }
-            registration = null
+            advertisement.stop { app.getSystemService(NsdManager::class.java)?.unregisterService(it) }
             server?.stop(); server = null
             js?.close(); js = null
         }

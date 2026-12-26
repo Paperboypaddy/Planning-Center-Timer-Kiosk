@@ -79,7 +79,7 @@ public sealed class PinnedHttps : IDisposable
         catch (Exception error) when (error is SocketException or IOException or AuthenticationException ||
             (error is OperationCanceledException && !cancel.IsCancellationRequested))
         {
-            throw new KioskException(0, "Could not verify that kiosk. Check its address and the network.", inner: error);
+            throw new KioskException(0, Strings.VerifyKiosk, inner: error);
         }
         return new KioskEndpoint(name, address, seen!);
     }
@@ -90,6 +90,7 @@ public sealed class PinnedHttps : IDisposable
     {
         using var request = new HttpRequestMessage(method, new Uri(address, "/api/" + path));
         request.Headers.CacheControl = new() { NoStore = true };
+        request.Headers.AcceptLanguage.ParseAdd(Strings.Language);
         if (cookie != null) request.Headers.TryAddWithoutValidation("Cookie", cookie);
         if (body != null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
 
@@ -99,17 +100,17 @@ public sealed class PinnedHttps : IDisposable
         {
             using var response = await client.SendAsync(request, deadline.Token);
             var status = (int)response.StatusCode;
-            if (status is >= 300 and < 400) throw new KioskException(502, "Unexpected redirect from the kiosk.");
+            if (status is >= 300 and < 400) throw new KioskException(502, Strings.Redirect);
             var data = Json.ParseObject(await response.Content.ReadAsStringAsync(deadline.Token));
             if (status >= 400) throw KioskException.From(status, data);
-            return (data ?? throw new KioskException(502, "The kiosk returned an invalid response."), SessionCookie(response));
+            return (data ?? throw new KioskException(502, Strings.InvalidResponse), SessionCookie(response));
         }
         catch (Exception error) when (error is HttpRequestException or IOException ||
             (error is OperationCanceledException && !cancel.IsCancellationRequested))
         {
             throw new KioskException(0, error.InnerException is AuthenticationException
-                ? "This kiosk has a different certificate now. Remove it and pair again."
-                : "The kiosk did not answer. Check the network.", inner: error);
+                ? Strings.NewCertificate
+                : Strings.NoAnswer, inner: error);
         }
     }
 

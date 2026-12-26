@@ -76,8 +76,9 @@ class _Option extends StatelessWidget {
 Future<T?> _sheet<T>(
   BuildContext context,
   String title,
-  Widget body,
-) => showModalBottomSheet<T>(
+  Widget body, {
+  bool literalTitle = false,
+}) => showModalBottomSheet<T>(
   sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
       ? AnimationStyle.noAnimation
       : null,
@@ -101,7 +102,7 @@ Future<T?> _sheet<T>(
                   child: Semantics(
                     header: true,
                     child: Text(
-                      context.tr(title),
+                      literalTitle ? title : context.tr(title),
                       style: _type(24, weight: FontWeight.w700, spacing: -.6),
                     ),
                   ),
@@ -231,7 +232,12 @@ Future<void> _schedule(
           ),
           for (final time in timer.times)
             _Option(
-              title: time['timeType']?.toString() ?? context.tr('Service'),
+              title: switch (time['timeType']) {
+                'service' ||
+                'rehearsal' ||
+                'other' => context.tr(time['timeType']),
+                _ => time['timeType']?.toString() ?? context.tr('Service'),
+              },
               detail: _date(context, time['startsAt']),
               icon: Icons.schedule_rounded,
               highlight: timer.data['schedule'] == time['id'],
@@ -247,9 +253,10 @@ Future<void> _schedule(
   if (await _confirm(
         context,
         'Follow schedule?',
-        context.korean
-            ? '${_date(context, choice['startsAt'])}에 시작하는 일정으로 현재 카운트다운을 바꿉니다.'
-            : 'The countdown will follow the plan starting ${_date(context, choice['startsAt'])}. This replaces the current countdown.',
+        context.phrase(
+          'The countdown will follow the plan starting {time}. This replaces the current countdown.',
+          {'time': _date(context, choice['startsAt'])},
+        ),
         action: 'Follow',
       ) &&
       context.mounted) {
@@ -258,6 +265,7 @@ Future<void> _schedule(
 }
 
 Future<void> _services(BuildContext context, app.TimerController c) async {
+  if (c.timer?.needsControl == true) return;
   await c.refreshServices();
   while (c.page == app.Page.timer && c.message == null) {
     if (!context.mounted) return;
@@ -309,9 +317,7 @@ Future<void> _services(BuildContext context, app.TimerController c) async {
     if (service != null &&
         await _confirm(
           context,
-          context.korean
-              ? '${service['name']}을(를) 불러올까요?'
-              : 'Load ${service['name']}?',
+          context.phrase('Load {name}?', {'name': service['name']}),
           'The first item will appear paused on the TV, replacing the current countdown.',
           action: 'Load',
         ) &&
@@ -329,6 +335,36 @@ Future<void> _settings(BuildContext context, app.TimerController c) async {
     Builder(
       builder: (sheet) => Column(
         children: [
+          if (c.canAdminister && !c.demoMode && c.timer?.control != null)
+            ListenableBuilder(
+              listenable: c,
+              builder: (context, _) {
+                final control = c.timer?.control;
+                if (!c.canAdminister || control == null) {
+                  return const SizedBox();
+                }
+                return SwitchListTile(
+                  title: Text(context.tr('One controller at a time')),
+                  subtitle: Text(
+                    context.tr(
+                      'Operators must take control before running the timer.',
+                    ),
+                  ),
+                  value: control.enabled,
+                  onChanged: c.canUseOperatorControls
+                      ? (enabled) {
+                          Navigator.pop(sheet);
+                          unawaited(
+                            c.changeControl(
+                              control,
+                              enabled ? 'enable' : 'disable',
+                            ),
+                          );
+                        }
+                      : null,
+                );
+              },
+            ),
           for (final (id, title, icon) in [
             if (!context.restricted &&
                 !c.reconnecting &&

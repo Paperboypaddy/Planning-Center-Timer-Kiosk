@@ -30,17 +30,15 @@ public static class Pairing
     {
         using var connection = new RemoteConnection(kiosk.Id, kiosk.Address);
         var started = Stopwatch.GetTimestamp();
-        var data = await connection.PostAsync("pairing/start", null, cancel);
+        var own = PairingSymbols.Commitment();
+        var data = await connection.PostAsync("pairing/start", new JsonObject { ["commit"] = own.Commit }, cancel);
+        var request = data.Text("id");
+        var theirs = data.Text("nonce");
+        if (request == null || theirs == null) throw new KioskException(502, Strings.InvalidPairing);
+        // Sent only now that the kiosk has committed to its own number.
+        await connection.PostAsync("pairing/reveal", new JsonObject { ["id"] = request, ["nonce"] = own.Nonce }, cancel);
         var lifetime = TimeSpan.FromMilliseconds(Math.Clamp(data.Number("ttl") ?? 0, 0, 30000)) - Stopwatch.GetElapsedTime(started);
-        try
-        {
-            return new PairPrompt(kiosk, data.Text("id") ?? throw new FormatException(),
-                PairingSymbols.For(kiosk.Certificate, data.Text("nonce") ?? throw new FormatException()), lifetime);
-        }
-        catch (FormatException)
-        {
-            throw new KioskException(502, "The kiosk returned an invalid pairing response.");
-        }
+        return new PairPrompt(kiosk, request, PairingSymbols.For(kiosk.Certificate, PairingSymbols.Seed(theirs, own.Nonce)), lifetime);
     }
 
     public static async Task FinishAsync(PairPrompt prompt, bool confirmed, CancellationToken cancel = default)
@@ -61,7 +59,7 @@ public static class Pairing
             }
             catch (KioskException) { }
         }
-        throw new KioskException(400, "Could not verify the kiosk in this link. Check that both devices use the same network.");
+        throw new KioskException(400, Strings.VerifyLink);
     }
 }
 

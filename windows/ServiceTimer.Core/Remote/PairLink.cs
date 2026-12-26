@@ -13,7 +13,7 @@ public sealed partial record PairLink(string Id, IReadOnlyList<Uri> Addresses, s
         if (text.Length > 2048 || !Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme != "servicetimer" || url.Host != "pair" ||
             url.UserInfo != "" || url.AbsolutePath is not ("" or "/") || url.Fragment != "")
         {
-            throw new FormatException("This is not a kiosk pairing link.");
+            throw new FormatException(Strings.NotLink);
         }
         var query = UrlQuery.Parse(url.Query);
         var id = query.Single("id");
@@ -22,7 +22,7 @@ public sealed partial record PairLink(string Id, IReadOnlyList<Uri> Addresses, s
         if (id == null || !IsFingerprint(id) || addresses.Count is 0 or > 5 ||
             query["setupToken"].Count() > 1 || (token != null && !Token().IsMatch(token)))
         {
-            throw new FormatException("This pairing link is damaged. Copy it again.");
+            throw new FormatException(Strings.BrokenLink);
         }
         return new PairLink(id, [.. addresses.Select(KioskAddress.Parse).Distinct()], token);
     }
@@ -50,7 +50,7 @@ public static class KioskAddress
         if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps || url.Host == "" ||
             url.UserInfo != "" || url.AbsolutePath != "/" || url.Query != "" || url.Fragment != "" || url.Port < 1)
         {
-            throw new FormatException("Enter a kiosk name or IP address, optionally with a port.");
+            throw new FormatException(Strings.InvalidAddress);
         }
         return new UriBuilder(Uri.UriSchemeHttps, url.Host, url.Port).Uri;
     }

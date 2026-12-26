@@ -28,9 +28,8 @@ public sealed class HostRuntime : IAsyncDisposable
 
     /// <summary>
     /// Raised once for every change to the timer, whoever made it: another item,
-    /// start, pause, hold, cue or service. This is the place for outputs such as
-    /// MIDI or ProPresenter cues to subscribe. Handlers run on a pool thread and
-    /// cannot delay the kiosk.
+    /// start, pause, hold, cue or service. Handlers run on a pool thread.
+    /// ProPresenter cues use the host clock independently of the display.
     /// </summary>
     public event Action<TimerChange>? TimerChanged;
 
@@ -53,14 +52,15 @@ public sealed class HostRuntime : IAsyncDisposable
     public static Task<HostRuntime> StartAsync(string folder) => StartAsync(folder, null, KioskListener.PreferredPorts);
 
     /// <summary>For unit tests, which supply their own Planning Center.</summary>
-    internal static async Task<HostRuntime> StartAsync(string folder, HttpMessageHandler? network, IReadOnlyList<int> ports)
+    internal static async Task<HostRuntime> StartAsync(string folder, HttpMessageHandler? network, IReadOnlyList<int> ports,
+        HttpMessageHandler? output = null)
     {
         var store = new ProtectedStore(folder);
         Directory.CreateDirectory(folder);
         LegacyImport.Run(store);
         var identity = KioskIdentity.LoadOrCreate(store);
         var platform = new HostPlatform(store, identity.Certificate.RawData, network);
-        var engine = await HostEngine.StartAsync(platform);
+        var engine = await HostEngine.StartAsync(platform, output);
         var listener = await KioskListener.StartAsync(new NetworkDispatch(engine), identity.Certificate, ports);
         return new HostRuntime(identity, platform, engine, listener);
     }
@@ -71,9 +71,11 @@ public sealed class HostRuntime : IAsyncDisposable
     }
 
     /// <summary>What the kiosk screen shows now.</summary>
-    public async Task<DisplaySnapshot> DisplayAsync()
+    public Task<DisplaySnapshot> DisplayAsync() => DisplayAsync(FindAddresses);
+
+    internal async Task<DisplaySnapshot> DisplayAsync(Func<int, JsonArray> scan)
     {
-        var raw = await engine.CallNowAsync("serviceTimerDisplay", Addresses().ToJsonString());
+        var raw = await engine.CallNowAsync("serviceTimerDisplay", Addresses(scan).ToJsonString());
         var current = DisplaySnapshot.Parse(raw);
         var previous = Interlocked.Exchange(ref latest, current);
         if (TimerChanged is { } changed && !current.SameTimer(previous))
@@ -93,9 +95,14 @@ public sealed class HostRuntime : IAsyncDisposable
         catch (Exception error) { AppLog.Write("Planning Center refresh failed", error); }
     }
 
-    private JsonArray Addresses()
+    private JsonArray Addresses(Func<int, JsonArray> scan)
     {
-        if (Environment.TickCount64 >= addresses.Until) addresses = (Environment.TickCount64 + 5000, FindAddresses(Port));
+        var now = Environment.TickCount64;
+        if (now < addresses.Until) return addresses.List;
+        // An adapter can disappear while Windows reads its properties. Keep
+        // drawing the local timer and retry the scan on the next display poll.
+        try { addresses = (now + 5000, scan(Port)); }
+        catch (NetworkInformationException) { return []; }
         return addresses.List;
     }
 
