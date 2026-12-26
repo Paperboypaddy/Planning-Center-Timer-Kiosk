@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Service Timer</string>
+    <string name="open_phone">Abre Service Timer en tu teléfono</string>
+    <string name="synced">Sincronizado con el teléfono</string>
+    <string name="confirmed">Acción confirmada</string>
+    <string name="refresh">Actualiza en tu teléfono</string>
+    <string name="sending">Enviando…</string>
+    <string name="unavailable">Teléfono no disponible</string>
+    <string name="empty">Sin cuenta regresiva</string>
+    <string name="start">Iniciar</string>
+    <string name="pause">Pausar</string>
+    <string name="back">Atrás</string>
+    <string name="next">Siguiente</string>
+    <string name="up_next">Siguiente: %1$s</string>
+    <string name="hold">Pausa de emergencia</string>
+    <string name="stale">Sin actualizar · Abre el teléfono</string>
+    <string name="controls_disabled">Usa tu teléfono para controlar</string>
+    <string name="mode_automatic">Horario automático</string>
+    <string name="mode_on_time">Terminar a tiempo</string>
+    <string name="mode_full">Duración completa</string>
+    <string name="timer_pre">La preparación empieza en</string>
+    <string name="timer_start">El servicio empieza en</string>
+    <string name="timer_complete">Servicio finalizado</string>
+    <string name="timer_untitled">Elemento sin título</string>
+</resources>

@@ -1,0 +1,185 @@
+name: Store uploads
+
+# Builds, signs and uploads the phone, watch, TV and Mac apps to testers: TestFlight
+# and Google Play's internal tracks. Never to the public stores. Runs for each published
+# release, or by hand. The keys are in the "stores" environment, and nothing
+# runs until its variable STORE_UPLOADS names a store: "google", "apple" or
+# "google apple". See mobile/README.md.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stores
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.50.1
+  NODE_VERSION: 24
+
+jobs:
+  check:
+    name: Are uploads on?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: stores
+    outputs:
+      uploads: ${{ steps.check.outputs.uploads }}
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - id: check
+        env:
+          UPLOADS: ${{ vars.STORE_UPLOADS }}
+        run: |
+          [[ "$UPLOADS" == *google* ]] || echo "::notice::Google Play uploads are off."
+          [[ "$UPLOADS" == *apple* ]] || echo "::notice::TestFlight uploads are off."
+          echo "uploads=$UPLOADS" >> "$GITHUB_OUTPUT"
+          # Every store wants a higher number each time. The first uploads, made by
+          # hand, stopped at 11. A second try of the same run counts too.
+          echo "build=$((100 + GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_OUTPUT"
+
+  android:
+    name: Google Play
+    needs: check
+    if: contains(needs.check.outputs.uploads, 'google')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: stores
+    env:
+      BUILD: ${{ needs.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - run: npm ci
+      - run: flutter pub get --enforce-lockfile
+        working-directory: mobile
+      # Flutter creates the Gradle wrapper that the other modules use.
+      - name: Build
+        run: |
+          flutter build appbundle --release --build-number "$BUILD"
+          cd android && ./gradlew :wear:bundleRelease :tv:bundleRelease -PstoreBuild="$BUILD"
+        working-directory: mobile
+      - name: Sign
+        env:
+          KEYSTORE: ${{ secrets.PLAY_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
+        run: |
+          mkdir "$RUNNER_TEMP/signed"
+          keystore="$RUNNER_TEMP/play.jks"
+          trap 'rm -f "$keystore"' EXIT
+          (umask 077; printf '%s' "$KEYSTORE" | base64 --decode > "$keystore")
+          cd mobile/build
+          for app in phone=app wear=wear tv=tv; do
+            out="$RUNNER_TEMP/signed/${app%%=*}.aab" module="${app#*=}"
+            jarsigner -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD -keypass:env KEYSTORE_PASSWORD \
+              -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$out" "$module/outputs/bundle/release/$module-release.aab" "$ALIAS" > /dev/null
+            jarsigner -verify "$out" | grep -q 'jar verified'
+          done
+      - name: Upload
+        env:
+          GOOGLE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+        run: |
+          signed="$RUNNER_TEMP/signed"
+          version() { sed -nE "s/$1/\1/p" "$2" | head -1; }
+          phone="$(version '^version: ([0-9.]+).*' mobile/pubspec.yaml)"
+          tv="$(version '.*versionName = "([^"]+)".*' mobile/android/tv/build.gradle.kts)"
+          node mobile/tool/stores.js play com.paperboypaddy.servicetimer "$phone" internal="$signed/phone.aab" wear:internal="$signed/wear.aab"
+          node mobile/tool/stores.js play com.paperboypaddy.servicetimer.tv "$tv" internal="$signed/tv.aab"
+
+  apple:
+    name: TestFlight, ${{ matrix.app }}
+    needs: check
+    if: contains(needs.check.outputs.uploads, 'apple')
+    runs-on: macos-latest
+    timeout-minutes: 120
+    environment: stores
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: phone, bundle: com.paperboypaddy.servicetimer, platform: IOS }
+          - { app: tv, bundle: com.paperboypaddy.servicetimer.tv, platform: TV_OS }
+          - { app: mac-kiosk, bundle: com.paperboypaddy.servicetimer.tv, platform: MAC_OS }
+          - { app: mac-remote, bundle: com.paperboypaddy.servicetimer, platform: MAC_OS }
+    env:
+      BUILD: ${{ needs.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: subosito/flutter-action@v2
+        if: matrix.app == 'phone'
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      # These apps bundle the shared kiosk server.
+      - run: npm ci
+        if: matrix.app != 'phone'
+      - run: flutter pub get --enforce-lockfile
+        if: matrix.app == 'phone'
+        working-directory: mobile
+      - name: Unlock the certificate
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          INSTALLER: ${{ secrets.APPLE_INSTALLER_BASE64 }}
+          INSTALLER_PASSWORD: ${{ secrets.APPLE_INSTALLER_PASSWORD }}
+          PROFILES_ZIP: ${{ matrix.platform == 'MAC_OS' && secrets.APPLE_MAC_PROFILES_BASE64 || secrets.APPLE_PROFILES_BASE64 }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_PRIVATE_KEY }}
+          KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/keys" "$RUNNER_TEMP/profiles"
+          printf '%s' "$PRIVATE_KEY" > "$RUNNER_TEMP/keys/AuthKey_$KEY_ID.p8"
+          printf '%s' "$PROFILES_ZIP" | base64 --decode > "$RUNNER_TEMP/profiles.zip"
+          unzip -qj "$RUNNER_TEMP/profiles.zip" -d "$RUNNER_TEMP/profiles"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/keys/certificate.p12"
+          keychain="$RUNNER_TEMP/signing.keychain-db" password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/keys/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          if [[ "${{ matrix.platform }}" == MAC_OS ]]; then
+            printf '%s' "$INSTALLER" | base64 --decode > "$RUNNER_TEMP/keys/installer.p12"
+            security import "$RUNNER_TEMP/keys/installer.p12" -k "$keychain" -P "$INSTALLER_PASSWORD" -T /usr/bin/productbuild -T /usr/bin/productsign
+          fi
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+      - name: Build, sign and upload
+        env:
+          PROFILES: ${{ runner.temp }}/profiles
+          API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/keys
+          APP_STORE_KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
+          APP_STORE_ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
+        run: mobile/tool/store-apple.sh ${{ matrix.app }} "$BUILD"
+      - name: Give it to the testers
+        env:
+          APP_STORE_KEY_ID: ${{ secrets.APP_STORE_KEY_ID }}
+          APP_STORE_ISSUER_ID: ${{ secrets.APP_STORE_ISSUER_ID }}
+          APP_STORE_PRIVATE_KEY: ${{ secrets.APP_STORE_PRIVATE_KEY }}
+          GROUP: ${{ endsWith(matrix.bundle, '.tv') && vars.TESTFLIGHT_TV_GROUP || vars.TESTFLIGHT_GROUP }}
+          EXTERNAL_GROUP: ${{ endsWith(matrix.bundle, '.tv') && vars.TESTFLIGHT_TV_EXTERNAL_GROUP || !endsWith(matrix.bundle, '.tv') && vars.TESTFLIGHT_EXTERNAL_GROUP || '' }}
+        run: node mobile/tool/stores.js testflight ${{ matrix.bundle }} ${{ matrix.platform }} "$BUILD" "$GROUP" "$EXTERNAL_GROUP"
+      - name: Remove the keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/keys" "$RUNNER_TEMP/profiles" "$RUNNER_TEMP/profiles.zip"

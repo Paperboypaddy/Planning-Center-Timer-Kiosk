@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/service_timer_widget_description"
+    android:minWidth="180dp" android:minHeight="132dp" android:minResizeWidth="150dp" android:minResizeHeight="112dp"
+    android:targetCellWidth="3" android:targetCellHeight="2"
+    android:initialLayout="@layout/service_timer_widget" android:updatePeriodMillis="0"
+    android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"/>

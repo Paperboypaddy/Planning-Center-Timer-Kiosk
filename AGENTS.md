@@ -7,140 +7,109 @@ before changing behavior.
 
 ## What this is
 
-A kiosk that drives the **Planning Center Services live/countdown page** on a
-wall TV. Operators pick the active service from a control panel on the same
-network. The TV tab is navigated via the **Chrome DevTools Protocol (CDP)** —
-not an iframe (PCO sends `X-Frame-Options` / CSP that would block embedding).
+Service Timer runs a local clock from imported Planning Center Services plans.
+A kiosk hosts the timer and shows it. Phones and remotes control it. Every kiosk uses the same timer, sign-in, pairing and screen logic.
 
-| Platform | Packaging |
-| --- | --- |
-| Debian/Ubuntu Linux | systemd + lightdm + Caddy |
-| NixOS | Flake module + Cage/Wayland |
-| Windows | Single-file Electron app |
-| macOS | launchd |
+[DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how the kiosks are built and tested.
+The [README](README.md#docs) lists every guide. Files in `docs/history/` are old
+records, not instructions. Cloud management is only a plan and stays optional.
 
-Core is Node + any Chromium-based browser over CDP. See
-[docs/PLATFORMS.md](docs/PLATFORMS.md).
+When you change behavior, change its guide in the same commit. Keep each fact in
+one guide and link to it from the others.
 
 ---
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  Client["Phone / laptop"]
-  TLS["Caddy TLS<br/>or Electron HTTPS"]
-  Server["Control server<br/>Express + scheduler"]
-  TV["Kiosk browser<br/>persistent profile"]
-
-  Client -->|"HTTPS + login"| TLS
-  TLS --> Server
-  Server -->|"CDP"| TV
-```
-
 | Path | Role |
 | --- | --- |
-| `server/` | Express control server — heart of the app |
-| `public/` | Control-panel UI (vanilla JS, no build step) |
-| `kiosk/` | Launchers, installers, helpers |
-| `app/` | Windows Electron shell (`main.js`: server in-process + tray + kiosk window) |
-| `.github/workflows/` | `ci.yml` (test, Nix check, Windows build, tarball); `release.yml` on *published* releases |
+| `server/` | Shared logic: timer, accounts, pairing, Planning Center. Not a server of its own |
+| `tv-host/` | Bundles the shared logic for native kiosks, with a small platform bridge. `linux/` in it is only for Linux |
+| `design/` | Colors (`tokens.json`) and app icons. `node design/build.js` writes the colors for every platform |
+| `linux/` | Linux kiosk in Rust with GTK 4: `src/host/` runs the bundle, `src/ui/` draws, `data/` has the units |
+| `kiosk/` | Linux installer, which is also the updater |
+| `apple/` | Swift shared by macOS and Apple TV: `Host/` runs the bundle, `Shared/` draws the screen |
+| `macos/` | Mac kiosk and remote. `Controls/` is used by both |
+| `tvos/` | Apple TV app |
+| `windows/` | Windows kiosk and remote (WinUI 3) |
+| `mobile/` | Flutter phone app, watch companions and the Android TV app |
+| `nix/` | NixOS package and module |
+| `installer/` | Windows installers |
+| `tools/` | A kiosk with synthetic data, and the Apple TV check |
+| `scripts/` | Sets the version of a release |
+| `android/` | The first Android app, in Java. Kept only to test moving its data to the Flutter app |
 
-### `kiosk/` helpers
+Three rules keep the platforms alike:
 
-| File | Purpose |
-| --- | --- |
-| `launch-kiosk.js` | Cross-platform Chromium/Edge launcher (`window` / `--kiosk` / `--login`) |
-| `launch-kiosk.sh` | Thin bash wrapper that `exec`s the JS launcher |
-| `run.js` | Supervisor (server + Caddy + browser) for Windows/macOS — not used on Linux |
-| `gen-cert.js` | Self-signed cert (`selfsigned` is **async**); skips if certs exist unless `--force` |
-| `setup.js` | TLS-only Caddy config (macOS) |
-| `install.sh` / `install-macos.sh` / `installer/windows/` | Per-platform packaging |
-| `lightdm/` | Raspberry Pi OS Lite headless autologin session |
+- **Screen wording and state** come from `server/display-view.js`. A kiosk
+  screen draws the `view` it is given and decides nothing itself.
+- **API routes** used by every kiosk live in `server/host-routes.js`. Modules
+  bundled by `tv-host/` must not use Node features beyond its shims.
+- **Colors** come from `design/tokens.json`. Never edit the generated files.
 
 ---
 
 ## Key concepts
 
-- **CDP driving** (`server/kiosk.js` · `KioskDriver`) — connects via
-  `chrome-remote-interface`, reconnects on crash, same-URL guard on
-  `navigate()`. Display-type/theme setters briefly emulate a desktop viewport
-  (PCO live-controller DOM only renders there), click, then restore. Black
-  loading background via `Page.addScriptToEvaluateOnNewDocument` (plus
-  `--blink-settings` / `--force-dark-mode` for browser chrome).
-- **Remote control** (`/api/remote/*`) — JPEG screencast over SSE; taps/keys
-  via `Input`. How one-time PCO login is done from the panel.
-- **Scheduler** (`server/scheduler.js`) — CEC auto-on before next
-  service/rehearsal; daily reboot via `cron-parser` (platform-aware reboot
-  command).
-- **PCO importer** (`server/pco.js`) — Services v2 API, read-only. Bearer PAT
-  or Basic `app_id:secret`. `KIOSK_PCO_API_BASE` for tests.
+- **Kiosk screen** — every kiosk reads its picture from the bundle with
+  `serviceTimerDisplay`.
+- **Desktop kiosks** — with `TVNativeDesktop` set, the bundle also has
+  `serviceTimerDispatchLocal` for the app's own windows. The network listener
+  must never call it.
+- **Timer** — `server/timer.js` owns playback, holds and timing modes.
+  Phones send revision-checked commands. See [countdown modes](docs/COUNTDOWN-MODES.md).
+- **Linux scheduler** (`tv-host/linux/scheduler.js`) — turns the TV on before the
+  next service or rehearsal, and restarts the computer on a cron schedule.
+- **Linux commands** (`linux/src/host/commands.rs`) — the complete list of
+  programs that the bundle may start. Never add a shell or a free argument.
+- **PCO importer** (`server/pco.js`) — Services v2 API, read-only. OAuth is the default
+  everywhere. An API key from an older setup works until someone signs in. Tests replace `api.planningcenteronline.com` in their stand-in for the platform.
 
 ---
 
 ## Authentication
 
-Auth lives **inside the app** on every platform (no Caddy `basic_auth`).
-`server/auth.js`:
+Auth lives **inside the bundle** on every platform, in `server/auth.js`:
 
-- Cookie sessions (`kiosk_session`, HttpOnly, SameSite=Lax, Secure on HTTPS;
-  server-side token Map).
-- First-run setup: `GET /api/auth/status` → `{ authenticated, setupRequired }`;
-  `POST /api/auth/setup` then normal login/logout.
-- Credentials in `config.json` as `admin: { username, passwordHash }`
-  (bcrypt). `GET /api/state` exposes only `adminConfigured`.
+- Cookie sessions (`kiosk_session`, HttpOnly, SameSite=Lax, Secure).
+- First-run setup needs the short-lived token from the QR code for
+  `POST /api/auth/setup`. Only the kiosk's own screen shows that code.
+- Passwords are stored as bcrypt hashes. No route returns them.
 - `requireAuth` mounts **after** `/api/auth/*`, so auth routes are public.
-- **Loopback always allowed** (kiosk window). For a loopback peer,
-  `clientAddress` uses the **rightmost** `X-Forwarded-For` entry (what Caddy
-  appended) so LAN clients through the proxy are never mistaken for
-  loopback. Direct non-loopback peers (Windows HTTPS) never consult
-  `X-Forwarded-For`.
-- Linux/macOS: Caddy is TLS-only → `127.0.0.1:3001`. Windows: HTTPS on
-  `0.0.0.0:443` (`KIOSK_TLS=1`) + HTTP on `127.0.0.1:3001` for the kiosk
-  window.
-- `app.set('trust proxy', 1)` so `req.secure` reflects TLS behind Caddy.
+- **The kiosk's own windows need no login.** They call
+  `serviceTimerDispatchLocal`, which the network listener never does. Nothing in
+  a request can claim to be local.
 
 > [!IMPORTANT]
-> New `/api/*` routes are automatically behind `requireAuth` (loopback
-> exempt). Public endpoints go under `/api/auth/` or register **before** the
-> middleware. Deliberate exception: `GET /api/update/progress` (registered
-> early) so the panel can poll across a server restart that wipes sessions —
-> it only exposes update state.
+> New `/api/*` routes are automatically behind `requireAuth`. Public endpoints go
+> under `/api/auth/` or into the list of public routes in `server/host-routes.js`.
 
 ---
 
-## Config (`config.json`)
+## Config and versions
 
-`KIOSK_CONFIG` (default `./config.json`; Electron:
-`%APPDATA%\Planning Center Kiosk\config.json`):
+`config.json` is on Linux only: `/var/lib/kiosk/config.json`, or `~/.local/share/service-timer` on a
+desktop. `tv-host/linux/config.js` reads files from every older release and
+drops what it does not know. Add a new field there, with a test in
+`test/linux-config.test.js`. Saves replace the file in one step.
 
-```json
-{
-  "urlTemplate": "https://services.planningcenteronline.com/live/{serviceId}",
-  "activeServiceId": null,
-  "defaultDisplayType": null,
-  "defaultTheme": null,
-  "tv": { "autoOn": false, "leadMinutes": 30 },
-  "reboot": { "cron": null },
-  "admin": { "username": null, "passwordHash": null },
-  "update": { "includePrereleases": false },
-  "services": [{ "id": "", "name": "", "serviceId": "", "displayType": "", "serviceTypeId": null }],
-  "pco": { "apiKey": null }
-}
-```
+### Releases
 
-When adding a field: update `defaults()` **and** `normalize()` in
-`server/config.js`. Saves are atomic (`.tmp` + rename). URL tokens via
-`server/url.js`: `{serviceId}`, `{displayType}`.
+Versions are date-based: `YYYY.M.DNN`, for example `2026.12.2500`. `NN` counts that
+day's releases from `00`. A beta ends in `-beta`. Phone, watch and TV apps have
+their own version numbers.
 
-Versions are **date-based** (`YYYY.M.DNN`, e.g. `2026.12.2500`; `NN` counts that day's
-releases from `00`), in root + `app/package.json`, set with `npm run bump`; the
-update checker (`server/update.js`) compares them numerically. Releases are created manually from the GitHub Releases page
-(stable `YYYY.M.DNN`, or `YYYY.M.DNN-beta` marked as pre-release). `server/update.js`
-uses `/releases/latest` (stable only) unless `config.update.includePrereleases`
-is on (then it reads the newest entry of `/releases`). `.github/workflows/
-release.yml` auto-attaches the Windows artifacts + source tarball when a
-release is published.
+1. Run `npm run bump`, or `npm run bump -- beta`, and commit the result. It sets the
+   version in every file that needs it. `test/packaging.test.js` checks that they match.
+2. Publish the release by hand on GitHub, with the version as its tag. The updater
+   refuses a version that does not match.
+3. `release.yml` attaches the Linux packages, the Windows installers, the Mac
+   apps, the source tarball and the checksums.
+
+Dedicated Linux kiosks install updates from their settings. They see betas only with
+**Offer beta versions** on. Windows, macOS and desktop Linux are updated by hand. On
+NixOS, change the flake input. `mobile/tool/build-release.sh` builds the unsigned
+phone, watch and TV apps for the stores.
 
 ---
 
@@ -148,10 +117,29 @@ release is published.
 
 ```bash
 npm install          # use --include=dev if NODE_ENV=production omits devDeps
-npm start            # http://127.0.0.1:3001
-npm run kiosk        # kiosk browser at the idle page
-npm test             # node --test (mock CDP + mock PCO; no network)
+npm test             # node --test (mock Planning Center, no network)
+npm run design       # regenerate colors after editing design/tokens.json
+node tools/fixture-kiosk.js   # a whole kiosk with synthetic data
 ```
+
+### Builds
+
+Build and test on GitHub Actions, not on a developer's Mac. Push your branch and
+read the run with `gh run watch`. Each workflow uploads its apps and pictures of the main
+screens.
+
+| Workflow | Covers |
+| --- | --- |
+| `ci.yml` | Node tests, and the Nix package and module |
+| `linux.yml` | Linux kiosk: tests, a full run through the real app, and the `.deb` packages |
+| `linux-radio.yml` | Network setup over real BlueZ and NetworkManager with virtual radios |
+| `install-test.yml` | `kiosk/install.sh` over an older kiosk on Ubuntu |
+| `apple.yml` | Mac kiosk, Mac remote and Apple TV |
+| `windows.yml` | Windows kiosk, remote and installers |
+| `mobile.yml` | Phones, watches and Android TV |
+| `android.yml` | Phone APK. On a release, signs it and attaches it. Needs the [signing secrets](mobile/README.md#github-android-apks) |
+| `stores.yml` | Uploads the phone, watch, TV and Mac apps to testers on a release. Off until it is [set up](mobile/README.md#automatic-store-uploads) |
+| `release.yml` | Runs when a release is published |
 
 ---
 
@@ -161,38 +149,33 @@ npm test             # node --test (mock CDP + mock PCO; no network)
 
 | Helper | Role |
 | --- | --- |
-| `helpers/mock-cdp.js` | Fake CDP HTTP + WebSocket for `KioskDriver` |
+| `helpers/kiosk.js` | Runs the host bundle of any kiosk with a fake platform |
+| `helpers/tv-fixture.js` | The same, for TVs |
 | `helpers/mock-pco.js` | Fake Planning Center API |
-| `createApp()` | Injectable `kiosk` / `cec` / `logger`; `runScheduler` false in tests |
 
-Tests hit `127.0.0.1` (loopback-exempt). Auth is covered in `test/auth.test.js`
-and `test/auth-api.test.js`. Add tests with new routes/features.
+Add tests with new routes/features. The Rust tests are beside their code and
+start the real bundle. `linux/qa/drive.py` works the real app through
+accessibility, so keep button names stable or change them there too.
 
 ---
 
 ## Sharp edges
 
-- `selfsigned` v5 is **async** (`await selfsigned.generate(...)`).
-- `gen-cert.js` skips regeneration when certs exist (phones keep trusting
-  them). Pass `--force` to rotate.
-- Sessions expire after 24h, wipe on password change, and die on server
-  restart (in-memory).
-- Navigation allowlisted to PCO hosts (+ local idle URL);
-  `/api/remote/start` always opens the hard-coded PCO login URL.
-- Version strings must match in root `package.json`, `app/package.json`, and
-  `installer/windows/kiosk.iss` (`MyAppVersion`). CI enforces via
-  `.github/scripts/check-versions.js`.
-- Auth middleware on the HTTPS path must use raw Node
-  (`res.setHeader` / `res.statusCode`), not Express `res.set()` /
-  `res.status()`.
-- Windows kiosk profile must **never** be created elevated — admin-owned
-  profile → Edge exits → restart loop. Electron + installer stay
-  non-elevated.
-- Electron data folder name comes from
-  `app.setName('Planning Center Kiosk')` in `app/main.js`.
-- electron-builder needs symlink privilege on a local Windows box (Developer
-  Mode); GHA runners are fine. `build-windows.ps1` uses `npm ci` when
-  `app/package-lock.json` exists.
+- A kiosk's certificate is made once. Phones and TVs trust exactly that one, so
+  never replace it.
+- Sessions expire after 24h, wipe on password change, and die when the kiosk
+  restarts (in-memory).
+- Planning Center sign-in uses the phone browser callback. A computer kiosk
+  does not require a signed-in browser profile for local playback.
+- `release.yml` must keep attaching `planningcenter-timer-kiosk.tar.gz` and a
+  `checksums.txt` that lists only that file. Linux kiosks on 2026.8 and older
+  update from them.
+- Linux must build with GTK 4.14 and libadwaita 1.5 (Ubuntu 24.04).
+- Never start the Windows kiosk elevated. Its installer and app stay
+  non-elevated so that files belong to the signed-in user.
+- Test builds accept `SERVICE_TIMER_QA_*` variables, for example for synthetic
+  data. Release builds must have none of them. The list is in
+  [DEVELOPMENT.md](docs/DEVELOPMENT.md#test-without-a-church-or-a-real-network).
 
 ---
 
@@ -200,7 +183,14 @@ and `test/auth-api.test.js`. Add tests with new routes/features.
 
 | Platform | Entry |
 | --- | --- |
-| **Linux** | `sudo ./kiosk/install.sh` — packages, lightdm session, unprivileged control user, TLS-only Caddy, optional Tailscale. Units use `@DEST@` / `@NODE_BIN@` / … placeholders resolved by install. |
+| **Linux** | `linux/build-deb.sh` makes the package. `kiosk/install.sh` installs it as a dedicated kiosk and moves older kiosks. |
 | **NixOS** | `nix/` module `services.planningcenter-timer-kiosk` — pin a release tag, `nixos-rebuild switch`. |
-| **Windows** | `installer/windows/build-windows.ps1` — bundles into `app/`, electron-builder portable exe, Inno Setup wrapper. |
-| **macOS** | `kiosk/install-macos.sh` — Homebrew Node/Caddy + launchd + panel app. |
+| **Windows** | See [WINDOWS.md](docs/WINDOWS.md). |
+| **macOS** | `macos/ServiceTimerMac.xcodeproj`, schemes `ServiceTimer` and `ServiceTimerRemote`. |
+| **TVs** | See [DEVELOPMENT.md](docs/DEVELOPMENT.md#build-the-tv-apps). |
+
+## Unattended work and owner decisions
+
+Work independently within authorized scope. Reuse prior decisions, investigate missing facts, choose sensible reversible defaults and resolve routine failures without prompting. Ask only when essential information, a material choice or required permission genuinely needs the owner. Continue independent work while waiting. Pass this rule to subagents and handoffs.
+
+Route all necessary owner questions and approval requests through **Adminifender Inbox**. On the owner’s Mac, use the `ask_owner` tool of the `adminifender` MCP server, or `~/bin/adminifender ask` where that tool is missing. Include the decision, recommended option and impact. Combine related questions and exclude secrets and private data. Use the actual project name and keep the question id until it is answered. If routing is unavailable, retain the pending decision and retry safely. Never duplicate a request or infer consent from silence. Honor required platform permission checks separately.

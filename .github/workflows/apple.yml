@@ -1,0 +1,83 @@
+name: Apple
+
+# Builds and runs the Mac kiosk, the Mac remote and the Apple TV app on GitHub's
+# own Macs. Apps are signed for local use only. Sharing them needs a Developer
+# ID certificate and notarization.
+on:
+  push:
+    paths: [apple/**, macos/**, tvos/**, tv-host/**, server/**, design/**, tools/**, package.json, package-lock.json, .github/workflows/apple.yml]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Test the Mac controls
+        run: xcodebuild -project macos/ServiceTimerMac.xcodeproj -scheme ServiceTimerTests -destination 'platform=macOS' -derivedDataPath build test
+      - name: Drive both apps
+        run: xcodebuild -project macos/ServiceTimerMac.xcodeproj -scheme ServiceTimerUITests -destination 'platform=macOS' -derivedDataPath build -resultBundlePath apps.xcresult test
+      - name: Collect pictures
+        if: always()
+        run: xcrun xcresulttool export attachments --path apps.xcresult --output-path pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-pictures
+          path: pictures
+      - name: Build the release apps
+        run: |
+          for scheme in ServiceTimer ServiceTimerRemote; do
+            xcodebuild -project macos/ServiceTimerMac.xcodeproj -scheme "$scheme" -configuration Release \
+              -destination 'generic/platform=macOS' -derivedDataPath build build
+          done
+          mkdir out
+          for app in build/Build/Products/Release/*.app; do ditto -c -k --keepParent "$app" "out/$(basename "$app" .app).zip"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Service-Timer-macOS
+          path: out/*.zip
+
+  tv:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build for the simulator
+        run: |
+          xcodebuild -project tvos/ServiceTimerTV.xcodeproj -scheme ServiceTimerTV -configuration Debug \
+            -destination 'generic/platform=tvOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Automatic ENABLE_USER_SCRIPT_SANDBOXING=NO build
+      - name: Take pictures of each screen
+        run: node tools/check-tvos.js build/Build/Products/Debug-appletvsimulator/ServiceTimerTV.app pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tv-pictures
+          path: pictures
+      - name: Archive the release app without signing
+        run: |
+          xcodebuild -project tvos/ServiceTimerTV.xcodeproj -scheme ServiceTimerTV -configuration Release \
+            -destination 'generic/platform=tvOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO ENABLE_USER_SCRIPT_SANDBOXING=NO build

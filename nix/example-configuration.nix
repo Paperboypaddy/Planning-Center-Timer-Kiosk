@@ -1,28 +1,17 @@
-# Minimal host configuration for a Planning Center Timer Kiosk on NixOS.
-#
-# With a flake input named `kiosk` (prefer a release tag in production):
-#
-#   inputs.kiosk.url = "github:Paperboypaddy/Planning-Center-Timer-Kiosk/YYYY.M.D";
-#
-#   {
-#     imports = [ inputs.kiosk.nixosModules.default ];
-#     services.planningcenter-timer-kiosk.enable = true;
-#   }
-#
-# Or copy this file and adjust hostname / secrets.
+# Copy this file beside your host configuration and include both it and
+# kiosk.nixosModules.default in the host's modules. See docs/PLATFORMS.md.
+# Keep the host's boot, graphics and network configuration.
 
 { ... }:
 
 {
-  networking.hostName = "kiosk";
-
   services.planningcenter-timer-kiosk = {
     enable = true;
-    # Optional: EnvironmentFile with KIOSK_PCO_API_KEY=…
-    # pcoApiKeyFile = "/run/secrets/pco-api-key";
+    # Use a screen during setup to enroll the first TV or pair a desktop
+    # remote. Set this to false and rebuild to run without the screen.
+    localDisplay = true;
   };
 
-  # First boot: open https://kiosk.local (or the machine IP) and create the
-  # admin account. Updates: bump the flake input tag + nixos-rebuild — not
-  # the panel.
+  # For Wi-Fi setup from a phone, the host must use NetworkManager.
+  # networking.networkmanager.enable = true;
 }

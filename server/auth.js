@@ -1,62 +1,24 @@
 'use strict';
 
-// Session-based authentication for the control panel.
-//
-// The panel is a cookie-authenticated login page (not HTTP Basic Auth):
-//   - first run on a fresh machine shows a "create admin account" screen
-//   - afterwards the panel is a normal username/password login
-//   - sessions are HttpOnly cookies holding a server-side random token
-//
-// Loopback clients (the kiosk's own window and the local control server) skip
-// auth entirely, so the TV display and local calls work without a login. LAN
-// clients must present a valid session cookie to use the API.
-//
-// Auth lives in the app itself on every platform; Caddy (Linux/macOS) is just
-// a TLS reverse proxy now.
+// Kiosk accounts and their sessions. A session is an HttpOnly cookie that holds
+// a random token. The kiosk's own settings window needs no session, because its
+// requests never cross the network.
 
-const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 
 const SESSION_COOKIE = 'kiosk_session';
-const sessions = new Map(); // token -> { username, createdAt }
+const sessions = new Map(); // token -> { username, role, scope, person, createdAt }. A scope may bring its own clock.
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+// Sign-ins count elapsed time, so correcting a slow clock ends none of them.
+const clock = scope => (scope?.elapsedMs || Date.now)();
+const ROLES = Object.freeze(['admin', 'operator', 'viewer']);
 
 // Login-attempt limiting. Failures are tracked per client IP so a brute-force
-// attempt on the LAN panel can't hammer the login/setup endpoints. In-memory
-// is fine here: the process is the only thing enforcing it, and a restart
-// simply resets the counters.
+// attempt from the network can't hammer the login endpoints. A restart resets
+// the counters.
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_WINDOW_MS = 60 * 1000;
 const loginFailures = new Map(); // clientIp -> { count, resetAt }
-
-function isLoopback(ip) {
-  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
-}
-
-// The client's effective address.
-//
-// The control server binds to loopback only (Linux/macOS), so every request
-// arrives with req.socket.remoteAddress === 127.0.0.1 — including LAN clients
-// that came through the Caddy TLS reverse proxy. We must NOT treat those as
-// loopback or the login page is bypassed for anyone on the network.
-//
-// Rule: consult X-Forwarded-For only when the direct peer is loopback (i.e.
-// the request went through a trusted local proxy such as Caddy), and take the
-// RIGHTMOST entry — the address the proxy actually saw, which it appends to
-// any client-supplied value. A LAN attacker cannot forge a loopback address
-// because Caddy appends their real IP after whatever they send, and the
-// Windows HTTPS listener is reached directly (non-loopback peer), so its XFF
-// header is never trusted here.
-function clientAddress(req) {
-  const peer = req.socket.remoteAddress;
-  if (isLoopback(peer)) {
-    const xff = String(req.headers['x-forwarded-for'] || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (xff.length) return xff[xff.length - 1];
-  }
-  return peer;
-}
 
 // Track a failed login attempt; returns true when the client has reached the
 // failure limit and the next attempt will be locked out.
@@ -96,7 +58,10 @@ function parseCookies(req) {
   const out = {};
   for (const part of header.split(';')) {
     const eq = part.indexOf('=');
-    if (eq > 0) out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim());
+    if (eq > 0) {
+      const name = part.slice(0, eq).trim();
+      try { out[name] = decodeURIComponent(part.slice(eq + 1).trim()); } catch { /* malformed cookie */ }
+    }
   }
   return out;
 }
@@ -105,15 +70,42 @@ function sessionToken(req) {
   return parseCookies(req)[SESSION_COOKIE];
 }
 
-function createSession(username) {
+function createSession(username, { role = 'admin', scope = null, person = null } = {}) {
+  if (!ROLES.includes(role)) throw new TypeError('Unknown account role');
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { username, createdAt: Date.now() });
+  sessions.set(token, { username, role, scope, person, createdAt: clock(scope) });
   return token;
 }
 
-function getSession(token) {
-  return token ? sessions.get(token) || null : null;
+function getSession(token, scope) {
+  const session = token ? sessions.get(token) : null;
+  if (!session) return null;
+  if (clock(session.scope) - session.createdAt >= SESSION_TTL_MS) {
+    sessions.delete(token);
+    return null;
+  }
+  return scope !== undefined && session.scope !== scope ? null : session;
 }
+
+function revokeSessions(username, scope) {
+  for (const [token, session] of sessions) {
+    if (session.username === username && session.scope === scope && !session.person) sessions.delete(token);
+  }
+}
+// Gives everyone who signed in with Planning Center the role that applies now.
+// Without one, the session ends.
+function updatePeople(scope, roleOf) {
+  for (const [token, session] of sessions) {
+    if (!session.person || session.scope !== scope) continue;
+    const role = roleOf(session.person);
+    if (ROLES.includes(role)) session.role = role; else sessions.delete(token);
+  }
+}
+// `person` is the Planning Center user id of someone who signed in with it.
+function revokePeople(scope) {
+  for (const [token, session] of sessions) if (session.person && session.scope === scope) sessions.delete(token);
+}
+
 
 function destroySession(token) {
   if (token) sessions.delete(token);
@@ -124,52 +116,58 @@ function setSessionCookie(res, token, secure) {
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=0`);
 }
 
-// Protect every non-auth /api route: allow loopback, otherwise require a valid
-// session cookie. Uses clientAddress() so LAN clients that arrive via the Caddy
-// reverse proxy (direct peer is loopback) are not mistaken for local traffic.
-function requireAuth(req, res, next) {
-  if (isLoopback(clientAddress(req))) return next();
-  if (getSession(sessionToken(req))) return next();
-  res.status(401).json({ error: 'authentication required' });
+// The default for new routes is administrator-only. Each lower role receives
+// only the existing and explicitly supported live-operation endpoints.
+// The loaded plan is in /timer. Both preview routes fetch fresh data from Planning Center.
+const viewerReads = new Set(['/cues', '/state', '/health', '/timer', '/timer/events', '/timer/history', '/timer/history/summary']);
+const operatorReads = new Set([...viewerReads, '/timer/plan', '/timer/plan/check', '/pco/status', '/pco/plans', '/tv/status']);
+const operatorWrites = new Set(['/timer/control', '/cues/enabled', '/timer', '/deselect', '/pco/import', '/timer/plan', '/timer/plan/check', '/pairing/showqr']);
+function requireRole(req, res, next) {
+  const role = req.actor?.role;
+  if (role === 'admin') return next();
+  const method = req.method;
+  const route = req.path;
+  if (role === 'viewer' && method === 'GET' && viewerReads.has(route)) return next();
+  if (role === 'operator' && ((method === 'GET' && operatorReads.has(route)) ||
+      (method === 'POST' && operatorWrites.has(route)))) return next();
+  res.status(403).json({ error: 'This account does not have permission for this action.', code: 'forbidden' });
 }
 
+
+// Restoring a timer or signing in with Planning Center needs no password
+// tables. The bundled CommonJS loader initializes them once on first use.
 function hashPassword(plain) {
-  return bcrypt.hash(plain, 10);
+  return require('bcryptjs').hash(plain, 10);
 }
 
 function verifyPassword(plain, hash) {
-  return bcrypt.compare(plain, hash);
-}
-
-// True when the panel is served over TLS (in-server HTTPS, or behind a proxy
-// that forwarded https). Cookies get the Secure flag only then, so the panel
-// also works over plain HTTP in development.
-function requestIsSecure(req) {
-  return req.secure || req.headers['x-forwarded-proto'] === 'https';
+  return require('bcryptjs').compare(plain, hash);
 }
 
 module.exports = {
   SESSION_COOKIE,
+  ROLES,
+  SESSION_TTL_MS,
   LOGIN_MAX_FAILURES,
   LOGIN_WINDOW_MS,
   clearLoginFailures,
-  clientAddress,
   createSession,
   destroySession,
   getSession,
   hashPassword,
-  isLoopback,
   loginLockedOut,
   loginRetryAfter,
   parseCookies,
   recordLoginFailure,
-  requestIsSecure,
-  requireAuth,
+  requireRole,
+  revokePeople,
+  revokeSessions,
   sessionToken,
   setSessionCookie,
+  updatePeople,
   clearSessionCookie,
   verifyPassword,
 };

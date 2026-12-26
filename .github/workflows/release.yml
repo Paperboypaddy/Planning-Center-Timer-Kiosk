@@ -1,7 +1,8 @@
 name: Release
 
 # Runs when a release is published (stable or pre-release/beta). Builds the
-# Windows app and attaches the artifacts + a source tarball to that release.
+# Linux, Windows and Mac apps and attaches them + a source tarball to that release.
+# The Mac apps are not notarized yet, so macOS asks before it opens them.
 # Also verifies the NixOS flake on the tagged commit (NixOS installs pin the
 # git tag — there is no separate Nix binary to attach).
 # Releases are manual — this never runs on a plain push/commit.
@@ -9,8 +10,10 @@ on:
   release:
     types: [published]
 
+# Only the small jobs that attach files may write. The builds run other people's
+# code, which must not be able to change a release.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Gate the release: the published tag must be a buildable flake on both
@@ -27,6 +30,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@v17
       - uses: DeterminateSystems/magic-nix-cache-action@v9
       - name: Check Nix formatting
@@ -36,37 +41,157 @@ jobs:
       - name: Flake check (package + NixOS module eval)
         run: nix flake check -L
 
+  build-linux:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    needs: [nix]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install GTK
+        run: |
+          npm ci
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev dpkg-dev
+      - name: Test the kiosk
+        run: cargo test --locked --manifest-path linux/Cargo.toml
+      - name: Build the package
+        run: |
+          cargo build --release --locked --manifest-path linux/Cargo.toml
+          bash linux/build-deb.sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.os }}
+          path: out/*.deb
+
+  # kiosk/install.sh and the app's updater check a package against this list
+  # before they install it.
+  attach-linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    needs: [build-linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: linux-*
+          merge-multiple: true
+      - name: Checksum the packages
+        run: cd out && sha256sum *.deb > checksums-linux.txt
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            out/*.deb
+            out/checksums-linux.txt
+            kiosk/install.sh
+
   build-windows:
     runs-on: windows-latest
     needs: [nix]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
-      - name: Build the portable app + installer
-        shell: powershell
-        run: .\installer\windows\build-windows.ps1
-        env:
-          ISCC: C:\Program Files (x86)\Inno Setup 6\ISCC.exe
+          node-version: 24
+      - name: Test the kiosk host
+        run: |
+          npm ci
+          dotnet test windows/ServiceTimer.Core.Tests -c Release
+      - name: Build both apps and installers
+        run: |
+          .\installer\windows\build-windows.ps1
+          .\installer\windows\build-windows.ps1 -Arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: installer/windows/output/*.exe
+          if-no-files-found: error
+
+  attach-windows:
+    runs-on: ubuntu-latest
+    needs: [build-windows]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          name: windows
       - name: Attach to the release
         uses: softprops/action-gh-release@v3
         with:
-          files: |
-            app/dist/Planning-Center-Kiosk.exe
-            installer/windows/output/KioskSetup.exe
+          files: out/*.exe
+
+  build-macos:
+    runs-on: macos-latest
+    needs: [nix]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Test the Mac controls
+        run: xcodebuild -project macos/ServiceTimerMac.xcodeproj -scheme ServiceTimerTests -destination 'platform=macOS' -derivedDataPath build test
+      - name: Build the kiosk and the remote
+        run: |
+          for scheme in ServiceTimer ServiceTimerRemote; do
+            xcodebuild -project macos/ServiceTimerMac.xcodeproj -scheme "$scheme" -configuration Release \
+              -destination 'generic/platform=macOS' -derivedDataPath build build
+          done
+          mkdir out
+          for app in build/Build/Products/Release/*.app; do ditto -c -k --keepParent "$app" "out/$(basename "$app" .app | tr ' ' '-')-macOS.zip"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/*.zip
+          if-no-files-found: error
+
+  attach-macos:
+    runs-on: ubuntu-latest
+    needs: [build-macos]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          name: macos
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: out/*.zip
 
   package-source:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [nix]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build the source tarball
         run: git archive --format=tar.gz -o planningcenter-timer-kiosk.tar.gz HEAD
-      # The Linux update script (kiosk/update.sh) verifies the tarball against
-      # this checksum before it extracts and reinstalls as root.
+      # Kiosks on 2026.8 and older update from this tarball: their updater checks
+      # it against checksums.txt and runs its kiosk/install.sh. That file must
+      # list nothing else, because the updater downloads only the tarball.
       - name: Checksum the source tarball
         run: sha256sum planningcenter-timer-kiosk.tar.gz > checksums.txt
       - name: Attach to the release

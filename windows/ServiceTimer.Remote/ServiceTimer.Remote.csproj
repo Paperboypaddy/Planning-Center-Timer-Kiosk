@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="..\App.props" />
+
+  <PropertyGroup>
+    <AssemblyName>Service Timer Remote</AssemblyName>
+    <!-- ServiceTimer.Remote is the pairing code in the core library. -->
+    <RootNamespace>ServiceTimer.RemoteApp</RootNamespace>
+    <Product>Service Timer Remote</Product>
+    <AssemblyTitle>Service Timer Remote</AssemblyTitle>
+  </PropertyGroup>
+
+</Project>

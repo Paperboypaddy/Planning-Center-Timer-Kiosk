@@ -1,0 +1,148 @@
+name: Linux
+
+# Builds the native Linux kiosk and its packages, runs its tests and drives the
+# real app on a virtual screen: setup, sign-in on the computer itself and the
+# running timer. Every account, plan and token here is synthetic.
+on:
+  push:
+    paths: [linux/**, kiosk/**, server/**, tv-host/**, design/**, tools/**, package.json, package-lock.json, .github/scripts/**, .github/workflows/linux.yml]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install GTK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev
+          rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            linux/target
+          key: test-${{ runner.arch }}-${{ hashFiles('linux/Cargo.lock') }}
+          restore-keys: test-${{ runner.arch }}-
+      - name: Check the source
+        run: cargo clippy --locked --manifest-path linux/Cargo.toml --all-targets -- -D warnings
+      - name: Test the host, its listener and post-quantum TLS
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --manifest-path linux/Cargo.toml
+      - name: Check the scripts
+        if: ${{ !cancelled() }}
+        run: |
+          shellcheck -S warning kiosk/install.sh linux/build-deb.sh linux/data/session .github/scripts/install-test.sh
+          sudo apt-get install -y -qq desktop-file-utils && desktop-file-validate linux/data/*.desktop
+
+  drive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install GTK and a virtual desktop
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev xvfb openbox xdotool imagemagick at-spi2-core \
+            gir1.2-atspi-2.0 python3-gi dbus-x11 adwaita-icon-theme fonts-inter fonts-noto-color-emoji
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            linux/target
+          key: drive-${{ runner.arch }}-${{ hashFiles('linux/Cargo.lock') }}
+      - run: cargo build --locked --manifest-path linux/Cargo.toml
+      - name: Drive the real app
+        timeout-minutes: 10
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+          GTK_A11Y: atspi
+          NO_AT_BRIDGE: 0
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session -- bash -c '
+            gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+            # What a GNOME desktop would tell the app.
+            mkdir -p ~/.config/gtk-4.0 && printf "[Settings]\ngtk-font-name=Inter 11\n" > ~/.config/gtk-4.0/settings.ini
+            openbox & sleep 1
+            /usr/bin/python3 linux/qa/drive.py linux/target/debug/service-timer pictures'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install GTK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev dpkg-dev
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry
+          key: package-${{ matrix.arch }}-${{ hashFiles('linux/Cargo.lock') }}
+      - name: Build the package
+        run: |
+          cargo build --release --locked --manifest-path linux/Cargo.toml
+          bash linux/build-deb.sh out
+          dpkg-deb --info out/*.deb
+          dpkg-deb --contents out/*.deb
+      # Built on Ubuntu 24.04, so it must also install on Debian 13, which
+      # Raspberry Pi OS is based on.
+      - name: Install and start it on Debian 13
+        run: |
+          docker run --rm -v "$PWD/out:/out:ro" -v "$PWD/linux/qa:/qa:ro" debian:13 bash -euc '
+            apt-get update -qq
+            apt-get install -y -qq /out/*.deb nodejs > /dev/null
+            service-timer --version
+            SERVICE_TIMER_DATA=/tmp/kiosk service-timer --headless & sleep 4
+            node -e "
+              process.env.NODE_TLS_REJECT_UNAUTHORIZED = 0;
+              fetch(\"https://127.0.0.1:8443/api/auth/status\").then(r => r.json()).then(s => process.exit(s.setupRequired ? 0 : 1))"
+            stat -c "%a %n" /tmp/kiosk /tmp/kiosk/tls/kiosk-key.pem
+            kill %1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: service-timer-${{ matrix.arch }}
+          path: out/*.deb

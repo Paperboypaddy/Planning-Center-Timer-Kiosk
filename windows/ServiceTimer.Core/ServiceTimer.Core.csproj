@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>ServiceTimer</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <HostBundle>$(MSBuildProjectDirectory)/obj/$(Configuration)/service-timer-host.js</HostBundle>
+    <HostFlags Condition="'$(Configuration)' == 'Release'">--release</HostFlags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.ClearScript.V8" />
+    <PackageReference Include="QRCoder" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+    <InternalsVisibleTo Include="ServiceTimer.Core.Tests" />
+    <EmbeddedResource Include="Strings.es.json" LogicalName="Strings.es.json" WithCulture="false" />
+    <HostSource Include="..\..\tv-host\*.js;..\..\server\*.js;..\..\server\*.json;..\..\server\vendor\*;..\..\package-lock.json" />
+  </ItemGroup>
+
+  <!-- The same JavaScript host the TV apps run. Needs Node and "npm ci". -->
+  <Target Name="BuildHostBundle" Inputs="@(HostSource)" Outputs="$(HostBundle)">
+    <Exec Command="node &quot;../../tv-host/build.js&quot; &quot;$(HostBundle)&quot; $(HostFlags)" />
+  </Target>
+  <Target Name="EmbedHostBundle" DependsOnTargets="BuildHostBundle" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <EmbeddedResource Include="$(HostBundle)" LogicalName="service-timer-host.js" WithCulture="false" Type="Non-Resx" />
+    </ItemGroup>
+  </Target>
+
+</Project>

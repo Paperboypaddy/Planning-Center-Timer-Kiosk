@@ -1,0 +1,68 @@
+name: Linux radio
+
+# A phone gives the real kiosk a network over real BlueZ and NetworkManager. The
+# kernel's own virtual radios stand in for the hardware: hci_vhci for Bluetooth
+# and mac80211_hwsim for Wi-Fi.
+on:
+  push:
+    paths: [linux/src/host/**, linux/data/kiosk.rules, linux/qa/radio.py, tv-host/linux/**, .github/workflows/linux-radio.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-radio-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  setup:
+    # Some x86 runners have a kernel without these drivers.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    steps:
+      - name: Look for the virtual radios
+        run: uname -r; modinfo -n hci_vhci mac80211_hwsim
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install GTK, BlueZ and NetworkManager
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev bluez bluez-test-tools network-manager dnsmasq-base \
+            wpasupplicant hostapd iw busybox polkitd python3-dbus python3-gi
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            linux/target
+          key: radio-${{ runner.arch }}-${{ hashFiles('linux/Cargo.lock') }}
+      - run: cargo build --locked --manifest-path linux/Cargo.toml
+      - name: Prepare the kiosk's account and the radios
+        run: |
+          sudo useradd --create-home --shell /usr/sbin/nologin kiosk
+          sudo install -m 0644 linux/data/kiosk.rules /etc/polkit-1/rules.d/49-service-timer.rules
+          sudo install -m 0755 linux/target/debug/service-timer /usr/local/bin/service-timer
+          printf '[main]\nautoconnect-retries-default=0\n' | sudo tee /etc/NetworkManager/conf.d/50-service-timer.conf
+          sudo modprobe hci_vhci
+          sudo modprobe mac80211_hwsim radios=3
+          sudo systemctl restart polkit NetworkManager
+          sudo sh -c 'btvirt -L -l2 > /tmp/btvirt.log 2>&1 &'
+          sleep 3
+          sudo systemctl start bluetooth
+          sleep 2
+          nmcli device
+          bluetoothctl list
+      - name: Give the kiosk a network
+        timeout-minutes: 30
+        run: sudo /usr/bin/python3 linux/qa/radio.py /usr/local/bin/service-timer
+      - name: What the system said
+        if: failure()
+        run: sudo journalctl --no-pager --lines=200 -u bluetooth -u NetworkManager -u wpa_supplicant -u polkit

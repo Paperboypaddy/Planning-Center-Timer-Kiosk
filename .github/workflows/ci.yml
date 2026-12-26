@@ -2,52 +2,33 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Run the Node test suite (cross-platform core).
+  # Linux, Windows, Apple and phone builds have their own workflows.
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm test
-
-  # Build the Windows single-file Electron app + the Inno installer.
-  # GitHub-hosted Windows runners are elevated, so electron-builder's
-  # WinCodeSign symlink extraction works without Developer Mode.
-  windows-build:
-    runs-on: windows-latest
-    needs: test
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
-      - name: Build the portable app + installer
-        shell: powershell
-        run: .\installer\windows\build-windows.ps1
-        env:
-          ISCC: C:\Program Files (x86)\Inno Setup 6\ISCC.exe
-      - name: Upload portable app
-        uses: actions/upload-artifact@v4
-        with:
-          name: Planning-Center-Kiosk-portable
-          path: app/dist/Planning-Center-Kiosk.exe
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: KioskSetup
-          path: installer/windows/output/KioskSetup.exe
 
   # Source tarball for easy transfer to a Linux kiosk (no node_modules, no git).
   package:

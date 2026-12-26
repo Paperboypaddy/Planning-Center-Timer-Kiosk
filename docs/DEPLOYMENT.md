@@ -1,130 +1,112 @@
-# Deployment & security checklist
+# Check a kiosk before the first service
 
-Pre-flight guide before putting a kiosk on a church wall. Run both checklists
-on the *exact* hardware (SBC + TV) you will support. Treat early installs as a
-controlled pilot until that hardware is validated.
+Use the intended hardware and a test plan in a maintenance window. Arrange
+a backup clock and a way to reach the technician. Keep the service-day
+[operator guide](OPERATIONS.md) and [troubleshooting guide](TROUBLESHOOTING.md)
+available offline. Stop the rehearsal if a screen disagrees with the kiosk or
+the operator can't regain control.
 
-Related: [SETUP.md](SETUP.md) · [PLATFORMS.md](PLATFORMS.md)
+## Acceptance checklist
 
----
+- [ ] **Identity** — Confirm which device hosts the clock. Label any
+  [following TVs](TV.md#follow-another-kiosk) by location. Check the local
+  date, time zone and clock on each device.
+- [ ] **Access** — Keep the kiosk keyboard and pointer under staff control.
+  The computer kiosk's own settings need no sign-in. Store a unique kiosk
+  administrator password privately. Verify the [role](ACCOUNTS.md) of each
+  operator and the default for new Planning Center users.
+- [ ] **Pairing** — From the venue network pair a phone at the screen.
+  Stop on any symbol mismatch. Check the church and service date before
+  loading. Keep the kiosk on a trusted network and avoid internet port forwarding.
+- [ ] **Readability** — Check the first and next item from the back of the
+  room. Try a long title, an overtime countdown, a stage cue and an emergency
+  hold. Check each TV physically. Release the hold, then resume deliberately.
+- [ ] **Timing** — Try the [three timing choices](OPERATIONS.md#decide-who-advances-the-items)
+  at a known start time. Confirm who advances the items. Have a second operator
+  take over without loading the plan again.
+- [ ] **Offline playback** — With a test service already loaded, use a test
+  network without internet. Keep the local network up. Check playback on
+  the kiosk and control it with a kiosk account. Restore internet before
+  requesting a fresh plan.
+- [ ] **Recovery** — Restart the app between rehearsals with a test timer
+  running. Confirm the expected timer returns. Check the paired phone can
+  sign back in and the TVs reconnect. Recheck the actual item and countdown.
+- [ ] **Finish** — Clear the test timer, check the recorded run in service
+  history, and clear any temporary restart or power schedule. Hand the next
+  operator a list of what worked and what still needs attention.
 
-## Security checklist
+## Dedicated Linux checks
 
-### Authentication
+Use these on a [dedicated installation](SETUP.md#dedicated-kiosk).
+NixOS uses [different units and storage](PLATFORMS.md#check-the-installation).
 
-- [ ] A LAN client **cannot** use the panel without logging in. Behind
-      Caddy/HTTPS the app treats proxied requests as LAN traffic (trusts
-      `X-Forwarded-For` only from a loopback peer; uses the rightmost entry).
-      The kiosk window stays loopback-exempt on purpose.
-- [ ] A forged `X-Forwarded-For: 127.0.0.1` from a LAN device **cannot** bypass
-      auth (the proxy appends the real client IP last).
-- [ ] Admin account created on first run with a **strong** password (8+ chars;
-      change later under **Settings → Change password**).
-- [ ] Login rate limit works (5 failures / 60 s per IP → HTTP 429). Counters
-      are in-memory and **reset on server restart** — expected.
-- [ ] Sessions are in-memory — **every restart logs everyone out**. Apply
-      software updates over the LAN, not from the kiosk's own browser.
-- [ ] Password is not reused from another system.
+```bash
+service-timer --version
+service-timer-status
+systemctl show service-timer-kiosk -p User -p UMask -p Restart -p AmbientCapabilities
+id kiosk
+sudo find /var/lib/kiosk -maxdepth 2 -printf '%m %u:%g %p\n'
+```
 
-### Secrets & data at rest
+- [ ] Expect a running service as `kiosk`, a private umask (`0077`) and
+  `Restart=always`. Check the service starts at boot. Review any existing
+  `kiosk` account on upgrades. It should have no general sudo access.
+- [ ] Check that the state directory is private (700) and that configuration,
+  credentials and private keys are readable only by the kiosk user (600).
+  Never copy an initialized kiosk into a [disk image](SETUP.md#prepare-a-disk-image).
+  Keep backups private. Retire legacy API keys after verifying the new connection.
+- [ ] Check the [actual port](SETUP.md#when-something-is-wrong) against
+  `SERVICE_TIMER_PORTS` and the local firewall. If the app selected a fallback,
+  repeat `service-timer-status` with that port. Verify access from a paired
+  phone separately. The temporary callback on port 3001 stays on the device
+  running the browser.
+- [ ] If the kiosk uses phone-assisted Wi-Fi, test [setup and recovery](SETUP.md#give-the-kiosk-a-network)
+  on an isolated test network. Disconnect only the test device. Check that
+  a failed join can be retried and the timer stays visible. Keep Ethernet
+  available as a fallback.
 
-- [ ] `config.json` is mode `0600` and owned by the control user (not root):
-      `sudo ls -l /var/lib/kiosk/config.json`.
-- [ ] PCO API key (if used) is treated as an on-device credential. Prefer
-      `KIOSK_PCO_API_KEY`; use a **read-only** Services token. The key is never
-      returned by the API. (Stored in plaintext in `config.json` when saved
-      from the panel — the device is the trust boundary.)
-- [ ] Backup `config.json` and the Chromium profile (services, admin hash, PCO
-      session) to a trusted location.
+### Optional hardware and scheduling
 
-### Network exposure
+Use **Settings › This computer**. Test each feature that you plan to use.
 
-- [ ] Panel is LAN-only behind HTTPS. Control server: `127.0.0.1:3001`. CDP:
-      `127.0.0.1:9222`.
-- [ ] Self-signed cert encrypts traffic but does **not** prove identity —
-      users accept a warning once per device. Pin/distribute the cert for
-      stronger guarantees. Not suitable as a public/cloud deployment by itself.
-- [ ] Remote access uses **Tailscale** (ACL-isolated), not port-forwarding.
-- [ ] Consider restricting `:443` at the router/guest VLAN to trusted devices.
-
-### Privileges
-
-- [ ] Control server runs unprivileged. Sudoers
-      (`/etc/sudoers.d/kiosk-reboot`) only allow `systemctl reboot` and the
-      update script. Verify: `sudo visudo -c` and review the file.
-- [ ] Understand that **`kiosk/update.sh` runs as root**. It verifies SHA-256
-      and version before install, but a compromised GitHub
-      account/repo/workflow remains the residual trust boundary.
-- [ ] Review third-party installers used at setup (NodeSource apt key, optional
-      Google Chrome / Tailscale vendor installs).
-
-### Platform ownership
-
-- [ ] Device is reserved for the kiosk. Installer binds `:443` and takes over
-      the display (lightdm autologin). Use `KIOSK_PANEL_PORT` if 443 is taken.
-
-### Wi-Fi (Raspberry Pi only)
-
-- [ ] Wi-Fi section appears only on Pi hardware with NetworkManager (`nmcli`) —
-      default on Raspberry Pi OS Bookworm+. Hidden elsewhere.
-- [ ] Passwords go to NetworkManager only (never stored/echoed by the kiosk);
-      nmcli errors are scrubbed. Note: password is briefly visible in `ps`
-      while `nmcli` runs. Connecting can drop the panel's network — operator
-      should be on-site or follow the new network.
+| Feature | How to verify it |
+| --- | --- |
+| HDMI-CEC | With the TV's own remote nearby, try **TV over HDMI › Turn Off** and **Turn On**. The controls indicate that the app found `cec-client`. Confirm the TV responds. Some TVs do not report power state. |
+| Automatic wake | Save a plan with an upcoming service or rehearsal time. Enable **Turn the TV on before a service**, set **Minutes before** and leave the kiosk on with internet. Allow time for the plan lookup, which can be cached for five minutes. Watch for the TV to turn on. |
+| Daily restart | In **Restart at**, enter a local time like `04:00` and apply. Choose a test time more than two minutes after boot and outside any service. After the restart, clear and apply the field or restore the previous schedule. |
+| Display detected late | Start with the TV off. Turn it on and check that the picture appears. If the session started without a display, switching to the local screen restarts the app. |
 
 ### Updates
 
-- [ ] Update progress bar works across the control-server restart
-      (`update-state.json`); you must sign in again when it finishes.
-- [ ] Failed updates turn the bar red and leave no half-applied state.
+The dedicated installer gives the kiosk permission to request an update.
+The updater runs as root. Use only a trusted release source. Verify the
+software and backups on a spare kiosk before changing a working one.
 
----
+- [ ] On a test kiosk with a newer approved release available, use **Check for
+  Updates**. Confirm the intended version before using **Install…**. Leave
+  **Offer beta versions** off unless testing a beta.
+- [ ] Expect a short interruption when the app restarts. Sign in again,
+  check the installed version, and repeat the local and phone checks.
+- [ ] On failure, read the [update journal](SETUP.md#when-something-is-wrong).
+  Verify which version is running before planning recovery. There is no
+  guarantee of automatic rollback.
 
-## Hardware acceptance checklist (pilot)
+## Still to prove on real devices
 
-Run on the exact Raspberry Pi / SBC / Mini PC and TV after a fresh install:
+Automated tests use synthetic data, virtual radios, simulators and emulators. No
+result on real equipment is recorded yet for these:
 
-- [ ] **Fresh install** — `sudo ./kiosk/install.sh` completes; both systemd
-      units `active`; panel at `https://<hostname>.local`
-- [ ] **Admin setup** — first-run account works; panel requires login from a
-      phone (not only localhost)
-- [ ] **Auth through the proxy** — from a LAN device, `/api/state` returns
-      **401** before login; session cookie works through Caddy; forged
-      `X-Forwarded-For: 127.0.0.1` cannot bypass auth
-- [ ] **PCO login** — remote control streams the kiosk; complete login from
-      the phone
-- [ ] **Session persistence** — reboot; kiosk still logged in to Planning
-      Center
-- [ ] **Service selection** — add a service, tap it, TV shows live/countdown
-- [ ] **Display type & theme** — apply both; they stick for the plan
-- [ ] **TV power (CEC)** — on / off / status work from the panel
-- [ ] **Auto-on** — with a PCO API key, TV powers on before the next
-      service/rehearsal
-- [ ] **Reboot schedule** — cron a few minutes ahead; device reboots on time
-- [ ] **Wi-Fi** (Pi + NetworkManager) — section appears; scan + WPA2 connect
-      works; Show/Hide behaves; section hidden on Windows/macOS
-- [ ] **Crash recovery** — kill Chromium; systemd restarts it; TV returns to
-      the active service
-- [ ] **Server restart** — restart `kiosk-control`; kiosk re-syncs from
-      `config.json`
-- [ ] **Software update** — on staging, publish a release; `update.sh`
-      downloads, verifies checksum, reinstalls; live progress bar; with
-      **Include prereleases** on, applying a beta installs that beta
-
-Log results per commissioned device so future pilots start from a known-good
-baseline.
-
----
-
-## Support boundaries for a pilot
-
-> [!IMPORTANT]
-> The kiosk depends on Planning Center's **live URL pattern** and
-> **live-controller DOM** (layout/theme selectors). Both can change without
-> notice — watch the panel's best-effort "apply" warnings.
-
-- CEC behavior varies by TV / HDMI adapter; test on the actual display.
-- Treat first deployments as **supported pilots** with clear on-call
-  boundaries.
-- Collect logs before expanding sites:
-  `journalctl -u kiosk-control` · `journalctl -u kiosk-browser`
+- [ ] **Phones** — an iPhone and an Android phone, each with a computer kiosk, an
+      Apple TV and an Android TV: scan, sign in, right church, import, offline
+      timer, disconnect, a second phone, restart.
+- [ ] **Raspberry Pi** — two fresh installations have different certificates. Network
+      setup over Bluetooth and over the hotspot, a wrong password, a restart while
+      joining, HDMI-CEC and the restart schedule.
+- [ ] **NixOS** — starts into the kiosk screen by itself, on x86 and on ARM.
+- [ ] **Windows and macOS** — on a clean computer: install, first sign-in, restart,
+      upgrade without pairing again, uninstall.
+- [ ] **TVs** — remote buttons, sleep and wake, found again on the network, and
+      following another kiosk.
+- [ ] **Watches and lock screens** — commands, fresh times and reminders.
+- [ ] **Full rehearsal** — two operators, a late start, a cue, a hold, a broken
+      network, manual timing and following the schedule.

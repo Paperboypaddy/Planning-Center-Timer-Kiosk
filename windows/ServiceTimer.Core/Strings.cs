@@ -1,0 +1,394 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+
+namespace ServiceTimer;
+
+/// <summary>
+/// The kiosk and remote share one vocabulary, including the labels in XAML.
+/// Each property or method name is the key. English is the fallback. Dates and
+/// numbers use the user's regional format independently of the UI language.
+/// </summary>
+public static class Strings
+{
+    public static string Language => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "es" ? "es" : "en";
+
+    private static readonly Lazy<Dictionary<string, string>> Spanish = new(() =>
+    {
+        // Embed in Core itself so both unpackaged apps carry the same catalog.
+        using var stream = typeof(Strings).Assembly.GetManifestResourceStream("Strings.es.json");
+        return stream == null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(stream) ?? [];
+    });
+
+    private static string Localize(string english, [CallerMemberName] string key = "") =>
+        Language == "es" && Spanish.Value.TryGetValue(key, out var translation) ? translation : english;
+
+    // Navigation and common actions
+    public static string Timer => Localize("Timer");
+    public static string Services => Localize("Services");
+    public static string Devices => Localize("Phones and displays");
+    public static string Accounts => Localize("Accounts");
+    public static string Settings => Localize("Settings");
+    public static string Close => Localize("Close");
+    public static string Quit => Localize("Quit");
+    public static string Save => Localize("Save");
+    public static string Add => Localize("Add");
+    public static string AddMore => Localize("Add…");
+    public static string Remove => Localize("Remove");
+    public static string Edit => Localize("Edit");
+    public static string Cancel => Localize("Cancel");
+    public static string Continue => Localize("Continue");
+    public static string Retry => Localize("Try again");
+    public static string Reconnecting => Localize("Reconnecting");
+    public static string Retrying => Localize("Trying again…");
+    public static string KioskProblem => Localize("The kiosk reported a problem");
+    public static string ErrorHeading => Localize("Something went wrong");
+    public static string ErrorDetails => Localize("That did not work. Details are in the log of this app.");
+
+    // Kiosk
+    public static string LocalUpdateDelayed(long seconds) => string.Format(Localize("Local update delayed · {0}s ago"), seconds);
+    public static string KioskMenu => Localize("Kiosk menu");
+    public static string KioskSettings => Localize("Service Timer Settings");
+    public static string Starting => Localize("Starting…");
+    public static string StartupFailed => Localize("Service Timer could not start. Restart this computer, or install the app again. Details are in the log.");
+    public static string ShowScreen => Localize("Show kiosk screen");
+    public static string HideScreen => Localize("Hide kiosk screen");
+    public static string CloseScreen => Localize("Close kiosk screen");
+    public static string ShowPhoneQr => Localize("Show phone QR");
+    public static string AllSettings => Localize("All settings");
+    public static string SignInHere => Localize("Sign in on this computer");
+    public static string ChooseService => Localize("Choose service");
+    public static string PairingCode => Localize("Pairing code");
+    public static string MatchPhone => Localize("Match on your phone");
+
+    // Controller handoffs and ProPresenter cues
+    public static string OneController => Localize("One controller at a time");
+    public static string SharedControl => Localize("Off · Operators share control");
+    public static string InControl => Localize("You have control");
+    public static string NoController => Localize("No one has control");
+    public static string ControllerName(string holder) => string.Format(Localize("{0} has control"), holder);
+    public static string TakeControl => Localize("Take control");
+    public static string ReleaseControl => Localize("Release control");
+    public static string TurnOn => Localize("Turn on");
+    public static string TurnOff => Localize("Turn off");
+    public static string ReleaseControlConfirm => Localize("Release control?");
+    public static string ReleaseControlHelp(string status) => string.Format(Localize("{0}. Another operator can take over after you release control."), status);
+    public static string PresenterCues => Localize("ProPresenter cues");
+    public static string TurnCuesOff => Localize("Turn cues off");
+    public static string TurnCuesOn => Localize("Turn cues on");
+    public static string TurnPresenterOff => Localize("Turn ProPresenter cues off");
+    public static string CheckCues => Localize("Check cues");
+    public static string RecentCueProblems => Localize("Recent cue problems");
+    public static string NoMatchingCue => Localize("No connection or matching cue for this service.");
+    public static string PresenterHelp => Localize("The kiosk sends cues over your local network. Saving changes turns cues off. Turn them on from Timer.");
+    public static string ItemStarts => Localize("Item starts");
+    public static string TimeRemaining => Localize("Time remaining");
+    public static string HoldStarts => Localize("Hold starts");
+    public static string HoldEnds => Localize("Hold ends");
+    public static string RunMacro => Localize("Run a macro");
+    public static string ShowStageMessage => Localize("Show a stage message");
+    public static string ClearStageMessage => Localize("Clear the stage message");
+    public static string StartPresenterTimer => Localize("Start a ProPresenter timer");
+    public static string StopPresenterTimer => Localize("Stop a ProPresenter timer");
+    public static string Connection => Localize("Connection");
+    public static string NoConnectionSaved => Localize("No connection saved");
+    public static string LoadedService => Localize("Loaded service");
+    public static string LoadForCues => Localize("Load a service on Timer to add cues.");
+    public static string TestUnavailable => Localize("Send now is unavailable");
+    public static string ReleaseFirst => Localize("Release the emergency hold first.");
+    public static string ControlFirst => Localize("Check the loaded service and take control on Timer.");
+    public static string NoItemIds => Localize("No item IDs");
+    public static string ReloadForCues => Localize("Reload this plan from Planning Center to add cues.");
+    public static string NewCue => Localize("New cue");
+    public static string ChooseCue => Localize("Choose a service item, time and action.");
+    public static string UnmatchedItem(string? id) => string.Format(Localize("Unmatched item {0}"), id);
+    public static string SendNow => Localize("Send now");
+    public static string SendNowConfirm => Localize("Send this cue now?");
+    public static string SendNowHelp => Localize("This runs the action even when cues are off.");
+    public static string SentToPresenter => Localize("Sent to ProPresenter.");
+    public static string RemoveCue => Localize("Remove this cue?");
+    public static string PrivateAddress => Localize("Private IPv4 address");
+    public static string Port => Localize("Port");
+    public static string PresenterConnection => Localize("ProPresenter connection");
+    public static string PresenterNetwork => Localize("Use the address and port in ProPresenter’s network settings. Use a trusted network. Cue traffic is unencrypted.");
+    public static string DisconnectPresenter => Localize("Disconnect ProPresenter?");
+    public static string KeepCues => Localize("Saved cues stay on each service.");
+    public static string ServiceItem => Localize("Service item");
+    public static string When => Localize("When");
+    public static string Action => Localize("Action");
+    public static string SecondsRemaining => Localize("Seconds remaining");
+    public static string MacroId => Localize("Macro ID");
+    public static string TimerId => Localize("Timer ID");
+    public static string StageMessage => Localize("Stage message");
+    public static string AddCue => Localize("Add a cue");
+    public static string EditCue => Localize("Edit a cue");
+    public static string InvalidCueId => Localize("Use 1–80 letters A–Z or a–z, digits, hyphens or underscores for the ID.");
+    public static string WholeNumber(int max) => string.Format(Localize("Enter a whole number from 1 to {0}."), max);
+    public static string FailedCue => Localize("Failed");
+    public static string MissedCue => Localize("Missed");
+    public static string MissingCueSettings => Localize("The kiosk did not return cue settings.");
+    public static string MacroName(string? id) => string.Format(Localize("Macro {0}"), id);
+    public static string StartTimer(string? id) => string.Format(Localize("Start timer {0}"), id);
+    public static string StopTimer(string? id) => string.Format(Localize("Stop timer {0}"), id);
+    public static string ClearStage => Localize("Clear stage message");
+    public static string UnknownAction => Localize("Unknown action");
+
+    // Timer and schedule
+    public static string SavedService => Localize("Saved service");
+    public static string PickService => Localize("Choose a service");
+    public static string Load => Localize("Load");
+    public static string ReplaceTimer => Localize("Replace the current timer?");
+    public static string FreshService => Localize("The service loads fresh from Planning Center.");
+    public static string NoService => Localize("No service loaded");
+    public static string LoadToStart => Localize("Load a service to begin");
+    public static string AddServiceFirst => Localize("Add a service first");
+    public static string FullWindow => Localize("Show the full window");
+    public static string KeepOnTop => Localize("Keep a small timer on top");
+    public static string Countdown => Localize("Countdown");
+    public static string Back => Localize("Back");
+    public static string Next => Localize("Next");
+    public static string Start => Localize("Start");
+    public static string Pause => Localize("Pause");
+    public static string NextItem => Localize("Next item");
+    public static string EmergencyHold => Localize("Emergency hold");
+    public static string ReleaseHold => Localize("Release hold");
+    public static string ReleaseConfirm => Localize("Release the emergency hold?");
+    public static string RemainsPaused => Localize("The timer stays paused.");
+    public static string Release => Localize("Release");
+    public static string Undo => Localize("Undo");
+    public static string AdjustItem => Localize("Adjust this item");
+    public static string AdjustDescription => Localize("Changes only the current countdown.");
+    public static string AdjustDisabled => Localize("Switch to Full item length to change the countdown.");
+    public static string Reset => Localize("Reset");
+    public static string Duration => Localize("Countdown in seconds");
+    public static string Seconds => Localize("Seconds");
+    public static string SetDuration => Localize("Set");
+    public static string InvalidDuration => Localize("Enter the countdown in seconds, up to 86400.");
+    public static string StageCue => Localize("Stage cue");
+    public static string StageDescription => Localize("Shown under the countdown on every screen.");
+    public static string StageHint => Localize("Message for the screens");
+    public static string Send => Localize("Send");
+    public static string Clear => Localize("Clear");
+    public static string CountdownMode => Localize("Countdown mode");
+    public static string WarningColor => Localize("Warning color");
+    public static string WarningDescription => Localize("Seconds before the end of an item.");
+    public static string WarningSeconds => Localize("Warning in seconds");
+    public static string ShowNext => Localize("Show the next item");
+    public static string On => Localize("On");
+    public static string Off => Localize("Off");
+    public static string Order => Localize("Service order");
+    public static string PreService => Localize("Pre-service");
+    public static string Untimed => Localize("Untimed");
+    public static string Untitled => Localize("Untitled item");
+    public static string PreServiceStarts => Localize("Pre-service starts in");
+    public static string ServiceStarts => Localize("Service starts in");
+    public static string Held => Localize("Emergency hold · stand by");
+    public static string Paused => Localize("Paused");
+    public static string Overtime => Localize("Overtime");
+    public static string TimingHelp => Localize("How the time for each item is worked out.");
+    public static string FullLength => Localize("Full item length");
+    public static string EndOnTime(string when) => string.Format(Localize("End items on time · {0}"), when);
+    public static string FollowClock(string when) => string.Format(Localize("Follow the clock · {0}"), when);
+    public static string OnSchedule(DateTime finish) => string.Format(Localize("On schedule · finishes about {0:t}"), finish);
+    public static string Behind(string duration, DateTime finish) => string.Format(Localize("{0} behind · finishes about {1:t}"), duration, finish);
+    public static string Ahead(string duration, DateTime finish) => string.Format(Localize("{0} ahead · finishes about {1:t}"), duration, finish);
+    public static string LastChange(string who, DateTime when) => string.Format(Localize("Last change: {0}, {1:T}"), who, when);
+    public static string ThisKiosk => Localize("This kiosk");
+
+    // Services
+    public static string Saved => Localize("Saved");
+    public static string FromPlanningCenter => Localize("From Planning Center");
+    public static string UpcomingDescription => Localize("Upcoming plans from every service type.");
+    public static string BrowsePlans => Localize("Browse plans");
+    public static string Screens => Localize("Screens");
+    public static string ClearScreens => Localize("Clear the screens");
+    public static string UnloadService => Localize("Unloads the current service.");
+    public static string NoServices => Localize("No services yet");
+    public static string AddFromPlanningCenter => Localize("Add one from Planning Center below.");
+    public static string Plan(string id) => string.Format(Localize("Plan {0}"), id);
+    public static string PlanLoaded(string id) => string.Format(Localize("Plan {0} · loaded"), id);
+    public static string RemoveService => Localize("Remove this service?");
+    public static string ServiceKept(string name) => string.Format(Localize("{0} stays in Planning Center."), name);
+    public static string LoadingPlans => Localize("Loading upcoming plans…");
+    public static string UpcomingPlans => Localize("Upcoming plans");
+    public static string NoPlans => Localize("No upcoming plans");
+    public static string NoPlansDescription => Localize("Planning Center has no plans ahead.");
+    public static string NoPlansAvailable => Localize("There are no upcoming plans in Planning Center.");
+    public static string PlanUnavailable => Localize("This plan is no longer available.");
+    public static string AddSelected => Localize("Add selected");
+    public static string SelectPlan => Localize("Choose at least one plan.");
+    public static string ServiceAdded => Localize("1 service added.");
+    public static string ServicesAdded(int count) => string.Format(Localize("{0} services added."), count);
+    public static string AlreadyAdded(string when) => string.Format(Localize("{0} · already added"), when);
+
+    // Accounts
+    public static string Administrator => Localize("Administrator");
+    public static string Operator => Localize("Operator");
+    public static string Viewer => Localize("Viewer");
+    public static string NoAccess => Localize("No access");
+    public static string AccountsDescription => Localize("Administrators change settings, operators run the timer, and viewers only watch.");
+    public static string AddAccount => Localize("Add an account");
+    public static string PrimaryRole(string role) => string.Format(Localize("{0} · primary"), role);
+    public static string People => Localize("Planning Center people");
+    public static string NewPeople => Localize("New people");
+    public static string NewPeopleDescription => Localize("Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once.");
+    public static string You => Localize("You");
+    public static string AccessFor(string name) => string.Format(Localize("Access for {0}"), name);
+    public static string RemoveAccount => Localize("Remove this account?");
+    public static string SignedOutEverywhere(string name) => string.Format(Localize("{0} is signed out everywhere."), name);
+    public static string Username => Localize("Username");
+    public static string Password => Localize("Password");
+    public static string ConfirmPassword => Localize("Confirm password");
+    public static string PasswordsDiffer => Localize("The passwords do not match.");
+    public static string NewPassword => Localize("New password (leave empty to keep)");
+    public static string Role => Localize("Role");
+    public static string EditAccount(string name) => string.Format(Localize("Edit {0}"), name);
+
+    // Phones and displays
+    public static string PairPhone => Localize("Pair a phone");
+    public static string PhoneCode => Localize("Shows a code to scan in the Service Timer app.");
+    public static string ShowCode => Localize("Show code on screens");
+    public static string CodeShown => Localize("The code is on the kiosk screens for one minute.");
+    public static string PairComputer => Localize("Pair another computer");
+    public static string PasteOnComputer => Localize("Paste the link in Service Timer Remote on that computer.");
+    public static string CopyLink => Localize("Copy pairing link");
+    public static string LinkCopied => Localize("Pairing link copied.");
+    public static string TvDisplays => Localize("TV displays");
+    public static string AddDisplay => Localize("Add a TV display");
+    public static string FollowKiosk => Localize("For a TV that should follow this kiosk.");
+    public static string Expired => Localize("Setup code expired");
+    public static string CreateAnother => Localize("Create a new one to continue.");
+    public static string NoDisplays => Localize("No extra displays");
+    public static string NoDisplaysDescription => Localize("Apple TV and Android TV can also show this kiosk's timer.");
+    public static string Display => Localize("Display");
+    public static string Online => Localize("Online");
+    public static string Offline => Localize("Offline");
+    public static string RemoveDisplay => Localize("Remove this display?");
+    public static string StopDisplay(string name) => string.Format(Localize("{0} stops showing the timer."), name);
+    public static string Name => Localize("Name");
+    public static string Auditorium => Localize("Main auditorium");
+    public static string CreateCode => Localize("Create code");
+    public static string NetworkNeeded => Localize("Connect this computer to the network");
+    public static string ConnectFirst => Localize("Connect this computer to the network first.");
+    public static string ExternalKiosk => Localize("On the TV, open Settings and choose Connect external kiosk");
+    public static string EnterValues => Localize("Enter these values there.");
+    public static string Address => Localize("Address");
+    public static string Fingerprint => Localize("Fingerprint");
+    public static string SetupCode => Localize("Setup code");
+
+    // Setup and Planning Center
+    public static string CreateAdministrator => Localize("Create the kiosk administrator");
+    public static string AdminDescription => Localize("Phones use this account to control the timer. It is separate from Planning Center.");
+    public static string ConnectPlanningCenter => Localize("Connect Planning Center");
+    public static string PlanningCenterDescription => Localize("Service Timer reads your upcoming plans. Your Planning Center password is never shared with the kiosk.");
+    public static string PlanningCenterAccount => Localize("Sign in with your own account. The kiosk never sees your password.");
+    public static string SignInPlanningCenter => Localize("Sign in with Planning Center");
+    public static string NotNow => Localize("Not now");
+    public static string FinishInBrowser => Localize("Finish in your browser");
+    public static string BrowserPage => Localize("Sign in to Planning Center and allow access. This page continues by itself.");
+    public static string BrowserWindow => Localize("Sign in to Planning Center and allow access. This window continues by itself.");
+    public static string CancelSignIn => Localize("sign-in");
+    public static string Connected => Localize("Connected. The kiosk renews this sign-in by itself.");
+    public static string Disconnect => Localize("Disconnect");
+    public static string LegacyKey => Localize("Using an older API key");
+    public static string ReplaceKey => Localize("Sign in once to replace it. The key is then removed.");
+    public static string OnComputer => Localize("On this computer");
+    public static string OpensBrowser => Localize("Opens Planning Center in your browser.");
+    public static string OnPhone => Localize("On your phone");
+    public static string ScanPhone => Localize("Open Service Timer, scan the code on the kiosk screen and sign in there.");
+    public static string PlanningCenterConnected => Localize("Planning Center connected.");
+    public static string DisconnectConfirm => Localize("Disconnect Planning Center?");
+    public static string DisconnectDescription => Localize("Saved services stay, but no new plans load until someone signs in again. People who use their Planning Center account here are signed out.");
+
+    // Remote
+    public static string ControlKiosks => Localize("Control your kiosks");
+    public static string ChurchAccount => Localize("Use your Planning Center account for every kiosk of your church.");
+    public static string ContinueLocal => Localize("Continue local only");
+    public static string ContinueLocalDescription => Localize("With local only, you need a username and password for each kiosk. You can change this later.");
+    public static string FinishAutomatically => Localize("Finish in your browser. This window continues by itself.");
+    public static string Kiosks => Localize("Kiosks");
+    public static string YourKiosks => Localize("Your kiosks");
+    public static string OnNetwork => Localize("On this network");
+    public static string ConnectAnotherWay => Localize("Connect another way");
+    public static string UnlistedKiosk => Localize("For a kiosk that is not listed.");
+    public static string ByAddress => Localize("By address");
+    public static string EnterAddress => Localize("Enter address");
+    public static string EnterAddressButton => Localize("Enter address…");
+    public static string ByLink => Localize("By pairing link");
+    public static string LinkLocation => Localize("Copy it on the kiosk under Settings, Phones and displays.");
+    public static string PasteLink => Localize("Paste link");
+    public static string PasteLinkButton => Localize("Paste link…");
+    public static string LocalOnly => Localize("Local only");
+    public static string LocalDescription => Localize("Each kiosk asks for its own username and password.");
+    public static string SignOut => Localize("Sign out");
+    public static string SignInButton => Localize("Sign in…");
+    public static string SignOutPlanningCenter => Localize("Sign out of Planning Center");
+    public static string UnreadableKiosks => Localize("Saved kiosks could not be read on this Windows account. Pair them again.");
+    public static string NotFoundYet(string address) => string.Format(Localize("Not found yet · {0}"), address);
+    public static string Open => Localize("Open");
+    public static string Pair => Localize("Pair");
+    public static string NoOtherKiosks => Localize("No other kiosks found");
+    public static string Looking => Localize("Looking for kiosks…");
+    public static string Discovery => Localize("Kiosks appear here when they are on and use the same network.");
+    public static string RemoveKiosk => Localize("Remove this kiosk?");
+    public static string PairAgain(string name) => string.Format(Localize("{0} must be paired again before you can control it from this computer."), name);
+    public static string KioskAddress => Localize("Kiosk name or IP address");
+    public static string ConnectByAddress => Localize("Connect by address");
+    public static string Connect => Localize("Connect");
+    public static string PairingLink => Localize("Pairing link");
+    public static string ConnectByLink => Localize("Connect with a pairing link");
+    public static string SignInTo(string kiosk) => string.Format(Localize("Sign in to {0}"), kiosk);
+    public static string SignIn => Localize("Sign in");
+    public static string UseKioskAccount => Localize("Use a kiosk account");
+    public static string UsePlanningCenter => Localize("Use Planning Center");
+    public static string ChooseAnother => Localize("Choose another kiosk");
+    public static string AccountDescription => Localize("This account controls the timer. It is separate from Planning Center.");
+    public static string KioskAccountDescription(string address) => string.Format(Localize("Use an account of this kiosk, not Planning Center. The kiosk is at {0}."), address);
+    public static string VerifyIdentity(string name, string church) => string.Format(Localize("Your browser opens to confirm that you are {0} from {1}."), name, church);
+    public static string SessionEnded => Localize("Your session ended. Sign in again.");
+    public static string NoAdministrator => Localize("This kiosk has no administrator yet. Finish setup on the kiosk, or paste the pairing link it shows.");
+    public static string NotConnected => Localize("This kiosk is not connected to Planning Center yet. Use a kiosk account.");
+    public static string SwitchKiosk => Localize("Switch kiosk");
+    public static string SignOutUser(string? name) => string.Format(Localize("Sign out {0}"), name);
+    public static string CompareSymbols => Localize("Compare five symbols");
+    public static string Match => Localize("They match");
+    public static string CompareDescription => Localize("Look at the kiosk screen. Continue only if it shows the same symbols in the same order.");
+    public static string Asking => Localize("Asking the kiosk…");
+    public static string OneSecondLeft => Localize("1 second left");
+    public static string SecondsLeft(int count) => string.Format(Localize("{0} seconds left"), count);
+    public static string SymbolsExpired => Localize("The symbols expired.");
+    public static string SymbolsPending => Localize("The kiosk screen has not shown the symbols yet. Wait a moment and try again.");
+
+    // Browser sign-in
+    public static string Cancelled => Localize("Sign-in was cancelled");
+    public static string CloseAndRetry => Localize("You can close this tab and try again in Service Timer.");
+    public static string SignedIn => Localize("Signed in");
+    public static string CloseAndReturn => Localize("You can close this tab and return to Service Timer.");
+    public static string InvalidSignIn => Localize("This sign-in is not valid");
+    public static string StartAgain => Localize("Start again in Service Timer.");
+
+    // Errors
+    public static string RequestFailed => Localize("The kiosk could not complete this request.");
+    public static string KioskClosing => Localize("The kiosk is closing.");
+    public static string KioskRequestFailed => Localize("Could not complete the kiosk request.");
+    public static string NotLink => Localize("This is not a kiosk pairing link.");
+    public static string BrokenLink => Localize("This pairing link is damaged. Copy it again.");
+    public static string InvalidAddress => Localize("Enter a kiosk name or IP address, optionally with a port.");
+    public static string InvalidPairing => Localize("The kiosk returned an invalid pairing response.");
+    public static string VerifyLink => Localize("Could not verify the kiosk in this link. Check that both devices use the same network.");
+    public static string VerifyKiosk => Localize("Could not verify that kiosk. Check its address and the network.");
+    public static string Redirect => Localize("Unexpected redirect from the kiosk.");
+    public static string InvalidResponse => Localize("The kiosk returned an invalid response.");
+    public static string NewCertificate => Localize("This kiosk has a different certificate now. Remove it and pair again.");
+    public static string NoAnswer => Localize("The kiosk did not answer. Check the network.");
+    public static string NoIdentity => Localize("Planning Center did not say who signed in. Try again.");
+    public static string PlanningCenterUser => Localize("Planning Center user");
+    public static string SignInRejected => Localize("Planning Center did not accept this sign-in. Try again.");
+    public static string NoInternet => Localize("Could not reach Planning Center. Check the internet connection and try again.");
+    public static string WrongKiosk => Localize("This sign-in belongs to another kiosk, so it was stopped. Pair the kiosk again.");
+    public static string AnotherSignIn => Localize("Another sign-in is open on this computer. Close it and try again.");
+    public static string Timeout => Localize("Sign-in timed out. Try again.");
+    public static string SignInIncomplete => Localize("Planning Center sign-in was not completed. Try again.");
+    public static string InvalidUrl => Localize("Invalid Planning Center sign-in URL.");
+    public static string InvalidParameters => Localize("Invalid Planning Center sign-in parameters.");
+}

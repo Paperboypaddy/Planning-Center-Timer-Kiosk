@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Service Timer
+Comment=Show the Planning Center service countdown on this screen
+Comment[es]=Mostrar la cuenta atrás del servicio de Planning Center en esta pantalla
+Exec=service-timer
+Icon=com.paperboypaddy.ServiceTimer
+Categories=AudioVideo;GTK;
+Keywords=kiosk;countdown;church;planning center;
+Keywords[es]=quiosco;cuenta atrás;iglesia;planning center;
+StartupNotify=true

@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Service Timer</string>
+    <string name="countdown_channel">Service countdown</string>
+    <string name="reminder_channel">Service reminders</string>
+    <string name="share_report">Share diagnostic report</string>
+    <string name="hold_title">Emergency hold · %1$s</string>
+    <string name="countdown_next">Next: %1$s</string>
+    <string name="countdown_sync">Synced %1$s · Open to refresh</string>
+    <string name="open_on_phone">Open Service Timer on the phone</string>
+    <string name="upcoming_service">Upcoming service</string>
+    <string name="action_failed">Could not complete this platform action</string>
+    <string name="settings_failed">Could not update device preferences</string>
+    <string name="write_failed">Secure storage write failed</string>
+    <string name="recovery_failed">Secure storage recovery failed</string>
+    <string name="key_unavailable">Saved encryption key unavailable</string>
+    <string name="cleanup_failed">Legacy session cleanup failed</string>
+    <string name="discovery_failed">Discovery failed (%1$d)</string>
+    <string name="timer_pre">Pre-service starts in</string>
+    <string name="timer_start">Service starts in</string>
+    <string name="timer_complete">Service complete</string>
+    <string name="timer_untitled">Untitled item</string>
+</resources>

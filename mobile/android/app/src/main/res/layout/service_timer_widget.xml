@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="14dp" android:gravity="center_vertical"
+    android:background="@drawable/widget_background">
+    <TextView android:id="@+id/widget_service" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#ABB4FF" android:textSize="12sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+    <TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp"
+        android:textColor="#F6F7FF" android:textSize="14sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+    <Chronometer android:id="@+id/widget_countdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFeatureSettings="tnum"
+        android:textColor="#F6F7FF" android:textSize="36sp" android:textStyle="bold" android:visibility="gone"/>
+    <TextView android:id="@+id/widget_static_time" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFeatureSettings="tnum"
+        android:textColor="#F6F7FF" android:textSize="36sp" android:textStyle="bold"/>
+    <TextView android:id="@+id/widget_next" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+        android:textColor="#D0D4E8" android:textSize="12sp"/>
+    <TextView android:id="@+id/widget_sync" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+        android:textColor="#A0A6C1" android:textSize="10sp" android:maxLines="2"/>
+</LinearLayout>

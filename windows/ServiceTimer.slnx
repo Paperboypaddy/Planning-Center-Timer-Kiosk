@@ -1,0 +1,15 @@
+<Solution>
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Qa" />
+    <BuildType Name="Release" />
+    <Platform Name="x64" />
+    <Platform Name="ARM64" />
+  </Configurations>
+  <Project Path="ServiceTimer.Controls/ServiceTimer.Controls.csproj" />
+  <Project Path="ServiceTimer.Core.Tests/ServiceTimer.Core.Tests.csproj" />
+  <Project Path="ServiceTimer.Core/ServiceTimer.Core.csproj" />
+  <Project Path="ServiceTimer.Kiosk/ServiceTimer.Kiosk.csproj" />
+  <Project Path="ServiceTimer.Remote/ServiceTimer.Remote.csproj" />
+  <Project Path="ServiceTimer.ScreenTests/ServiceTimer.ScreenTests.csproj" />
+</Solution>
