@@ -113,9 +113,11 @@ class _Discovery extends StatelessWidget {
             Expanded(
               child: Text(
                 count > 0
-                    ? context.korean
-                          ? '온라인 키오스크 $count대'
-                          : '$count kiosk${count == 1 ? '' : 's'} online'
+                    ? count == 1
+                          ? context.tr('1 kiosk online')
+                          : context.phrase('{count} kiosks online', {
+                              'count': count,
+                            })
                     : c.scanning
                     ? context.tr('Searching nearby…')
                     : context.tr('No kiosks online'),
@@ -319,7 +321,7 @@ class _KioskRow extends StatelessWidget {
                       context.mounted &&
                       await _confirm(
                         context,
-                        context.korean ? '$name 연결을 삭제할까요?' : 'Forget $name?',
+                        context.phrase('Forget {name}?', {'name': name}),
                         'Remove this pairing and its session from this phone.',
                         action: 'Forget',
                         destructive: true,
@@ -533,9 +535,9 @@ class _MatchState extends State<_Match> {
               ),
               padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 10),
               child: Semantics(
-                label: context.korean
-                    ? '페어링 기호 ${prompt.symbols}'
-                    : 'Pairing symbols: ${prompt.symbols}',
+                label: context.phrase('Pairing symbols: {symbols}', {
+                  'symbols': prompt.symbols,
+                }),
                 excludeSemantics: true,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -559,12 +561,12 @@ class _MatchState extends State<_Match> {
                 ),
                 const SizedBox(width: 16),
                 Text(
-                  context.korean
-                      ? '${prompt.seconds}초 남음'
-                      : '${prompt.seconds}s left',
-                  semanticsLabel: context.korean
-                      ? '${prompt.seconds}초 남음'
-                      : '${prompt.seconds} seconds left',
+                  context.phrase('{n}s left', {'n': prompt.seconds}),
+                  semanticsLabel: prompt.seconds == 1
+                      ? context.tr('1 second left')
+                      : context.phrase('{n} seconds left', {
+                          'n': prompt.seconds,
+                        }),
                   style: _type(
                     14,
                     color: context.muted,

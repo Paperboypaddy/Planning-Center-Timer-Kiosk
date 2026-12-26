@@ -1,5 +1,6 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
+    sourceSets.getByName("main").java.srcDir("../shared/src/main/java")
     buildTypes {
         getByName("debug") { isDefault = false }
         getByName("release") { isDefault = true }
@@ -32,16 +33,24 @@ dependencies {
 }
 
 val repositoryRoot = rootProject.projectDir.resolve("../..")
-val generatedHost = layout.buildDirectory.dir("generated/tvHostAssets")
-val bundleHost by tasks.registering(Exec::class) {
-    val output = generatedHost.get().file("service-timer-host.js").asFile
-    workingDir(repositoryRoot)
-    inputs.dir(repositoryRoot.resolve("tv-host"))
-    // The host shares most of server/, so any change there rebuilds the bundle.
-    inputs.dir(repositoryRoot.resolve("server"))
-    inputs.file(repositoryRoot.resolve("package-lock.json"))
-    outputs.file(output)
-    commandLine("node", "tv-host/build.js", output.absolutePath)
+abstract class BundleTvHost : Exec() {
+    @get:OutputDirectory abstract val assets: DirectoryProperty
 }
-android.sourceSets.getByName("main").assets.srcDir(generatedHost.get().asFile)
-tasks.named("preBuild").configure { dependsOn(bundleHost) }
+
+// Debug and release can be built together. Each must package its own host.
+androidComponents.onVariants { variant ->
+    val release = variant.buildType == "release"
+    val bundleHost = tasks.register<BundleTvHost>("bundle${variant.name.replaceFirstChar { it.uppercase() }}Host") {
+        workingDir(repositoryRoot)
+        inputs.dir(repositoryRoot.resolve("tv-host"))
+        inputs.dir(repositoryRoot.resolve("server"))
+        inputs.file(repositoryRoot.resolve("package-lock.json"))
+        inputs.property("release", release)
+        commandLine("node", "tv-host/build.js")
+        argumentProviders.add(CommandLineArgumentProvider {
+            val output = assets.file("service-timer-host.js").get().asFile.absolutePath
+            if (release) listOf(output, "--release") else listOf(output)
+        })
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(bundleHost, BundleTvHost::assets)
+}

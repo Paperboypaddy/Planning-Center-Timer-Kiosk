@@ -43,7 +43,7 @@ import Observation
     do {
       if let data = try store.read("kiosks") { saved = try JSONDecoder().decode([KioskAddress].self, from: data) }
       if let data = try store.read("account") { account = try JSONDecoder().decode(Account.self, from: data) }
-    } catch { errorMessage = "Saved kiosks could not be read from the keychain." }
+    } catch { errorMessage = kioskText("Saved kiosks could not be read from the keychain.") }
     ready = true
     if SecretStore.testFolder == nil { browse() }
     // Opens the last kiosk while its session lasts, but never a browser.
@@ -95,7 +95,7 @@ import Observation
   }
   private func save() {
     do { try store.save("kiosks", JSONEncoder().encode(saved)) }
-    catch { errorMessage = "The keychain did not save this kiosk. You will need to pair it again next time." }
+    catch { errorMessage = kioskText("The keychain did not save this kiosk. You will need to pair it again next time.") }
   }
 
   // MARK: This person
@@ -104,7 +104,7 @@ import Observation
     work { [self] in try choose(.planningCenter(await planningCenter.person())) }
   }
   func continueLocalOnly() {
-    do { try choose(.local) } catch { errorMessage = "The keychain did not save your choice." }
+    do { try choose(.local) } catch { errorMessage = kioskText("The keychain did not save your choice.") }
   }
   private func choose(_ account: Account) throws {
     try store.save("account", JSONEncoder().encode(account))
@@ -116,7 +116,7 @@ import Observation
     account = nil
     for index in saved.indices { saved[index].cookie = nil }
     save()
-    do { try store.remove("account") } catch { errorMessage = "The keychain did not remove your sign-in." }
+    do { try store.remove("account") } catch { errorMessage = kioskText("The keychain did not remove your sign-in.") }
   }
   func cancelBrowser() { planningCenter.cancel() }
 
@@ -133,12 +133,16 @@ import Observation
       let kiosk = KioskAddress(id: id, name: item.name, url: url)
       let connection = try NetworkConnection(kiosk)
       if try await connection.get("auth/status")["setupRequired"] as? Bool == true {
-        throw KioskError(status: 409, message: "This kiosk is new. Set it up on its own screen, with your phone, or with its pairing link.")
+        throw KioskError(status: 409, message: kioskText("This kiosk is new. Set it up on its own screen, with your phone, or with its pairing link."))
       }
-      let pairing = try await connection.post("pairing/start")
-      guard let request = pairing["id"] as? String, let nonce = (pairing["nonce"] as? String).flatMap({ Data(base64Encoded: $0) }) else {
-        throw KioskError(status: 502, message: "The kiosk sent an unexpected answer.")
+      let own = pairingCommitment()
+      let pairing = try await connection.post("pairing/start", ["commit": own.commit])
+      guard let request = pairing["id"] as? String, let theirs = pairing["nonce"] as? String else {
+        throw KioskError(status: 502, message: kioskText("The kiosk sent an unexpected answer."))
       }
+      // Sent only now that the kiosk has committed to its own number.
+      try await connection.post("pairing/reveal", ["id": request, "nonce": own.nonce])
+      let nonce = pairingSeed(kiosk: theirs, phone: own.nonce)
       step = .match(kiosk, symbols: pairingSymbols(certificate: certificate, nonce: nonce), request: request)
     }
   }
@@ -151,18 +155,18 @@ import Observation
     }
   }
   func pair(link text: String) {
-    guard let link = PairingLink(text) else { errorMessage = "That is not a Service Timer pairing link."; return }
+    guard let link = PairingLink(text) else { errorMessage = kioskText("That is not a Service Timer pairing link."); return }
     work { [self] in
-      var failure: Error = KioskError(status: 0, message: "The kiosk is not answering.")
+      var failure: Error = KioskError(status: 0, message: kioskText("The kiosk is not answering."))
       for url in link.addresses {
         // The link names the certificate, so a wrong device cannot answer.
         let known = saved.first { $0.id == link.id }
-        let kiosk = KioskAddress(id: link.id, name: known?.name ?? url.host ?? "Kiosk", url: url, cookie: known?.cookie)
+        let kiosk = KioskAddress(id: link.id, name: known?.name ?? url.host ?? kioskText("Kiosk"), url: url, cookie: known?.cookie)
         do {
           let connection = try NetworkConnection(kiosk)
           let status = try await connection.get("auth/status")
           guard status["setupRequired"] as? Bool == true else { return try await connect(kiosk) }
-          guard let token = link.setupToken else { throw KioskError(status: 409, message: "This kiosk needs a new code from its screen.") }
+          guard let token = link.setupToken else { throw KioskError(status: 409, message: kioskText("This kiosk needs a new code from its screen.")) }
           step = .setUp(kiosk, KioskSession(connection: connection, isLocal: false), token: token)
           return
         } catch { failure = error }
@@ -191,14 +195,14 @@ import Observation
         kiosk.url = url
         return try await connect(kiosk, byHand: byHand)
       }
-      throw KioskError(status: 0, message: "\(kiosk.name) is not answering. Check that it is on and uses the same network.")
+      throw KioskError(status: 0, message: kioskText("%@ is not answering. Check that it is on and uses the same network.", kiosk.name))
     }
   }
   private func connect(_ kiosk: KioskAddress, byHand: Bool = true) async throws {
     let connection = try NetworkConnection(kiosk)
     let status = try await connection.get("auth/status")
     if status["setupRequired"] as? Bool == true {
-      throw KioskError(status: 409, message: "\(kiosk.name) was reset. Set it up again with the code on its screen.")
+      throw KioskError(status: 409, message: kioskText("%@ was reset. Set it up again with the code on its screen.", kiosk.name))
     }
     remember(kiosk)
     guard status["authenticated"] as? Bool == true else {

@@ -88,18 +88,18 @@ public sealed partial class MainWindow : Window
         var link = new RemoteConnection(kiosk.Id, kiosk.Address, kiosk.Cookie, () => finder.Addresses(kiosk.Id).Append(kiosk.Address));
         connection = link;
         link.Changed += () => saved.Save((saved.Find(kiosk.Id) ?? kiosk) with { Address = link.Address, Cookie = link.Cookie });
-        link.SignedOut += () => { if (connection == link && shell != null) ShowSignIn(kiosk, link, true, null, "Your session ended. Sign in again."); };
+        link.SignedOut += () => { if (connection == link && shell != null) ShowSignIn(kiosk, link, true, null, Strings.SessionEnded); };
         var status = await AuthStatus.LoadAsync(link);
         if (connection != link) return;
         if (status.Authenticated) ShowControls(kiosk, link, status);
         else if (status.SetupRequired && setupToken == null)
         {
-            throw new KioskException(403, "This kiosk has no administrator yet. Finish setup on the kiosk, or paste the pairing link it shows.");
+            throw new KioskException(403, Strings.NoAdministrator);
         }
         else
         {
             var refused = account.Person != null && !status.PlanningCenter && setupToken == null;
-            ShowSignIn(kiosk, link, status.PlanningCenter, setupToken, refused ? "This kiosk is not connected to Planning Center yet. Use a kiosk account." : "");
+            ShowSignIn(kiosk, link, status.PlanningCenter, setupToken, refused ? Strings.NotConnected : "");
         }
     }
 
@@ -145,8 +145,8 @@ public sealed partial class MainWindow : Window
     {
         session = new ControlSession(link, status);
         shell = new ControlShell(session, this.BringToFront);
-        shell.AddFooter("Switch kiosk", "\uE8AB", () => ShowKiosks());
-        shell.AddFooter("Sign out " + status.Username, "\uF3B1", SignOut);
+        shell.AddFooter(Strings.SwitchKiosk, "\uE8AB", () => ShowKiosks());
+        shell.AddFooter(Strings.SignOutUser(status.Username), "\uF3B1", SignOut);
         Pages.Content = shell;
         Bar.Subtitle = kiosk.Name;
         Bar.IsPaneToggleButtonVisible = true;

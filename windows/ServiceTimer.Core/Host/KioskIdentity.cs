@@ -26,29 +26,35 @@ public sealed class KioskIdentity : IDisposable
         if (store.Read(Name) is { } saved)
         {
             var identity = new KioskIdentity(saved);
-            if (IsCurrent(identity.Certificate)) return identity;
-            identity.Dispose();
-            AppLog.Write("The kiosk certificate expired and was replaced");
+            // A clock correction must never invalidate every paired device.
+            // Remotes still check the dates when they connect.
+            if (!IsCurrent(identity.Certificate))
+                AppLog.Write("The kiosk certificate is outside its validity period. Check the system clock.");
+            return identity;
         }
         var created = Create();
-        store.Save(Name, created);
+        store.Save(Name, created, overwrite: false);
         return new KioskIdentity(created);
     }
 
     /// <summary>Keeps the certificate of an older installation. False when it cannot be used.</summary>
     public static bool Import(ProtectedStore store, string certificatePem, string keyPem)
     {
+        if (Exists(store)) return false;
+        byte[] pfx;
         try
         {
             using var certificate = X509Certificate2.CreateFromPem(certificatePem, keyPem);
-            if (!IsCurrent(certificate)) return false;
-            store.Save(Name, certificate.Export(X509ContentType.Pfx));
-            return true;
+            pfx = certificate.Export(X509ContentType.Pfx);
         }
         catch (Exception error) when (error is CryptographicException or ArgumentException)
         {
             return false;
         }
+        // If Windows cannot protect the record, retry next launch instead of
+        // falling back to a new certificate.
+        store.Save(Name, pfx, overwrite: false);
+        return true;
     }
 
     private static bool IsCurrent(X509Certificate2 certificate) =>

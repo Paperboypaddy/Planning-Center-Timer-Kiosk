@@ -39,19 +39,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"
 
-[InstallDelete]
-; Files of an earlier version must not mix with this one.
-Type: filesandordirs; Name: "{app}\*"; Check: IsUpgrade
-
 [Files]
 Source: "..\..\windows\artifacts\{#Arch}\remote\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
-
-[Code]
-function IsUpgrade: Boolean;
-begin
-  Result := FileExists(ExpandConstant('{app}\{#MyAppExe}'));
-end;

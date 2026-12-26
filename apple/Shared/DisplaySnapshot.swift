@@ -36,16 +36,29 @@ struct DisplaySnapshot: Decodable {
   /// Kiosks older than the shared view send only the timer fields.
   var content: View {
     if let view { return view }
-    guard active else { return View(title: "Ready for service", message: "Choose a service on your phone", detail: display ?? "") }
+    guard active else { return View(title: kioskText("Ready for service"), message: kioskText("Choose a service on your phone"), detail: display ?? "") }
+    let modeLabel: String
+    switch mode {
+    case "Automatic schedule": modeLabel = kioskText("Automatic schedule")
+    case "End item on time": modeLabel = kioskText("End item on time")
+    case "Full item length": modeLabel = kioskText("Full item length")
+    default: modeLabel = mode ?? ""
+    }
     return View(screen: "timer", eyebrow: name ?? "Service Timer", title: title ?? "",
-      message: hold == true ? "Emergency hold · Stand by" : deadline == nil ? "Paused" : mode ?? "",
-      detail: display ?? "", cue: cue ?? "", next: next.map { "Next · " + $0 } ?? "",
-      overtime: hold == true || deadline == nil ? "" : "Overtime")
+      message: hold == true ? kioskText("Emergency hold · Stand by") : deadline == nil ? kioskText("Paused") : modeLabel,
+      detail: display ?? "", cue: cue ?? "", next: next.map { kioskText("Next · %@", $0) } ?? "",
+      overtime: hold == true || deadline == nil ? "" : kioskText("Overtime"))
   }
 
   func remaining(age: Double) -> Double {
     deadline.map { $0 - now - age * 1000 } ?? remaining ?? 0
   }
+}
+
+/// VoiceOver should read a duration, not a time of day.
+func spokenDuration(_ milliseconds: Double) -> String {
+  Duration.seconds(abs((milliseconds / 1000).rounded(.up)))
+    .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
 }
 
 /// 01:05, 1:00:00, or +00:30 once time has run out.

@@ -182,11 +182,35 @@ void main() {
         synchronizedAt: null,
       );
       expect(snapshot['timingMode'], 'End item on time');
+      expect(snapshot.containsKey('titleLabel'), isFalse);
       final legacy = TimerSnapshot({'items': []});
       expect(legacy.supportsTimingModes, false);
       expect(legacy.timingModeLabel, 'Full item length');
     },
   );
+
+  test('only generated countdown titles are localized on companions', () {
+    Json snapshot(int index) => displaySnapshot(
+      TimerSnapshot({
+        'index': index,
+        'items': [
+          {'title': 'Service complete'},
+          {'seconds': 30},
+        ],
+      }),
+      identity: 'test',
+      kioskName: 'Next',
+      controlsEnabled: false,
+      now: DateTime.utc(2026),
+      synchronizedAt: null,
+    );
+    expect(snapshot(-1)['titleLabel'], isTrue);
+    expect(snapshot(0).containsKey('titleLabel'), isFalse);
+    expect(snapshot(1)['titleLabel'], isTrue);
+    expect(snapshot(2)['titleLabel'], isTrue);
+    expect(snapshot(0)['title'], snapshot(2)['title']);
+    expect(snapshot(0)['kioskName'], 'Next');
+  });
 
   testWidgets('production keyboard playback and hold respect control lock', (
     tester,

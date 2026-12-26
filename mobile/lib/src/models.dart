@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -6,6 +7,20 @@ import 'package:crypto/crypto.dart';
 typedef Json = Map<String, dynamic>;
 
 String certificateId(List<int> der) => base64Encode(sha256.convert(der).bytes);
+
+/// The phone's half of a pairing: a random number and the hash sent first.
+({String nonce, String commit}) pairingCommitment([Random? random]) {
+  final source = random ?? Random.secure();
+  final nonce = base64Encode(List.generate(32, (_) => source.nextInt(256)));
+  final commit = base64Url
+      .encode(sha256.convert(utf8.encode(nonce)).bytes)
+      .replaceAll('=', '');
+  return (nonce: nonce, commit: commit);
+}
+
+/// Joins the kiosk's number and the phone's into the seed of the symbols.
+String pairingSeed(String kioskNonce, String phoneNonce) =>
+    base64Encode(sha256.convert(utf8.encode('$kioskNonce.$phoneNonce')).bytes);
 
 String pairingSymbols(List<int> der, String nonce) {
   const alphabet =
@@ -91,13 +106,29 @@ class SavedKiosk {
       );
 }
 
+/// Control belongs to one kiosk session. Two phones may show the same name,
+/// so only the kiosk's "mine" flag determines who can send commands.
+class TimerControl {
+  TimerControl(Json data)
+    : revision = data['revision'] as String,
+      enabled = data['enabled'] == true,
+      holder = data['holder'] as String?,
+      mine = data['mine'] == true;
+  final String revision;
+  final String? holder;
+  final bool enabled, mine;
+}
+
 class TimerSnapshot {
   TimerSnapshot(this.data)
-    : items = List.unmodifiable(jsonList(data['items'])),
+    : control = data['control'] is Json ? TimerControl(data['control']) : null,
+      items = List.unmodifiable(jsonList(data['items'])),
       times = List.unmodifiable(jsonList(data['times'])),
       starts = List.unmodifiable(data['starts'] as List<dynamic>? ?? []),
       _elapsed = Stopwatch()..start();
   final Json data;
+  final TimerControl? control;
+  bool get needsControl => control?.enabled == true && control?.mine != true;
   final Stopwatch _elapsed;
   String get revision => data['revision'] as String? ?? '';
   int get index => (data['index'] as num?)?.toInt() ?? -1;
@@ -128,6 +159,12 @@ class TimerSnapshot {
   bool get supportsProduction =>
       data['capabilities'] is Map &&
       data['capabilities']['productionSuite'] == 1;
+  Json? get automation =>
+      data['capabilities'] is Map &&
+          data['capabilities']['cues'] == 1 &&
+          data['automation'] is Json
+      ? data['automation'] as Json
+      : null;
   int get warning => (data['warning'] as num?)?.toInt() ?? 60;
   bool get showNext => data['showNext'] != false;
   final List<Json> items, times;
@@ -138,6 +175,11 @@ class TimerSnapshot {
         (data['now'] as num).toInt() -
         (elapsedMs ?? _elapsed.elapsedMilliseconds);
   }
+
+  // A plan can contain an item literally named "Service complete". Only
+  // generated labels should be translated by the phone and its companions.
+  bool get hasTitleLabel =>
+      index < 0 || index >= items.length || items[index]['title'] == null;
 
   String get title {
     if (index < 0) {

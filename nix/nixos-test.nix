@@ -35,9 +35,9 @@ let
   hdmi =
     (eval.extendModules {
       modules = [
+        ./example-configuration.nix
         {
           services.planningcenter-timer-kiosk = {
-            localDisplay = true;
             panelPort = 8443;
             setup = "hotspot";
           };
@@ -46,6 +46,19 @@ let
       ];
     }).config;
   screen = hdmi.systemd.services."cage-tty1";
+  # Host overlays can change a package's store path.
+  onPath = service: pkg: builtins.elem (lib.getName pkg) (map lib.getName service.path);
+  setupWarnings =
+    setup:
+    (eval.extendModules {
+      modules = [
+        {
+          services.planningcenter-timer-kiosk.setup = setup;
+          hardware.bluetooth.enable = false;
+          networking.networkmanager.enable = false;
+        }
+      ];
+    }).config.warnings;
 in
 
 assert !cfg.services.caddy.enable;
@@ -56,6 +69,7 @@ assert lib.hasSuffix "/bin/service-timer --headless" headless.serviceConfig.Exec
 assert headless.environment.SERVICE_TIMER_DATA == "/var/lib/kiosk-test";
 assert headless.environment.SERVICE_TIMER_PORTS == "8443,443";
 assert headless.environment.SERVICE_TIMER_SETUP == "auto";
+assert !(onPath headless pkgs.chromium);
 assert cfg.hardware.bluetooth.enable;
 assert !(builtins.elem 67 cfg.networking.firewall.allowedUDPPorts);
 assert headless.serviceConfig.AmbientCapabilities == [ "CAP_NET_BIND_SERVICE" ];
@@ -71,6 +85,12 @@ assert hdmi.services.cage.user == "kiosk";
 assert lib.hasSuffix "/bin/service-timer" hdmi.services.cage.program;
 assert hdmi.services.cage.environment.SERVICE_TIMER_PORTS == "8443";
 assert hdmi.services.cage.environment.SERVICE_TIMER_SETUP == "hotspot";
+assert hdmi.services.cage.environment.SERVICE_TIMER_DATA == headless.environment.SERVICE_TIMER_DATA;
+assert onPath screen pkgs.chromium;
+assert onPath screen pkgs.networkmanager;
+assert onPath screen pkgs.iw;
+assert builtins.any (lib.hasInfix "needs NetworkManager") (setupWarnings "hotspot");
+assert builtins.any (lib.hasInfix "needs hardware.bluetooth.enable") (setupWarnings "bluetooth");
 assert !hdmi.hardware.bluetooth.enable;
 assert builtins.elem 67 hdmi.networking.firewall.allowedUDPPorts;
 assert !(hdmi.systemd.services ? planningcenter-timer-kiosk);

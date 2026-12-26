@@ -1,6 +1,6 @@
 //! Runs the shared JavaScript host on its own thread. Everything goes through
 //! one queue, so the bundle never sees two calls at once.
-use super::{Host, Result, bluetooth::Bluetooth, commands, http::Client, identity::{Identity, hex, sha256}, server, storage::Storage};
+use super::{Host, Result, bluetooth::Bluetooth, commands, cues, http::Client, identity::{Identity, hex, sha256}, server, storage::Storage};
 use aws_lc_rs::{constant_time, rand};
 use base64::{Engine, prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD}};
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Runtime};
@@ -9,21 +9,28 @@ use std::{
     collections::HashMap,
     cell::RefCell,
     rc::Rc,
-    sync::{Arc, Once, OnceLock, Weak, mpsc::{Receiver, Sender}},
+    sync::{Arc, Once, OnceLock, Weak, mpsc::{Receiver, RecvTimeoutError, Sender}},
     thread,
     time::{Duration, Instant},
 };
 
+#[cfg(not(any(test, debug_assertions, feature = "qa")))]
 const BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/host.js"));
+#[cfg(any(test, debug_assertions, feature = "qa"))]
+const BUNDLE: &str = include_str!(concat!(env!("OUT_DIR"), "/host-qa.js"));
 const PRELUDE: &str = r#"(() => {
   const { call, start, reply } = globalThis.__app;
   delete globalThis.__app;
   const waiting = new Map();
   let last = 0;
-  globalThis.TVNative = { call, run: (name, args) => new Promise(resolve => {
+  const run = (name, args) => new Promise(resolve => {
     waiting.set(last += 1, resolve);
     start(last, name, args);
-  }) };
+  });
+  globalThis.TVNative = { call, run, async cueHttp(address, port, method, path, body = '') {
+    const result = await run('cueHttp', JSON.stringify({ address, port, method, path, body }));
+    if (!JSON.parse(result).ok) throw new Error('ProPresenter request failed.');
+  } };
   globalThis.__finished = (id, result) => {
     const resolve = waiting.get(id);
     waiting.delete(id);
@@ -42,6 +49,7 @@ pub type Reply = Box<dyn FnOnce(Option<String>) + Send>;
 pub enum Message {
     Call { function: &'static str, argument: String, reply: Reply },
     Finished { id: u32, result: String },
+    CueTick,
     Stop,
 }
 
@@ -52,6 +60,8 @@ pub struct Bridge {
     pub client: Client,
     pub device: Value,
     pub synthetic: bool,
+    #[cfg(test)]
+    pub cue_requests: std::sync::Mutex<Vec<Value>>,
     pub bluetooth: Bluetooth,
     pub started: Instant,
     /// Set once the listener is open.
@@ -86,6 +96,7 @@ impl Bridge {
     fn call(&self, method: &str, args: &Value) -> Result<Value> {
         let text = |name: &str| args[name].as_str().ok_or("missing text");
         Ok(match method {
+            "elapsedMs" => json!(crate::clock::elapsed_ms()?),
             "qaPco" => json!(self.synthetic),
             "device" => self.device.clone(),
             "read" => self.storage.read(text("name")?)?.unwrap_or(Value::Null),
@@ -138,6 +149,16 @@ impl Bridge {
     fn run(&self, name: &str, args: &Value) -> Result<Value> {
         Ok(match name {
             "http" => self.client.send(args)?,
+            // A synthetic host in a Rust test never contacts a real presenter.
+            #[cfg(test)]
+            "cueHttp" if self.synthetic => {
+                super::lock(&self.cue_requests).push(args.clone());
+                Value::Null
+            }
+            "cueHttp" => {
+                cues::send(args)?;
+                Value::Null
+            }
             "hash" => json!(bcrypt::hash(args["password"].as_str().ok_or("missing password")?, 10)?),
             "verify" => {
                 let text = |name: &str| args[name].as_str().unwrap_or_default();
@@ -202,6 +223,7 @@ fn install<'js>(ctx: &Ctx<'js>, bridge: &Arc<Bridge>, replies: &Replies, queue: 
     globals.set("__app", app)?;
     globals.set("TVNativeDemo", false)?;
     globals.set("TVNativeDesktop", true)?;
+    globals.set("TVNativeLanguage", crate::i18n::language())?;
     ctx.eval::<(), _>(PRELUDE)?;
     let mut options = rquickjs::context::EvalOptions::default();
     options.strict = false;
@@ -229,9 +251,27 @@ pub fn run(bridge: Arc<Bridge>, queue: Sender<Message>, messages: Receiver<Messa
         return;
     }
     let mut last = 0u32;
-    for message in messages {
+    // Check on the host thread even when headless. After a long sleep or a
+    // busy queue, the bundle needs one reading of the clock, not a backlog.
+    let mut next_cue = Instant::now();
+    loop {
+        let now = Instant::now();
+        let message = if now < next_cue {
+            match messages.recv_timeout(next_cue - now) {
+                Ok(message) => message,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            Message::CueTick
+        };
         let result = context.with(|ctx| {
             let result = match message {
+                Message::CueTick => {
+                    let result = ctx.globals().get("serviceTimerCueTick").and_then(|tick: Function| tick.call::<_, ()>(()));
+                    next_cue = Instant::now() + Duration::from_millis(250);
+                    result
+                }
                 Message::Call { function, argument, reply } => {
                     last = last.wrapping_add(1);
                     replies.borrow_mut().insert(last, reply);
@@ -256,5 +296,38 @@ pub fn run(bridge: Arc<Bridge>, queue: Sender<Message>, messages: Receiver<Messa
     // Whoever still waits hears that there is no answer.
     for (_, reply) in replies.borrow_mut().drain() {
         reply(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cue_promises_follow_their_own_worker_results() {
+        let runtime = Runtime::new().unwrap();
+        let context = Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            ctx.eval::<(), _>("globalThis.calls = []; globalThis.__app = { start: (...args) => calls.push(args) };").unwrap();
+            ctx.eval::<(), _>(PRELUDE).unwrap();
+            ctx.eval::<(), _>(r#"
+                globalThis.results = [];
+                for (const method of ['PUT', 'DELETE']) {
+                  TVNative.cueHttp('192.168.1.2', 1025, method, '/v1/stage/message', method === 'PUT' ? 'Ready' : '')
+                    .then(() => results.push(method), () => results.push(method + ' failed'));
+                }
+            "#).unwrap();
+            let calls = ctx.eval::<String, _>("JSON.stringify(calls)").unwrap();
+            let calls: Value = serde_json::from_str(&calls).unwrap();
+            assert_eq!(calls[0][1], "cueHttp");
+            let request: Value = serde_json::from_str(calls[0][2].as_str().unwrap()).unwrap();
+            assert_eq!(request, json!({ "address": "192.168.1.2", "port": 1025, "method": "PUT", "path": "/v1/stage/message", "body": "Ready" }));
+            ctx.eval::<(), _>(r#"
+                __finished(calls[1][0], '{"ok":false}');
+                __finished(calls[0][0], '{"ok":true,"value":null}');
+            "#).unwrap();
+            ctx.drain_jobs().unwrap();
+            assert_eq!(ctx.eval::<String, _>("results.join(',')").unwrap(), "DELETE failed,PUT");
+        });
     }
 }

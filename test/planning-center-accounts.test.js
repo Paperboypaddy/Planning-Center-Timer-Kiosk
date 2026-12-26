@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { tvFixture } = require('./helpers/tv-fixture');
+const { tvFixture, tvPhone } = require('./helpers/tv-fixture');
 const { idToken } = require('../tv-host/qa-pco');
 const { readIdentity } = require('../server/identity');
 const { CLIENT_ID } = require('../server/kiosk-setup');
@@ -14,24 +14,11 @@ const { createKiosk, setupToken } = require('./helpers/kiosk');
 const sha = value => crypto.createHash('sha256').update(value).digest('base64url');
 const admin = { username: 'Local admin', password: 'synthetic-password' };
 
-// One client with its own cookie, like one phone.
-function native(context) {
-  return () => {
-    let cookie;
-    return async (route, body, peer = '192.0.2.10') => {
-      const reply = JSON.parse(await context.serviceTimerDispatch(JSON.stringify({ method: body ? 'POST' : 'GET', path: '/api/' + route, body, peer,
-        headers: { 'content-type': 'application/json', ...(cookie && { cookie }) } })));
-      if (reply.headers['Set-Cookie']) cookie = reply.headers['Set-Cookie'].split(';')[0];
-      return { status: reply.status, data: reply.body };
-    };
-  };
-}
-
 const hosts = {
   tv() {
     const fixture = tvFixture();
     const context = fixture.boot();
-    return { client: native(context), person: fixture.person, fingerprint: crypto.createHash('sha256').update('synthetic').digest('base64'),
+    return { client: () => tvPhone(context), person: fixture.person, fingerprint: crypto.createHash('sha256').update('synthetic').digest('base64'),
       token: () => new URL(JSON.parse(context.serviceTimerDisplay('["https://192.0.2.4:8443"]')).locator).searchParams.get('setupToken'),
       saved: () => JSON.stringify([...fixture.storage]) };
   },
@@ -161,6 +148,101 @@ for (const name of ['tv', 'linux']) test(`${name}: an administrator decides what
   assert.deepEqual([kept.newPeople, kept.people.find(({ id }) => id === '502').role], ['none', 'none']);
 });
 
+async function begin(call, route = 'pco/oauth') {
+  const started = await call(route + '/start', {});
+  assert.equal(started.status, 200);
+  return { code: 'synthetic-code', state: new URL(started.data.url).searchParams.get('state') };
+}
+
+test('only the account that started a connection can finish, even with matching display names', async () => {
+  const kiosk = hosts.linux();
+  const owner = kiosk.client(), first = kiosk.client(), second = kiosk.client();
+  await owner('auth/setup', { ...admin, setupToken: kiosk.token() });
+  await owner('pco/oauth/finish', await begin(owner));
+  await signIn(kiosk, first, { sub: '501', name: admin.username });
+  await signIn(kiosk, second, { sub: '502', name: admin.username });
+  await owner('operators/people', { id: '502', role: 'admin' });
+
+  const attempt = await begin(first);
+  for (const other of [owner, second]) {
+    assert.equal((await other('pco/oauth/finish', attempt)).status, 400);
+  }
+  const renamed = kiosk.client();
+  await signIn(kiosk, renamed, { sub: '501', name: 'New name' });
+  assert.equal((await renamed('pco/oauth/finish', attempt)).status, 200);
+});
+
+test('a member already signed in receives the current role on connection and default changes', async () => {
+  const kiosk = hosts.linux();
+  const owner = kiosk.client(), member = kiosk.client(), connector = kiosk.client();
+  await owner('auth/setup', { ...admin, setupToken: kiosk.token() });
+  await owner('pco/oauth/finish', await begin(owner));
+  await signIn(kiosk, member, { sub: '502' });
+  await signIn(kiosk, connector, { sub: '503' });
+  assert.equal((await connector('operators')).status, 403);
+  assert.equal((await owner('pco/oauth/finish', await begin(owner))).status, 200);
+  assert.equal((await connector('operators')).status, 200);
+  await owner('operators/new-people', { role: 'viewer' });
+  assert.equal((await member('auth/status')).data.account.role, 'viewer');
+  await owner('operators/new-people', { role: 'none' });
+  assert.equal((await member('timer')).status, 401);
+  assert.equal((await connector('operators')).status, 200);
+});
+
+test('a pending member sign-in expires at ten minutes, before exchanging its code', async () => {
+  let now = Date.now();
+  const fixture = createKiosk({ now: () => now });
+  const kiosk = fixture.boot(), member = kiosk.phone();
+  await kiosk.local('auth/setup', admin);
+  await kiosk.local('pco/oauth/finish', await begin(kiosk.local));
+  const first = await begin(member, 'auth/planning-center');
+  now += 1;
+  const second = await begin(member, 'auth/planning-center');
+  now += 10 * 60 * 1000 - 1;
+  assert.equal((await member('auth/planning-center/finish', first)).status, 400);
+  assert.equal(fixture.tokenRequests.length, 1, 'only the kiosk connection');
+  assert.equal((await member('auth/planning-center/finish', second)).status, 200);
+});
+
+test('the 500-person list preserves access decisions and stores no email', async () => {
+  const people = Array.from({ length: 500 }, (_, i) => ({ id: String(i + 1), name: 'Member ' + (i + 1) }));
+  people[0].role = 'none';
+  const fixture = createKiosk({ config: { church: { id: '77', admins: [], people } },
+    people: { 'synthetic-code': { sub: '501', name: 'New member', email: 'new@example.org' } } });
+  const kiosk = fixture.boot();
+  await kiosk.local('auth/setup', admin);
+  const phone = kiosk.phone();
+  assert.equal((await phone('auth/planning-center/finish', await begin(phone, 'auth/planning-center'))).status, 200);
+  const saved = fixture.config().church.people;
+  assert.equal(saved.length, 500);
+  assert.deepEqual(saved[0], people[0]);
+  assert.ok(!saved.some(person => person.id === '2'));
+  assert.deepEqual(saved.at(-1), { id: '501', name: 'New member' });
+  assert.doesNotMatch(JSON.stringify([...fixture.storage]), /new@example\.org/);
+});
+
+test('DELETE disconnects the church, cancels pending sign-ins and leaves kiosk accounts intact', async () => {
+  const fixture = createKiosk();
+  const kiosk = fixture.boot(), owner = kiosk.phone(), member = kiosk.phone();
+  await owner('auth/setup', { ...admin, setupToken: setupToken(kiosk) });
+  await owner('pco/oauth/finish', await begin(owner));
+  const token = fixture.storage.get('host.oauth').refreshToken;
+  await member('auth/planning-center/finish', await begin(member, 'auth/planning-center'));
+  assert.equal((await member('timer')).status, 200);
+  const pending = await begin(member, 'auth/planning-center'), connection = await begin(owner);
+
+  assert.equal((await owner('pco/oauth', undefined, { method: 'DELETE' })).data.connected, false);
+  assert.deepEqual(fixture.tokenRequests.at(-1), { path: '/oauth/revoke', form: { client_id: CLIENT_ID, token } });
+  assert.equal(fixture.storage.has('host.oauth'), false);
+  assert.equal(fixture.config().church, null);
+  assert.equal(fixture.config().organization, null);
+  assert.equal((await member('timer')).status, 401);
+  assert.equal((await owner('timer')).status, 200);
+  assert.equal((await owner('pco/oauth/finish', connection)).status, 400);
+  assert.equal((await member('auth/planning-center/finish', pending)).status, 400);
+  assert.equal((await fixture.boot().phone()('auth/status')).data.planningCenter, false);
+});
+
 test('identity tokens must be for this app, this sign-in and still valid', () => {
   const now = Date.now(), nonce = sha('nonce.verifier');
   const read = claims => readIdentity(idToken('verifier', sha, claims), { clientId: CLIENT_ID, nonce, now });
@@ -170,4 +252,23 @@ test('identity tokens must be for this app, this sign-in and still valid', () =>
   const real = Buffer.from(JSON.stringify({ iss: 'https://api.planningcenteronline.com', aud: CLIENT_ID, nonce, exp: now, sub: 5, organization_id: 7, name: 'Zoë 김' })).toString('base64url');
   assert.equal(readIdentity(`x.${real}.y`, { clientId: CLIENT_ID, nonce, now }).name, 'Zoë 김');
   for (const bad of ['', 'a.b', 'a.!.c', 'a.e30.c']) assert.equal(readIdentity(bad, { clientId: CLIENT_ID, nonce, now }), null);
+});
+
+for (const name of ['tv', 'linux']) test(`${name}: sign-ins that Planning Center refuses count against the limit`, async () => {
+  const kiosk = hosts[name]();
+  const owner = kiosk.client();
+  assert.equal((await owner('auth/setup', { ...admin, setupToken: kiosk.token() })).status, 200);
+  const state = new URL((await owner('pco/oauth/start', {})).data.url).searchParams.get('state');
+  assert.equal((await owner('pco/oauth/finish', { code: 'synthetic-code', state })).status, 200);
+  const stranger = kiosk.client();
+  const statuses = [];
+  for (let i = 0; i < 7; i++) {
+    const call = stranger;
+    const started = await call('auth/planning-center/start', {}, '192.0.2.66');
+    if (started.status !== 200) { statuses.push(started.status); continue; }
+    const params = new URL(started.data.url).searchParams;
+    statuses.push((await call('auth/planning-center/finish', { code: 'refused-code', state: params.get('state') }, '192.0.2.66')).status);
+  }
+  assert.equal(statuses.at(-1), 429);
+  assert.equal(statuses.filter(status => status !== 429).length, 5);
 });

@@ -24,6 +24,21 @@ class PcoError extends Error {
   }
 }
 
+// The embedded kiosk runtimes have neither Buffer nor btoa. Basic auth
+// uses standard padded base64 of the UTF-8 bytes of the saved key.
+function basicKey(key) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const bytes = encodeURIComponent(key).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  let encoded = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const block = (bytes.charCodeAt(i) << 16) | (bytes.charCodeAt(i + 1) << 8) | bytes.charCodeAt(i + 2);
+    encoded += alphabet[block >> 18] + alphabet[(block >> 12) & 63];
+    encoded += i + 1 < bytes.length ? alphabet[(block >> 6) & 63] : '=';
+    encoded += i + 2 < bytes.length ? alphabet[block & 63] : '=';
+  }
+  return encoded;
+}
+
 function authHeaders(apiKey) {
   const headers = {
     Accept: 'application/vnd.api+json',
@@ -31,7 +46,7 @@ function authHeaders(apiKey) {
   };
   if (!apiKey) return headers;
   if (apiKey.includes(':')) {
-    headers.Authorization = `Basic ${Buffer.from(apiKey).toString('base64')}`;
+    headers.Authorization = `Basic ${basicKey(apiKey)}`;
   } else {
     headers.Authorization = `Bearer ${apiKey}`;
   }
@@ -39,13 +54,21 @@ function authHeaders(apiKey) {
 }
 
 async function pcoFetch(path, { apiKey, signal } = {}) {
+  // Embedded hosts may finish an in-flight request after the operator's
+  // deadline. Neither use its result nor start another page in that case.
+  function checkDeadline() {
+    if (signal?.aborted) throw new PcoError('Planning Center took too long to answer. Try again.', { code: 'timeout' });
+  }
+  checkDeadline();
   let res;
   try {
     res = await fetch(`${PCO_API_BASE()}${path}`, { headers: authHeaders(apiKey), signal });
   } catch (err) {
     if (err.name === 'AbortError') throw err;
+    checkDeadline();
     throw new PcoError(`Planning Center API unreachable: ${err.message}`, { code: 'unreachable' });
   }
+  checkDeadline();
   if (res.status === 401 || res.status === 403) {
     throw new PcoError('Planning Center rejected the API key (401/403)', { status: res.status, code: 'unauthorized' });
   }
@@ -59,18 +82,43 @@ async function pcoFetch(path, { apiKey, signal } = {}) {
   if (!res.ok) {
     throw new PcoError(`Planning Center API error (HTTP ${res.status})`, { status: res.status });
   }
-  return res.json();
+  // All the Services endpoints used here return collections. An empty list
+  // is valid, but a missing one must not look like a plan with no times or
+  // an empty folder. Missing item attributes would become a zero-length cue.
+  const page = await res.json();
+  if (!Array.isArray(page?.data) || page.data.some(row =>
+    !row?.attributes || typeof row.attributes !== 'object' || Array.isArray(row.attributes))) {
+    throw new PcoError('Planning Center returned an incomplete list. Try again.', { code: 'invalid_response' });
+  }
+  return page;
 }
 
-// Fetch every page of a collection up to maxPages (offset pagination).
-async function pagingGet(path, { apiKey, signal, pageSize = 100, maxPages = 3 } = {}) {
+// The API can return fewer rows than requested. Follow its offset, and
+// reject a stalled page instead of importing duplicate or missing rows.
+function nextOffset(page, offset) {
+  if (!page.meta?.next) return null;
+  const next = Number(page.meta.next.offset ?? offset + page.data.length);
+  if (!page.data.length || !Number.isSafeInteger(next) || next <= offset) {
+    throw new PcoError('Unable to read the next Planning Center page');
+  }
+  return next;
+}
+
+// Catalogue results are bounded for browsing. A loaded plan needs every
+// item and time, or the schedule and its fingerprint would be incomplete.
+const PLAN_PAGE_LIMIT = 100;
+async function pagingGet(path, { apiKey, signal, pageSize = 100, complete = false } = {}) {
   const items = [];
+  let offset = 0;
+  const maxPages = complete ? PLAN_PAGE_LIMIT : 3;
   for (let page = 0; page < maxPages; page += 1) {
     const sep = path.includes('?') ? '&' : '?';
-    const data = await pcoFetch(`${path}${sep}per_page=${pageSize}&offset=${page * pageSize}`, { apiKey, signal });
-    items.push(...(data.data || []));
-    if (!data.meta || !data.meta.next) break;
+    const data = await pcoFetch(`${path}${sep}per_page=${pageSize}&offset=${offset}`, { apiKey, signal });
+    items.push(...data.data);
+    offset = nextOffset(data, offset);
+    if (offset === null) return items;
   }
+  if (complete) throw new PcoError('Unable to read the full Planning Center list', { code: 'invalid_response' });
   return items;
 }
 
@@ -94,10 +142,11 @@ async function listPlanGroups({ apiKey, signal } = {}) {
   };
   const typeName = (t) => (t.attributes && t.attributes.name) || 'Service';
 
-  // Fetch upcoming plans for every active service type, in parallel.
+  // Linux starts a native thread per request. Limit concurrent lookups and
+  // stop taking more service types as soon as the catalogue fails.
   const activeTypes = types.filter(isActive);
   const plansByType = new Map();
-  await Promise.all(activeTypes.map(async (type) => {
+  async function readType(type) {
     const typePlans = await pagingGet(`/service_types/${type.id}/plans?filter=future&order=sort_date`, {
       apiKey,
       signal,
@@ -114,7 +163,17 @@ async function listPlanGroups({ apiKey, signal } = {}) {
         title: attrs.title || '',
       };
     }));
-  }));
+  }
+  let next = 0;
+  async function worker() {
+    try {
+      while (next < activeTypes.length) await readType(activeTypes[next++]);
+    } catch (error) {
+      next = activeTypes.length;
+      throw error;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, activeTypes.length) }, worker));
 
   const assigned = new Set();
   const groups = [];
@@ -158,7 +217,7 @@ async function listPlans(opts = {}) {
 
 // Service + rehearsal times for one plan (used by the auto-on scheduler).
 async function listPlanTimes(planId, serviceTypeId, { apiKey, signal } = {}) {
-  const data = await pagingGet(`/service_types/${serviceTypeId}/plans/${planId}/plan_times`, { apiKey, signal });
+  const data = await pagingGet(`/service_types/${serviceTypeId}/plans/${planId}/plan_times`, { apiKey, signal, complete: true });
   return data.map((t) => {
     const a = t.attributes || {};
     return { id: t.id, timeType: a.time_type || null, startsAt: a.starts_at || null };
@@ -171,10 +230,10 @@ async function resolveServiceTypeId(planId, { apiKey, signal } = {}) {
   const types = await pagingGet('/service_types', { apiKey, signal });
   for (const type of types) {
     const found = await pagingGet(
-      `/service_types/${type.id}/plans?where[id]=${encodeURIComponent(planId)}&per_page=1`,
-      { apiKey, signal }
+      `/service_types/${type.id}/plans?where[id]=${encodeURIComponent(planId)}`,
+      { apiKey, signal, pageSize: 1 }
     );
-    if (found.length) return type.id;
+    if (found.some(plan => plan.id === planId)) return type.id;
   }
   return null;
 }
@@ -182,27 +241,38 @@ async function resolveServiceTypeId(planId, { apiKey, signal } = {}) {
 async function listItems(plan, type, opts) {
   const rows = [];
   const exclusions = new Map();
-  for (let offset = 0; ; offset += 100) {
+  let offset = 0;
+  for (let pageNumber = 1; ; pageNumber++) {
     const page = await pcoFetch(`/service_types/${type}/plans/${plan}/items?include=item_times&per_page=100&offset=${offset}`, opts);
-    rows.push(...page.data);
+    // A service order can span 100 pages. Let the rest of each response
+    // (notes, descriptions, relationships, etc.) go before the next fetch.
+    for (const row of page.data) {
+      const a = row.attributes || {};
+      if (a.item_type === 'header') continue;
+      const item = { title: a.title || 'Untitled', seconds: Math.max(0, Number(a.length) || 0) };
+      if (row.id != null) item.id = String(row.id);
+      if (a.service_position === 'pre') item.pre = true;
+      if (a.service_position === 'post') item.post = true;
+      rows.push({ id: row.id, sequence: a.sequence, item });
+    }
     for (const time of page.included || []) {
       if (time.type !== 'ItemTime' || !time.attributes.exclude) continue;
       const id = time.relationships.item.data.id;
       if (!exclusions.has(id)) exclusions.set(id, []);
       exclusions.get(id).push(time.relationships.plan_time.data.id);
     }
-    if (!page.meta?.next) break;
-    if (!page.data.length || offset >= 9900) throw new PcoError('Unable to read the full service order');
+    offset = nextOffset(page, offset);
+    if (offset === null) break;
+    if (pageNumber >= PLAN_PAGE_LIMIT) throw new PcoError('Unable to read the full service order');
   }
-  return rows.map(row => ({ ...row.attributes, excluded: exclusions.get(row.id) }))
-    .filter(a => a.item_type !== 'header')
-    .sort((a,b) => a.sequence - b.sequence)
-    .map(a => ({
-      title: a.title || 'Untitled', seconds: Math.max(0, Number(a.length) || 0),
-      ...(a.service_position === 'pre' && { pre: true }),
-      ...(a.service_position === 'post' && { post: true }),
-      ...(a.excluded && { excluded: a.excluded })
-    }));
+  // The plan fingerprint should be stable if only the included records move.
+  for (const ids of exclusions.values()) ids.sort();
+  // Included times can refer to items from other pages.
+  return rows.sort((a, b) => a.sequence - b.sequence).map(({ id, item }) => {
+    const excluded = exclusions.get(id);
+    if (excluded) item.excluded = excluded;
+    return item;
+  });
 }
 
 module.exports = { listItems, PcoError, listPlans, listPlanGroups, listPlanTimes, resolveServiceTypeId };

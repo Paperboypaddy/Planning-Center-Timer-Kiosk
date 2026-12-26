@@ -189,6 +189,34 @@ class NetworkApi extends ScanApi {
       requests.lastWhere((request) => request.$1 == path).$2;
 }
 
+/// A device on the building network that claims to be a new kiosk.
+class BuildingNetworkClaim extends NetworkApi {
+  BuildingNetworkClaim() : super(hasScreen: false, canReachVenue: true) {
+    online = true;
+    ready = false;
+  }
+
+  @override
+  Future<ApiResult> request(
+    Kiosk target,
+    String path, {
+    Json? body,
+    String? cookie,
+    String? networkToken,
+  }) async {
+    final result = await super.request(
+      target,
+      path,
+      body: body,
+      cookie: cookie,
+      networkToken: networkToken,
+    );
+    return path == 'auth/status' && target.address == NetworkApi.venue
+        ? ApiResult({...result.json, 'nearbySetup': true}, null)
+        : result;
+  }
+}
+
 void main() {
   test('kiosk codes with and without the new fields', () {
     final id = Uri.encodeQueryComponent(base64Encode(List.filled(32, 1)));
@@ -283,6 +311,8 @@ void main() {
         expect(find.text('Create administrator'), findsOneWidget);
         await phone.submitAccount('Create account');
         expect(phone.controller.page, Page.timer);
+        expect(phone.signIn.urls, isEmpty);
+        await phone.tap('Sign in to Planning Center');
         expect(phone.signIn.urls, hasLength(1));
         expect(api.lastAddress('pco/oauth/finish').host, '127.0.0.1');
         expect(phone.device.records.single.address, NetworkApi.venue);
@@ -573,8 +603,27 @@ void main() {
         expect(api.requests.map((r) => r.$4), everyElement(isNull));
         expect(phone.controller.page, Page.timer);
         expect(api.lastAddress('state'), NetworkApi.venue);
+        expect(phone.signIn.urls, isEmpty);
+        await phone.tap('Sign in to Planning Center');
         expect(phone.signIn.urls, hasLength(1));
         expect(phone.device.records.single.address, NetworkApi.venue);
+      },
+    );
+
+    scenario(
+      'does not list a kiosk on the building network as one to set up',
+      BuildingNetworkClaim(),
+      near: const {},
+      (phone) async {
+        phone.controller.manualAddress('${NetworkApi.venue}');
+        await phone.settle();
+        await phone.tap('Set up a kiosk without a screen');
+        expect(phone.controller.page, Page.nearby);
+        expect(
+          (phone.api as NetworkApi).requests.map((r) => r.$2),
+          contains(NetworkApi.venue),
+        );
+        expect(phone.controller.nearby, isEmpty);
       },
     );
 

@@ -235,7 +235,7 @@ int _step(app.TimerController c) {
 String _stepLabel(BuildContext context, int seconds) {
   final unit = seconds < 60 ? context.tr('sec') : context.tr('min');
   final n = seconds < 60 ? seconds : seconds ~/ 60;
-  return context.korean ? '$n$unit' : '$n $unit';
+  return context.strings.language == 'ko' ? '$n$unit' : '$n $unit';
 }
 
 Future<void> _preferences(BuildContext context, app.TimerController c) =>
@@ -366,7 +366,7 @@ class _PreferencesState extends State<_Preferences> {
         ),
         section('Language'),
         options<String?>(
-          {null: 'System', 'en': 'English', 'ko': '한국어'},
+          {null: 'System', 'en': 'English', 'es': 'Español', 'ko': '한국어'},
           p.locale,
           p.setLocale,
         ),

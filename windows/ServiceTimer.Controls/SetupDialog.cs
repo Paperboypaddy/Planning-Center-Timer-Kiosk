@@ -75,27 +75,27 @@ public sealed partial class SetupDialog : ContentDialog
 
     private void CreateAdministrator()
     {
-        var username = Dialogs.Text("Username");
-        var password = Dialogs.Password("Password");
-        var confirm = Dialogs.Password("Confirm password");
-        Step("Create the kiosk administrator", "Phones use this account to control the timer. It is separate from Planning Center.",
-            "Continue", async () =>
+        var username = Dialogs.Text(Strings.Username);
+        var password = Dialogs.Password(Strings.Password);
+        var confirm = Dialogs.Password(Strings.ConfirmPassword);
+        Step(Strings.CreateAdministrator, Strings.AdminDescription,
+            Strings.Continue, async () =>
             {
-                if (password.Password != confirm.Password) throw new KioskException(400, "The passwords do not match.");
+                if (password.Password != confirm.Password) throw new KioskException(400, Strings.PasswordsDiffer);
                 await KioskAccounts.CreateAdministratorAsync(kiosk, username.Text, password.Password);
                 PlanningCenter();
-            }, "Cancel", username, password, confirm);
+            }, Strings.Cancel, username, password, confirm);
     }
 
     private void PlanningCenter() =>
-        Step("Connect Planning Center", "Service Timer reads your upcoming plans. Your Planning Center password is never shared with the kiosk.",
-            "Sign in with Planning Center", SignInAsync, "Not now");
+        Step(Strings.ConnectPlanningCenter, Strings.PlanningCenterDescription,
+            Strings.SignInPlanningCenter, SignInAsync, Strings.NotNow);
 
     private async Task SignInAsync()
     {
         signingIn = new CancellationTokenSource();
-        Step("Finish in your browser", "Sign in to Planning Center and allow access. This window continues by itself.",
-            null, null, "Cancel", new ProgressBar { IsIndeterminate = true });
+        Step(Strings.FinishInBrowser, Strings.BrowserWindow,
+            null, null, Strings.Cancel, new ProgressBar { IsIndeterminate = true });
         try { await PlanningCenterSignIn.RunAsync(kiosk, signingIn.Token); }
         catch
         {
@@ -108,16 +108,16 @@ public sealed partial class SetupDialog : ContentDialog
 
     private async Task ChooseServiceAsync()
     {
-        Step("Choose a service", "Loading upcoming plans…", null, null, "Close", new ProgressBar { IsIndeterminate = true });
+        Step(Strings.PickService, Strings.LoadingPlans, null, null, Strings.Close, new ProgressBar { IsIndeterminate = true });
         IReadOnlyList<UpcomingPlan> plans;
         try { plans = await Plans.UpcomingAsync(kiosk); }
         catch
         {
-            Step("Choose a service", "", "Try again", ChooseServiceAsync, "Close");
+            Step(Strings.PickService, "", Strings.Retry, ChooseServiceAsync, Strings.Close);
             throw;
         }
         var list = new ListView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 360 };
-        AutomationProperties.SetName(list, "Upcoming plans");
+        AutomationProperties.SetName(list, Strings.UpcomingPlans);
         foreach (var plan in plans)
         {
             var row = new StackPanel { Padding = new Thickness(0, 8, 0, 8) };
@@ -137,6 +137,6 @@ public sealed partial class SetupDialog : ContentDialog
             }
             finally { list.IsEnabled = true; }
         });
-        Step("Choose a service", plans.Count == 0 ? "There are no upcoming plans in Planning Center." : "", null, null, "Close", list);
+        Step(Strings.PickService, plans.Count == 0 ? Strings.NoPlansAvailable : "", null, null, Strings.Close, list);
     }
 }

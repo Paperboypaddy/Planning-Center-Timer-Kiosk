@@ -1,23 +1,34 @@
 //! Command line and environment. The systemd units and the NixOS module set the
 //! variables; a desktop start needs none of them.
+use crate::i18n::{self, tr};
 use std::{env, path::PathBuf};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const HELP: &str = "Service Timer kiosk
 
-Usage: service-timer [--windowed | --headless]
-
-  --windowed   show the kiosk screen in a normal window
-  --headless   run without a screen; TVs on the network can follow this kiosk
-  --version    print the version
-
-Environment:
-  SERVICE_TIMER_DATA         folder for settings, accounts and the certificate
-  SERVICE_TIMER_PORTS        ports to listen on; phones are told the first (8443)
-  SERVICE_TIMER_DEDICATED    1 on a computer that is only a kiosk
-  SERVICE_TIMER_SETUP        how a phone gives such a computer its network: auto,
-                             bluetooth, hotspot or off
-  SERVICE_TIMER_UPDATE_REPO  GitHub repository with releases, as owner/name";
+fn help() -> String {
+    let mut lines = vec![
+        tr("Service Timer kiosk").to_owned(),
+        format!("\n{}: service-timer [--windowed | --headless]\n", tr("Usage")),
+    ];
+    for (flag, description) in [
+        ("--windowed", tr("show the kiosk screen in a normal window")),
+        ("--headless", tr("run without a screen so TVs on the network can follow this kiosk")),
+        ("--version", tr("print the version")),
+    ] {
+        lines.push(format!("  {flag:13}{description}"));
+    }
+    lines.push(format!("\n{}:", tr("Environment")));
+    for (name, description) in [
+        ("SERVICE_TIMER_DATA", tr("folder for settings, accounts and the certificate")),
+        ("SERVICE_TIMER_PORTS", tr("listening ports, with the first (8443) announced to phones")),
+        ("SERVICE_TIMER_DEDICATED", tr("1 on a computer that is only a kiosk")),
+        ("SERVICE_TIMER_SETUP", tr("network setup by phone (auto, bluetooth, hotspot, off)")),
+        ("SERVICE_TIMER_UPDATE_REPO", tr("GitHub repository with releases, as owner/name")),
+    ] {
+        lines.push(format!("  {name:27}{description}"));
+    }
+    lines.join("\n")
+}
 
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -65,7 +76,7 @@ pub fn parse_ports(list: &str) -> Option<Vec<u16>> {
 fn parse_setup(value: Option<&str>) -> &'static str {
     let known = ["auto", "bluetooth", "hotspot", "off"].into_iter().find(|known| value.is_none_or(|value| value == *known));
     known.unwrap_or_else(|| {
-        eprintln!("SERVICE_TIMER_SETUP must be auto, bluetooth, hotspot or off. Using auto.");
+        eprintln!("{}", tr("SERVICE_TIMER_SETUP must be auto, bluetooth, hotspot or off. Using auto."));
         "auto"
     })
 }
@@ -90,19 +101,20 @@ impl Options {
                     return Ok(None);
                 }
                 "--help" | "-h" => {
-                    println!("{HELP}");
+                    println!("{}", help());
                     return Ok(None);
                 }
-                other => return Err(format!("Unknown option {other}\n\n{HELP}")),
+                other => return Err(format!("{}\n\n{}", i18n::unknown_option(other), help())),
             }
         }
         let ports = text("SERVICE_TIMER_PORTS").unwrap_or_else(|| "8443".into());
         let update_repo = text("SERVICE_TIMER_UPDATE_REPO").unwrap_or_else(|| "Paperboypaddy/Planning-Center-Timer-Kiosk".into());
         if !valid_repo(&update_repo) {
-            return Err("SERVICE_TIMER_UPDATE_REPO must look like owner/name.".into());
+            return Err(tr("SERVICE_TIMER_UPDATE_REPO must look like owner/name.").into());
         }
         let test_build = cfg!(any(debug_assertions, feature = "qa"));
-        let test_data = text("SERVICE_TIMER_QA_DATA").filter(|_| test_build);
+        let test_value = |name| if test_build { text(name) } else { None };
+        let test_data = test_value("SERVICE_TIMER_QA_DATA");
         let data = test_data
             .clone()
             .or_else(|| text("SERVICE_TIMER_DATA"))
@@ -110,21 +122,21 @@ impl Options {
             .or_else(|| text("XDG_DATA_HOME").map(|dir| PathBuf::from(dir).join("service-timer")))
             .or_else(|| text("HOME").map(|dir| PathBuf::from(dir).join(".local/share/service-timer")))
             .filter(|dir| dir.is_absolute())
-            .ok_or("Set SERVICE_TIMER_DATA to a folder.")?;
+            .ok_or(tr("Set SERVICE_TIMER_DATA to a folder."))?;
         Ok(Some(Self {
             data,
             headless,
             windowed,
             dedicated: flag("SERVICE_TIMER_DEDICATED"),
             setup: parse_setup(text("SERVICE_TIMER_SETUP").as_deref()),
-            ports: parse_ports(&ports).ok_or("SERVICE_TIMER_PORTS must list up to four port numbers.")?,
+            ports: parse_ports(&ports).ok_or(tr("SERVICE_TIMER_PORTS must list up to four port numbers."))?,
             update_repo,
             legacy_key: text("KIOSK_PCO_API_KEY"),
             qa: Qa {
                 loopback: test_data.is_some(),
                 planning_center: test_build && flag("SERVICE_TIMER_QA_SYNTHETIC_PCO"),
-                network: text("SERVICE_TIMER_QA_NETWORK").filter(|_| test_build).map(PathBuf::from),
-                without: text("SERVICE_TIMER_QA_WITHOUT").filter(|_| test_build),
+                network: test_value("SERVICE_TIMER_QA_NETWORK").map(PathBuf::from),
+                without: test_value("SERVICE_TIMER_QA_WITHOUT"),
             },
         }))
     }
@@ -133,6 +145,15 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translated_help_preserves_command_line_options() {
+        let help = help();
+        assert!(help.starts_with(if i18n::language() == "es" { "Quiosco de Service Timer" } else { "Service Timer kiosk" }));
+        for token in ["service-timer", "--windowed", "--headless", "--version", "SERVICE_TIMER_PORTS", "auto, bluetooth, hotspot, off"] {
+            assert!(help.contains(token), "{token}");
+        }
+    }
 
     #[test]
     fn ports_and_repositories_are_checked() {

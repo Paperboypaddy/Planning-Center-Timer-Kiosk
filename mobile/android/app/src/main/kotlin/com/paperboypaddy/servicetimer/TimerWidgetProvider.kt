@@ -14,9 +14,13 @@ import android.widget.RemoteViews
 import org.json.JSONObject
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 class TimerWidgetProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == Intent.ACTION_LOCALE_CHANGED) refresh(context)
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         for (id in ids) manager.updateAppWidget(id, render(context))
     }
@@ -30,6 +34,10 @@ class TimerWidgetProvider : AppWidgetProvider() {
             val editor = store.edit()
             if (value == null) editor.remove(SNAPSHOT) else editor.putString(SNAPSHOT, value)
             check(editor.commit()) { "Widget snapshot write failed" }
+            refresh(context)
+        }
+
+        fun refresh(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, TimerWidgetProvider::class.java))
             for (id in ids) manager.updateAppWidget(id, render(context))
@@ -44,18 +52,16 @@ class TimerWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             val value = context.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString(SNAPSHOT, null)
             val snapshot = try { value?.let { JSONObject(it) } } catch (_: Exception) { null }
-            val korean = (snapshot?.optString("locale")?.takeUnless { it.isEmpty() || it == "null" }
-                ?: Locale.getDefault().language).startsWith("ko")
-            fun translated(en: String, ko: String) = if (korean) ko else en
+            val strings = context.operatorContext(context.operatorLocale(snapshot))
             views.setViewVisibility(R.id.widget_countdown, View.GONE)
             views.setViewVisibility(R.id.widget_static_time, View.VISIBLE)
             views.setChronometer(R.id.widget_countdown, SystemClock.elapsedRealtime(), null, false)
             if (snapshot == null) {
-                views.setTextViewText(R.id.widget_service, translated("SERVICE TIMER", "서비스 타이머"))
-                views.setTextViewText(R.id.widget_title, translated("Open Service Timer", "서비스 타이머 열기"))
+                views.setTextViewText(R.id.widget_service, strings.getString(R.string.service_timer_widget_name).uppercase(Locale.ROOT))
+                views.setTextViewText(R.id.widget_title, strings.getString(R.string.widget_open))
                 views.setTextViewText(R.id.widget_static_time, "--:--")
-                views.setTextViewText(R.id.widget_next, translated("Enable home-screen widgets in settings", "설정에서 위젯을 활성화하세요"))
-                views.setTextViewText(R.id.widget_sync, translated("No shared countdown", "공유된 카운트다운 없음"))
+                views.setTextViewText(R.id.widget_next, strings.getString(R.string.widget_enable))
+                views.setTextViewText(R.id.widget_sync, strings.getString(R.string.widget_empty))
                 return views
             }
             val running = snapshot.optBoolean("running")
@@ -70,23 +76,22 @@ class TimerWidgetProvider : AppWidgetProvider() {
             })
             views.setTextColor(R.id.widget_countdown, color)
             views.setTextColor(R.id.widget_static_time, color)
-            views.setTextViewText(R.id.widget_service, snapshot.optString("service", "Service Timer"))
-            views.setTextViewText(R.id.widget_title, snapshot.optString("title"))
+            views.setTextViewText(R.id.widget_service, snapshot.optString("service", strings.getString(R.string.service_timer_widget_name)))
+            views.setTextViewText(R.id.widget_title, strings.timerTitle(
+                snapshot.optString("title"), snapshot.optBoolean("titleLabel")
+            ))
             val next = snapshot.optString("next").takeUnless { it.isEmpty() || it == "null" }
-            views.setTextViewText(R.id.widget_next, if (next == null) "" else translated("Up next: ", "다음: ") + next)
+            views.setTextViewText(R.id.widget_next, if (next == null) "" else strings.getString(R.string.widget_next, next))
             val syncedAt = Date(snapshot.optLong("synchronizedAtMs"))
-            views.setTextViewText(R.id.widget_sync, translated("Last synced ", "마지막 동기화 ") + DateFormat.getTimeFormat(context).format(syncedAt) + translated(" · Tap to refresh", " · 탭하여 새로고침"))
+            val time = DateFormat.getTimeFormat(strings).format(syncedAt)
+            views.setTextViewText(R.id.widget_sync, strings.getString(R.string.widget_sync, time))
             if (running && deadline > 0) {
                 views.setViewVisibility(R.id.widget_static_time, View.GONE)
                 views.setViewVisibility(R.id.widget_countdown, View.VISIBLE)
                 views.setChronometerCountDown(R.id.widget_countdown, true)
                 views.setChronometer(R.id.widget_countdown, SystemClock.elapsedRealtime() + remaining, null, true)
             } else {
-                val seconds = (abs(remaining) + 999) / 1000
-                val hours = seconds / 3600
-                val duration = if (hours > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hours, seconds / 60 % 60, seconds % 60)
-                    else String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-                views.setTextViewText(R.id.widget_static_time, (if (remaining < 0) "+" else "") + duration)
+                views.setTextViewText(R.id.widget_static_time, CountdownFormat.format(remaining))
             }
             return views
         }

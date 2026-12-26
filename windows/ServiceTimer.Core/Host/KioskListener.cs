@@ -26,7 +26,7 @@ internal sealed class KioskListener : IAsyncDisposable
     public static readonly IReadOnlyList<int> PreferredPorts = [443, 8443, 0];
 
     private const int MaxBody = 64 * 1024;
-    private static readonly string[] ForwardedHeaders = ["content-type", "cookie", "origin", "authorization"];
+    private static readonly string[] ForwardedHeaders = ["content-type", "cookie", "origin", "authorization", "accept-language"];
     private static readonly string[] ReturnedHeaders = ["Cache-Control", "Set-Cookie", "Retry-After"];
 
     private readonly WebApplication app;

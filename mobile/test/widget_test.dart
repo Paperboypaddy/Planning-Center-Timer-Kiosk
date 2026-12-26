@@ -83,6 +83,7 @@ class FakeApi implements KioskApi {
         'nonce': 'AQID',
         'ttl': 30000,
       }, null),
+      'pairing/reveal' ||
       'pairing/finish' => const ApiResult({'ok': true}, null),
       'auth/status' => ApiResult({
         'authenticated': cookie != null,

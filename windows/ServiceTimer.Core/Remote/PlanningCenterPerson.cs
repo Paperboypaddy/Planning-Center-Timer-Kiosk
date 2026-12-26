@@ -39,7 +39,7 @@ public sealed record PlanningCenterPerson(string Id, string Name, string Organiz
                 ["code_verifier"] = verifier,
             }, cancel);
             return Read(answer.Text("id_token"), nonce, DateTimeOffset.UtcNow)
-                ?? throw new KioskException(502, "Planning Center did not say who signed in. Try again.");
+                ?? throw new KioskException(502, Strings.NoIdentity);
         }
         finally
         {
@@ -64,7 +64,7 @@ public sealed record PlanningCenterPerson(string Id, string Name, string Organiz
         // Ten minutes of slack for a computer whose clock is off, as on the kiosk.
         if (claims.Number("exp") is not { } expires || expires <= now.ToUnixTimeSeconds() - 600) return null;
         if (Identifier(claims, "sub") is not { } id || Identifier(claims, "organization_id") is not { } organization) return null;
-        return new PlanningCenterPerson(id, Short(claims.Text("name"), 80) ?? "Planning Center user", organization, Short(claims.Text("organization_name"), 120));
+        return new PlanningCenterPerson(id, Short(claims.Text("name"), 80) ?? Strings.PlanningCenterUser, organization, Short(claims.Text("organization_name"), 120));
     }
 
     // Planning Center sends some ids as numbers and others as text.
@@ -82,12 +82,12 @@ public sealed record PlanningCenterPerson(string Id, string Name, string Organiz
         try
         {
             using var response = await https.PostAsync(new Uri($"{Issuer}/oauth/{action}"), new FormUrlEncodedContent(values), cancel);
-            if (response.StatusCode != HttpStatusCode.OK) throw new KioskException(502, "Planning Center did not accept this sign-in. Try again.");
+            if (response.StatusCode != HttpStatusCode.OK) throw new KioskException(502, Strings.SignInRejected);
             return Json.ParseObject(await response.Content.ReadAsStringAsync(cancel)) ?? [];
         }
         catch (Exception error) when (error is HttpRequestException || (error is OperationCanceledException && !cancel.IsCancellationRequested))
         {
-            throw new KioskException(0, "Could not reach Planning Center. Check the internet connection and try again.", inner: error);
+            throw new KioskException(0, Strings.NoInternet, inner: error);
         }
     }
 

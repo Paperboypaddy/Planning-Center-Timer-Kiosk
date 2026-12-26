@@ -2,6 +2,7 @@
 //! Bluetooth.
 mod bluetooth;
 mod commands;
+mod cues;
 mod http;
 mod identity;
 mod js;
@@ -9,6 +10,7 @@ mod network;
 mod server;
 mod storage;
 
+use crate::i18n::tr;
 use crate::options::{Options, VERSION};
 use js::{Bridge, Message, Reply};
 use serde_json::{Map, Value, json};
@@ -67,6 +69,8 @@ impl Host {
             client: http::Client::new(&options.update_repo),
             device: device(options),
             synthetic: options.qa.planning_center,
+            #[cfg(test)]
+            cue_requests: Mutex::default(),
             bluetooth: Default::default(),
             started: Instant::now(),
             host: OnceLock::new(),
@@ -185,10 +189,11 @@ impl Host {
         match reply.as_deref().and_then(reply_parts) {
             Some((status, body, _)) if status < 400 => Ok(body),
             Some((status, body, _)) => {
-                let message = body["error"].as_str().unwrap_or("The kiosk could not complete this request.").into();
+                let reason = body["localizedError"].as_str().or_else(|| body["error"].as_str());
+                let message = tr(reason.unwrap_or("The kiosk could not complete this request.")).into();
                 Err(Refusal { status, message })
             }
-            None => Err(Refusal { status: 503, message: STARTING.into() }),
+            None => Err(Refusal { status: 503, message: tr(STARTING).into() }),
         }
     }
 
@@ -237,7 +242,7 @@ pub mod tests {
         dir
     }
 
-    fn options(data: PathBuf) -> Options {
+    pub fn options(data: PathBuf) -> Options {
         Options {
             data, headless: false, windowed: false, dedicated: false, setup: "auto", ports: vec![], update_repo: "example/kiosk".into(),
             legacy_key: None, qa: Qa { loopback: true, planning_center: true, ..Default::default() },
@@ -245,6 +250,94 @@ pub mod tests {
     }
     fn wait<T>(future: impl Future<Output = T>) -> T {
         gtk::glib::MainContext::new().block_on(future)
+    }
+
+    #[test]
+    fn broken_settings_do_not_reopen_setup() {
+        let dir = folder("settings-recovery");
+        let path = dir.join("config.json");
+        for damaged in ["{", r#"{"admin":{"username":"owner"}}"#] {
+            std::fs::write(&path, damaged).unwrap();
+            assert!(Host::start(&options(dir.clone())).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+        }
+        std::fs::write(&path, r#"{"admin":{"username":"owner","passwordHash":"saved"}}"#).unwrap();
+        let host = Host::start(&options(dir)).unwrap();
+        assert_eq!(wait(host.local("GET", "auth/status", None)).unwrap()["setupRequired"], false);
+    }
+
+    // Exercise the Linux elapsedMs bridge and the TV routes together. A headless
+    // kiosk only counts a display once it asks for a picture.
+    #[test]
+    fn headless_kiosk_tracks_the_following_tv_until_revoked() {
+        let mut config = options(folder("headless-display"));
+        config.headless = true;
+        let host = Host::start(&config).unwrap();
+        let connected =
+            || wait(host.local("GET", "health", None)).unwrap()["kiosk"]["connected"].clone();
+        let post = |path: &str, body: Value| wait(host.local("POST", path, Some(body))).unwrap();
+        let dispatch = |request| host.dispatch(&request, Duration::from_secs(10));
+
+        let invitation = post("displays/enroll", json!({ "name": "Lobby" }));
+        let (status, tv, _) = dispatch(json!({
+            "method": "POST", "path": "/api/tv-display/enroll",
+            "headers": { "content-type": "application/json" },
+            "body": { "code": invitation["code"] }, "peer": "192.0.2.5"
+        }));
+        assert_eq!(status, 200);
+        assert_eq!(connected(), false);
+        let snapshot = |language: &str| {
+            dispatch(json!({
+                "method": "GET", "path": "/api/tv-display/snapshot", "peer": "192.0.2.5",
+                "headers": {
+                    "authorization": format!("Bearer {}", tv["token"].as_str().unwrap()),
+                    "accept-language": language
+                }
+            }))
+        };
+        let (status, picture, _) = snapshot("es-MX");
+        assert_eq!(status, 200);
+        assert_eq!(picture["display"], "Lobby");
+        assert_eq!(picture["view"]["title"], "Conéctate a tu red");
+        assert_eq!(connected(), true);
+        assert_eq!(snapshot("en").1["view"]["title"], "Connect to your network");
+        post("displays/revoke", json!({ "id": tv["id"] }));
+        assert_eq!(connected(), false);
+        assert_eq!(snapshot("es").0, 401);
+    }
+
+    /// Exercise the real clock, QuickJS and worker queue without any client
+    /// polling the timer or the display after the countdown starts.
+    fn run_until_idle_cue(host: &Host, loaded: &Value) -> Value {
+        let post = |path: &str, body: Value| wait(host.local("POST", path, Some(body))).unwrap();
+        let connected = post("cues/connections", json!({
+            "revision": loaded["automation"]["revision"], "connection": { "address": "192.168.1.5", "port": 1025 }
+        }));
+        let saved = post("cues", json!({
+            "revision": connected["revision"], "serviceId": connected["serviceId"],
+            "cues": [{ "itemId": connected["items"][0]["id"], "when": "overtime", "action": "stage", "value": "Synthetic message" }]
+        }));
+        post("cues/enabled", json!({ "revision": saved["revision"], "enabled": true }));
+        let short = post("timer", json!({ "action": "duration", "seconds": 1, "revision": loaded["revision"], "indexAtClick": loaded["index"] }));
+        let started = post("timer", json!({ "action": "start", "revision": short["revision"], "indexAtClick": short["index"] }));
+        assert_eq!(started["automation"]["next"]["at"], started["deadline"]);
+
+        // Wait for durable delivery, not just the initial reservation.
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = host.bridge.storage.read("host.timer.json").unwrap().unwrap();
+            let recent = &state["automation"]["recent"];
+            if recent[0]["status"] == "sent" {
+                assert_eq!(recent.as_array().unwrap().len(), 1);
+                assert_eq!(recent[0]["at"], started["deadline"]);
+                assert_eq!(*lock(&host.bridge.cue_requests), [json!({
+                    "address": "192.168.1.5", "port": 1025, "method": "PUT", "path": "/v1/stage/message", "body": "Synthetic message"
+                })]);
+                return recent.clone();
+            }
+            assert!(Instant::now() < until, "No automatic delivery while idle: {recent}");
+            thread::sleep(Duration::from_millis(25));
+        }
     }
 
     /// The real bundle in the real runtime: setup, sign-in, a service, the
@@ -259,8 +352,11 @@ pub mod tests {
         let screen = |host: &Host| wait(host.display()).unwrap();
 
         assert_eq!(screen(&host)["view"]["screen"], "setup");
+        assert_eq!(screen(&host)["view"]["title"], tr("Set up Service Timer"));
         assert_eq!(get(&host, "auth/status")["setupRequired"], true);
-        assert_eq!(post(&host, "auth/setup", json!({ "username": "owner", "password": "short" })).unwrap_err().status, 400);
+        let refusal = post(&host, "auth/setup", json!({ "username": "owner", "password": "short" })).unwrap_err();
+        assert_eq!(refusal.status, 400);
+        assert!(refusal.message.contains(if crate::i18n::language() == "es" { "contraseña" } else { "password" }));
         post(&host, "auth/setup", json!({ "username": "owner", "password": "synthetic-password" })).unwrap();
         assert_eq!(screen(&host)["view"]["screen"], "signin");
         let url = post(&host, "pco/oauth/start", json!({})).unwrap()["url"].as_str().unwrap().to_owned();
@@ -272,7 +368,9 @@ pub mod tests {
         let made = post(&host, "pco/import", json!({ "planIds": [plan] })).unwrap();
         let revision = get(&host, "timer")["revision"].clone();
         let loaded = post(&host, "timer", json!({ "action": "load", "id": made["created"][0]["id"], "revision": revision })).unwrap();
-        post(&host, "timer", json!({ "action": "start", "revision": loaded["revision"], "indexAtClick": loaded["index"] })).unwrap();
+        assert_eq!(loaded["capabilities"]["cues"], 1);
+        assert_eq!(get(&host, "cues")["enabled"], false);
+        let recent = run_until_idle_cue(&host, &loaded);
         let picture = screen(&host);
         assert_eq!(picture["view"]["screen"], "timer");
         assert!(picture["deadline"].is_number());
@@ -292,6 +390,8 @@ pub mod tests {
         });
         let host = again.expect("the first copy let go of the files");
         assert_eq!(screen(&host)["deadline"], picture["deadline"]);
+        assert_eq!(get(&host, "cues")["recent"], recent);
+        assert!(lock(&host.bridge.cue_requests).is_empty());
         assert_eq!(get(&host, "pco/status")["connected"], true);
         let config = std::fs::read_to_string(dir.join("config.json")).unwrap();
         assert!(config.contains("$2b$10$") && !config.contains("synthetic-password") && !config.contains("oken\": \""));

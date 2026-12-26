@@ -121,3 +121,43 @@ test('pause, resume, reset, mode switching and backward navigation preserve timi
   assert.equal(state.remaining, -80000);
   assert.equal(transition(state, { action: 'timingMode', mode: 'schedule', timeId: 'invalid' }, start), null);
 });
+
+test('automatic follow rejects a time with no timed rows even when another clock is active', () => {
+  const now = Date.parse('2030-01-01T10:00:00Z');
+  const order = [{ seconds: 60, excluded: ['evening'] }, { seconds: 0 }];
+  const times = [{ id: 'morning', startsAt: '2030-01-01T10:00:00Z' },
+    { id: 'evening', startsAt: '2030-01-01T18:00:00Z' }];
+  const state = { order, items: order, times, index: 0 };
+  for (const action of ['timingMode', 'schedule']) {
+    const change = transition(state, { action, mode: 'schedule', timeId: 'morning' }, now);
+    const view = scheduled({ ...state, ...change }, now);
+    assert.equal(view.starts[0], now);
+    assert.equal(transition(view, { action: 'schedule', timeId: 'evening' }, now), null);
+  }
+});
+
+test('taking manual control before the first item preserves the running or paused countdown', () => {
+  const now = Date.parse('2030-01-01T10:00:00Z');
+  const order = [{ seconds: 30, pre: true }, { seconds: 180 }];
+  const view = scheduled({ order, schedule: 'a', planTimeId: 'a',
+    times: [{ id: 'a', startsAt: '2030-01-01T10:01:00Z' }] }, now);
+  const manual = { action: 'timingMode', mode: 'duration' };
+  const running = transition(view, manual, now);
+  assert.equal(running.schedule, null);
+  assert.equal(running.index, -1);
+  assert.equal(running.deadline, now + 30000);
+  const paused = { ...view, ...transition(view, { action: 'pause' }, now), schedule: null };
+  const frozen = transition(paused, manual, now + 5000);
+  assert.equal(frozen.deadline, null);
+  assert.equal(frozen.remaining, 30000);
+});
+
+test('reselecting Full item length keeps explicit duration changes', () => {
+  const state = { items: [{ seconds: 60 }], timingMode: 'duration', index: 0, itemElapsedMs: 0, deadline: null };
+  const manual = { action: 'timingMode', mode: 'duration' };
+  const custom = { ...state, ...transition(state, { action: 'duration', seconds: 30 }, 0) };
+  assert.equal(transition(custom, manual, 5000).remaining, 30000);
+  const running = { ...custom, ...transition(custom, { action: 'start' }, 5000) };
+  const adjusted = { ...running, ...transition(running, { action: 'adjust', seconds: 10 }, 6000) };
+  assert.equal(transition(adjusted, manual, 7000).deadline, 45000);
+});

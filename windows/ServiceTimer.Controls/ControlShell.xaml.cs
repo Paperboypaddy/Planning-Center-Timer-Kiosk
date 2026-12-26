@@ -33,7 +33,13 @@ public sealed partial class ControlShell : UserControl
         shortcuts = new ShortcutHandler(session, Timer);
         ServicesItem.Visibility = PlanningCenterItem.Visibility = DevicesItem.Visibility = AccountsItem.Visibility = Ui.Visible(session.IsAdministrator);
 
-        session.StateChanged += () => page?.Update();
+        session.StateChanged += () =>
+        {
+            PresenterItem.Visibility = Ui.Visible(session.IsAdministrator && session.State.SupportsCues);
+            if (PresenterItem.Visibility == Visibility.Collapsed && page is PresenterPage) Navigation.SelectedItem = TimerItem;
+            page?.Update();
+        };
+        PresenterItem.Visibility = Ui.Visible(session.IsAdministrator && session.State.SupportsCues);
         session.Notified += Notify;
         hideMessage.Tick += (_, _) => { hideMessage.Stop(); MessageBar.IsOpen = false; };
         poll.Tick += async (_, _) => await PollAsync();
@@ -73,6 +79,7 @@ public sealed partial class ControlShell : UserControl
         page = tag switch
         {
             "services" => new ServicesPage(session),
+            "presenter" => new PresenterPage(session),
             "planning-center" => new PlanningCenterPage(session, returned),
             "devices" => new DevicesPage(session),
             "accounts" => new AccountsPage(session),
@@ -109,7 +116,7 @@ public sealed partial class ControlShell : UserControl
             // One lost answer is normal on Wi-Fi.
             if (++failures >= 2)
             {
-                ConnectionBar.Title = error.Status == 0 ? "Reconnecting" : "The kiosk reported a problem";
+                ConnectionBar.Title = error.Status == 0 ? Strings.Reconnecting : Strings.KioskProblem;
                 ConnectionBar.Message = error.Message;
                 ConnectionBar.IsOpen = true;
             }

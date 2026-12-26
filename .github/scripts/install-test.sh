@@ -17,7 +17,11 @@ install -d /opt/kiosk/server /etc/caddy
 touch /opt/kiosk/server/index.js
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=kiosk.local \
   -keyout /etc/caddy/kiosk-key.pem -out /etc/caddy/kiosk-cert.pem 2> /dev/null
-printf ':443 {\n  reverse_proxy 127.0.0.1:3001\n}\n' > /etc/caddy/Caddyfile
+# Some hosted runners reserve 443 on a loopback alias for their proxy.
+# Keep testing migration of a privileged port, including the bind capability.
+legacy_port=443
+if [[ -n "$(ss -Hltn 'sport = :443')" ]]; then legacy_port=944; fi
+printf ':%s {\n  reverse_proxy 127.0.0.1:3001\n}\n' "$legacy_port" > /etc/caddy/Caddyfile
 # A synthetic account; the hash belongs to no real password.
 cat > /var/lib/kiosk/config.json <<'JSON'
 { "admin": { "username": "owner", "passwordHash": "$2b$10$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu" }, "services": [] }
@@ -53,7 +57,7 @@ grep -q '"setupRequired":false' /tmp/status.json || fail "the old account was lo
 echo "==> Both ports use the old certificate"
 # Many times, because a kiosk must not drop a connection now and then either.
 for round in {1..20}; do
-  for port in 8443 443; do
+  for port in 8443 "$legacy_port"; do
     openssl s_client -connect "127.0.0.1:$port" < /dev/null > /tmp/connection.txt 2>&1 || true
     new_print="$(openssl x509 -noout -fingerprint -sha256 < /tmp/connection.txt 2> /dev/null || true)"
     [[ "$new_print" == "$old_print" ]] || fail "port $port shows '$new_print' in round $round: $(cat /tmp/connection.txt; ss -Hltnp)"
@@ -67,7 +71,10 @@ echo "==> Only the kiosk can read its files"
 echo "==> The kiosk may start the updater for a version, and nothing else"
 as_kiosk() { runuser -u kiosk -- "$@"; }
 if as_kiosk systemctl start --no-ask-password ssh.service 2> /dev/null; then fail "the kiosk could start another service"; fi
-# This release does not exist, so the updater stops and says so.
+# Exercise update failure offline, without contacting a release repository.
+install -d /etc/systemd/system/service-timer-update@0.0.1.service.d
+printf '[Service]\nPrivateNetwork=yes\n' > /etc/systemd/system/service-timer-update@0.0.1.service.d/test.conf
+systemctl daemon-reload
 if as_kiosk systemctl start --no-ask-password 'service-timer-update@0.0.1.service' 2> /dev/null; then fail "a missing release installed"; fi
 grep -q '"state":"error"' /run/service-timer-update/state.json || fail "the updater did not run"
 systemctl is-active --quiet service-timer-kiosk || fail "a failed update stopped the kiosk"

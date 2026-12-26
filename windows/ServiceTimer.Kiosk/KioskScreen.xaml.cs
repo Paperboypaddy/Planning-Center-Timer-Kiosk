@@ -82,7 +82,7 @@ public sealed partial class KioskScreen : UserControl
         Set(Message, frame.Message);
         Set(Cue, view.Cue);
         Set(Next, view.Next);
-        Set(Detail, view.Detail);
+        Set(Detail, frame.Detail);
         Set(Symbols, frame.Symbols ?? "");
         SymbolsPanel.Visibility = Symbols.Visibility;
 

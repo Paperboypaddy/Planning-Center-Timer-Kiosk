@@ -4,7 +4,6 @@
 // a random token. The kiosk's own settings window needs no session, because its
 // requests never cross the network.
 
-const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 
 const SESSION_COOKIE = 'kiosk_session';
@@ -115,14 +114,15 @@ function setSessionCookie(res, token, secure) {
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=0`);
 }
 
 // The default for new routes is administrator-only. Each lower role receives
 // only the existing and explicitly supported live-operation endpoints.
-const viewerReads = new Set(['/state', '/health', '/timer', '/timer/events', '/timer/history', '/timer/history/summary', '/timer/plan', '/timer/plan/check']);
-const operatorReads = new Set([...viewerReads, '/pco/status', '/pco/plans', '/tv/status']);
-const operatorWrites = new Set(['/timer', '/deselect', '/pco/import', '/timer/plan', '/timer/plan/check', '/pairing/showqr']);
+// The loaded plan is in /timer. Both preview routes fetch fresh data from Planning Center.
+const viewerReads = new Set(['/cues', '/state', '/health', '/timer', '/timer/events', '/timer/history', '/timer/history/summary']);
+const operatorReads = new Set([...viewerReads, '/timer/plan', '/timer/plan/check', '/pco/status', '/pco/plans', '/tv/status']);
+const operatorWrites = new Set(['/timer/control', '/cues/enabled', '/timer', '/deselect', '/pco/import', '/timer/plan', '/timer/plan/check', '/pairing/showqr']);
 function requireRole(req, res, next) {
   const role = req.actor?.role;
   if (role === 'admin') return next();
@@ -135,12 +135,14 @@ function requireRole(req, res, next) {
 }
 
 
+// Restoring a timer or signing in with Planning Center needs no password
+// tables. The bundled CommonJS loader initializes them once on first use.
 function hashPassword(plain) {
-  return bcrypt.hash(plain, 10);
+  return require('bcryptjs').hash(plain, 10);
 }
 
 function verifyPassword(plain, hash) {
-  return bcrypt.compare(plain, hash);
+  return require('bcryptjs').compare(plain, hash);
 }
 
 module.exports = {

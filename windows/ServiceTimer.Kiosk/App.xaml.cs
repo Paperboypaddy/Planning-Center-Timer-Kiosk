@@ -47,7 +47,7 @@ public sealed partial class App : Application
         catch (Exception error)
         {
             AppLog.Write("The kiosk could not start", error);
-            kiosk.Fail("Service Timer could not start. Restart this computer, or install the app again. Details are in the log.");
+            kiosk.Fail(Strings.StartupFailed);
             return;
         }
         if (host.Port != 0) announcement = new KioskAnnouncement(host.Port);
@@ -69,10 +69,10 @@ public sealed partial class App : Application
     {
         var shown = kiosk!.IsShown;
         tray!.Menu(
-            (shown ? "Hide kiosk screen" : "Show kiosk screen", true, shown ? kiosk.Hide : kiosk.Show),
-            ("Settings", host != null, OpenSettings),
+            (shown ? Strings.HideScreen : Strings.ShowScreen, true, shown ? kiosk.Hide : kiosk.Show),
+            (Strings.Settings, host != null, OpenSettings),
             ("", false, () => { }),
-            ("Quit", true, Quit));
+            (Strings.Quit, true, Quit));
     }
 
     private async void Quit()

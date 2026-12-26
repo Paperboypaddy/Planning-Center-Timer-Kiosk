@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Service Timer</string>
+    <string name="countdown_channel">예배 카운트다운</string>
+    <string name="reminder_channel">예배 알림</string>
+    <string name="share_report">진단 보고서 공유</string>
+    <string name="hold_title">긴급 중지 · %1$s</string>
+    <string name="countdown_next">다음: %1$s</string>
+    <string name="countdown_sync">%1$s 동기화 · 앱을 열어 새로고침</string>
+    <string name="open_on_phone">휴대폰에서 Service Timer를 여세요</string>
+    <string name="upcoming_service">다가오는 예배</string>
+    <string name="action_failed">기기에서 작업을 완료하지 못했습니다</string>
+    <string name="settings_failed">기기 설정을 업데이트하지 못했습니다</string>
+    <string name="write_failed">보안 저장소에 저장하지 못했습니다</string>
+    <string name="recovery_failed">보안 저장소를 복구하지 못했습니다</string>
+    <string name="key_unavailable">저장된 암호화 키를 사용할 수 없습니다</string>
+    <string name="cleanup_failed">이전 세션을 삭제하지 못했습니다</string>
+    <string name="discovery_failed">검색 실패 (%1$d)</string>
+    <string name="timer_pre">예배 준비 시작까지</string>
+    <string name="timer_start">예배 시작까지</string>
+    <string name="timer_complete">예배 완료</string>
+    <string name="timer_untitled">제목 없는 항목</string>
+</resources>

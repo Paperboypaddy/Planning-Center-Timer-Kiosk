@@ -8,7 +8,7 @@ $OldName = 'Planning Center Kiosk'
 $OldFolder = "D:\Custom $OldName"
 $OldKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{A4F90B3D-06E3-4F21-B383-B6DB22ED16C4}_is1'
 $OldFiles = @(
-  "$OldFolder\$OldName.exe", "$OldFolder\unins000.exe",
+  "$OldFolder\$OldName.exe", "$OldFolder\unins001.exe", "$OldFolder\unins001.dat",
   "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\$OldName\$OldName.lnk",
   "$env:PUBLIC\Desktop\$OldName.lnk", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\$OldName.lnk")
 $Kiosk = "$env:ProgramFiles\Service Timer\Service Timer.exe"
@@ -23,18 +23,29 @@ function Invoke-Setup([string]$File) {
   Assert ($process.ExitCode -eq 0) "$(Split-Path $File -Leaf) finished"
 }
 function Test-Rule([string]$Name) { [bool](Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue) }
+function Assert-KioskRule {
+  $rules = @(Get-NetFirewallRule -DisplayName 'Service Timer')
+  Assert ($rules.Count -eq 1) 'one kiosk firewall rule'
+  $rule = $rules[0]
+  Assert ($rule.Direction -eq 'Inbound' -and $rule.Action -eq 'Allow') 'inbound connections allowed'
+  Assert ([int]$rule.Profile -eq 3) 'domain and private profiles only'
+  $program = ($rule | Get-NetFirewallApplicationFilter).Program
+  Assert ([Environment]::ExpandEnvironmentVariables($program) -eq $Kiosk) 'rule applies to the kiosk only'
+}
 
 foreach ($file in $OldFiles) { New-Item $file -ItemType File -Force | Out-Null }
+New-Item "$OldFolder\unins000.exe" -ItemType File | Out-Null
 New-Item $OldKey -Force | Out-Null
 Set-ItemProperty $OldKey InstallLocation "$OldFolder\"
+Set-ItemProperty $OldKey UninstallString """$OldFolder\unins001.exe"""
 netsh advfirewall firewall add rule name=KioskPanel443 dir=in action=allow protocol=TCP localport=443 | Out-Null
 
 Invoke-Setup "$Output\KioskSetup.exe"
 Assert (Test-Path $Kiosk) 'the kiosk is installed'
 foreach ($file in $OldFiles) { Assert (-not (Test-Path $file)) "removed $(Split-Path $file -Leaf)" }
-Assert (-not (Test-Path $OldFolder)) 'removed the old folder'
+Assert (Test-Path "$OldFolder\unins000.exe") 'kept an unrelated uninstaller in the old folder'
 Assert (-not (Test-Rule 'KioskPanel443')) 'removed the old firewall rule'
-Assert (Test-Rule 'Service Timer') 'the firewall lets phones in'
+Assert-KioskRule
 Assert (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\Service Timer.lnk") 'the kiosk starts with Windows'
 Assert (-not (Get-Process 'Service Timer' -ErrorAction SilentlyContinue)) 'setup did not start the kiosk'
 
@@ -48,12 +59,21 @@ do {
 Assert ([bool]$port) "the kiosk listens on port $($port.LocalPort | Select-Object -First 1)"
 
 # An upgrade must replace the running app.
+$extra = Join-Path (Split-Path $Kiosk) 'unrelated.txt'
+Set-Content $extra 'keep'
 Invoke-Setup "$Output\KioskSetup.exe"
 Assert (-not (Get-Process 'Service Timer' -ErrorAction SilentlyContinue)) 'the upgrade closed the running kiosk'
 Assert (Test-Path $Kiosk) 'the kiosk is installed again'
+Assert ((Get-Content $extra) -eq 'keep') 'kept the unrelated file in the kiosk folder'
+Assert-KioskRule
 
 Invoke-Setup "$Output\ServiceTimerRemoteSetup.exe"
 Assert (Test-Path $Remote) 'the remote is installed for this user'
+$extra = Join-Path (Split-Path $Remote) 'unrelated.txt'
+Set-Content $extra 'keep'
+Invoke-Setup "$Output\ServiceTimerRemoteSetup.exe"
+Assert ((Get-Content $extra) -eq 'keep') 'kept the unrelated file in the remote folder'
+Assert (-not (Get-Process 'Service Timer Remote' -ErrorAction SilentlyContinue)) 'setup did not start the remote'
 $process = Start-Process $Remote -PassThru
 Start-Sleep 8
 Assert (-not $process.HasExited) 'the remote stays open'

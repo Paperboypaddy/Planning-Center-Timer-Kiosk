@@ -50,15 +50,104 @@ public class LegacyImportTests
     }
 
     [Fact]
-    public void Import_runs_once_and_survives_damaged_files()
+    public void An_interrupted_upgrade_resumes_without_overwriting_the_settings_or_timer()
     {
         using var folder = new TemporaryFolder();
         var store = new ProtectedStore(folder.Path);
-        File.WriteAllText(folder["config.json"], "{ damaged");
+        store.Save("host.config", "{}"u8.ToArray());
+        File.WriteAllText(folder[HostPlatform.TimerFile], """{"revision":"current"}""");
+        File.WriteAllText(folder["config.json"], """{"organization":"Older settings"}""");
+        File.WriteAllText(folder["config.json.timer.json"], """{"revision":"old"}""");
+        using var certificate = Certificates.Create();
+        using var key = certificate.GetRSAPrivateKey()!;
+        File.WriteAllText(folder["kiosk-cert.pem"], certificate.ExportCertificatePem());
+        File.WriteAllText(folder["kiosk-key.pem"], key.ExportPkcs8PrivateKeyPem());
+
+        LegacyImport.Run(store);
+
+        using var identity = KioskIdentity.LoadOrCreate(store);
+        Assert.Equal(certificate.RawData, identity.Certificate.RawData);
+        Assert.Equal("{}"u8.ToArray(), store.Read("host.config"));
+        Assert.Equal("""{"revision":"current"}""", File.ReadAllText(folder[HostPlatform.TimerFile]));
+    }
+
+    [Theory]
+    [InlineData(-1)] // Expired.
+    [InlineData(90)] // The fixture starts 60 days before its end.
+    public void A_date_outside_the_certificate_period_never_changes_the_pin(int endInDays)
+    {
+        using var folder = new TemporaryFolder();
+        var store = new ProtectedStore(folder.Path);
+        using var certificate = Certificates.Create(DateTimeOffset.UtcNow.AddDays(endInDays));
+        using var key = certificate.GetRSAPrivateKey()!;
+        Assert.True(KioskIdentity.Import(store, certificate.ExportCertificatePem(), key.ExportPkcs8PrivateKeyPem()));
+        var saved = File.ReadAllBytes(folder["host.identity.dat"]);
+
+        using var identity = KioskIdentity.LoadOrCreate(store);
+        Assert.Equal(certificate.RawData, identity.Certificate.RawData);
+        Assert.Equal(saved, File.ReadAllBytes(folder["host.identity.dat"]));
+    }
+
+    [Theory]
+    [InlineData("kiosk-cert.pem")]
+    [InlineData("kiosk-key.pem")]
+    public void An_incomplete_or_locked_pair_stops_import_until_both_files_are_readable(string name)
+    {
+        using var folder = new TemporaryFolder();
+        var store = new ProtectedStore(folder.Path);
+        File.WriteAllText(folder[name], "fixture");
+        Assert.Throws<InvalidDataException>(() => LegacyImport.Run(store));
+        File.WriteAllText(folder[name == "kiosk-key.pem" ? "kiosk-cert.pem" : "kiosk-key.pem"], "fixture");
+        using (File.Open(folder[name], FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => LegacyImport.Run(store));
+        Assert.False(KioskIdentity.Exists(store));
+    }
+
+    [Fact]
+    public void Atomic_writes_preserve_existing_records_unless_overwrite_is_allowed()
+    {
+        using var folder = new TemporaryFolder();
+        var file = folder["host.identity.dat"];
+        ProtectedStore.WriteAtomically(file, [1, 2], overwrite: false);
+        Assert.ThrowsAny<IOException>(() => ProtectedStore.WriteAtomically(file, [3], overwrite: false));
+        Assert.Equal(new byte[] { 1, 2 }, File.ReadAllBytes(file));
+        Assert.Single(Directory.GetFiles(folder.Path));
+
+        ProtectedStore.WriteAtomically(file, [4]);
+        Assert.Equal(new byte[] { 4 }, File.ReadAllBytes(file));
+        Assert.Single(Directory.GetFiles(folder.Path));
+    }
+
+    [Theory]
+    [InlineData("{ damaged")]
+    [InlineData("{\"admin\":{\"username\":\"owner\"}}")]
+    public void Damaged_settings_stop_import_without_creating_a_new_kiosk(string contents)
+    {
+        using var folder = new TemporaryFolder();
+        var store = new ProtectedStore(folder.Path);
+        File.WriteAllText(folder["config.json"], contents);
+        Assert.Throws<InvalidDataException>(() => LegacyImport.Run(store));
+        Assert.Equal(contents, File.ReadAllText(folder["config.json"]));
+        Assert.False(store.Exists("host.config"));
+    }
+
+    [Fact]
+    public void An_invalid_pair_is_kept_for_repair()
+    {
+        using var folder = new TemporaryFolder();
+        var store = new ProtectedStore(folder.Path);
         File.WriteAllText(folder["kiosk-cert.pem"], "not a certificate");
         File.WriteAllText(folder["kiosk-key.pem"], "not a key");
-        LegacyImport.Run(store);
-        Assert.False(store.Exists("host.config"));
+        Assert.Throws<InvalidDataException>(() => LegacyImport.Run(store));
+        Assert.False(KioskIdentity.Exists(store));
+        Assert.Equal("not a key", File.ReadAllText(folder["kiosk-key.pem"]));
+    }
+
+    [Fact]
+    public void Import_runs_once()
+    {
+        using var folder = new TemporaryFolder();
+        var store = new ProtectedStore(folder.Path);
         using (KioskIdentity.LoadOrCreate(store)) { }
 
         File.WriteAllText(folder["config.json"], """{"admin":{"username":"late","passwordHash":"x"}}""");

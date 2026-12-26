@@ -35,7 +35,7 @@ public static class Dialogs
             Title = title,
             Content = panel,
             PrimaryButtonText = confirm,
-            CloseButtonText = "Cancel",
+            CloseButtonText = Strings.Cancel,
             DefaultButton = ContentDialogButton.Primary,
         };
         var busy = false;

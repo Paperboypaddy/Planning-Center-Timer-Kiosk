@@ -11,6 +11,7 @@ public sealed partial class SettingsWindow : Window
     public SettingsWindow(HostRuntime host)
     {
         InitializeComponent();
+        Bar.Title = Strings.KioskSettings;
         this.Prepare(Bar, 1160, 820);
         var session = new ControlSession(host.Local, new AuthStatus(true, false, false, null, "admin")) { PairingLink = () => PairingLinkAsync(host) };
         var shell = new ControlShell(session, this.BringToFront);

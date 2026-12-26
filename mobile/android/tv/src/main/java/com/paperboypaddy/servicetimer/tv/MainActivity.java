@@ -1,6 +1,7 @@
 package com.paperboypaddy.servicetimer.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -11,7 +12,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.text.Layout;
+import android.graphics.text.LineBreaker;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.net.nsd.NsdManager;
@@ -29,7 +30,7 @@ import android.widget.*;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import com.google.zxing.qrcode.encoder.ByteMatrix;
 import com.google.zxing.qrcode.encoder.Encoder;
-import java.util.Locale;
+import com.paperboypaddy.servicetimer.CountdownFormat;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -42,7 +43,8 @@ public class MainActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Connection connection;
     private JSONObject snapshot;
-    private long received, generation;
+    private long sampledAt, requested;
+    private volatile long generation;
     private boolean active, busy;
     private float unit;
     private TextView eyebrow, title, clock, message, cue, next, symbolsLabel, symbols, detail, status;
@@ -52,8 +54,9 @@ public class MainActivity extends Activity {
     private Button settingsButton;
     private boolean settingsOpen, hostMode;
     private EditText address, pin, code;
-    private NsdManager nsd;
-    private NsdManager.DiscoveryListener discovery;
+    private Discovery discovery;
+    private AlertDialog serverList;
+    private Button findServers;
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -67,24 +70,33 @@ public class MainActivity extends Activity {
     public void onResume() {
         super.onResume();
         active = true;
-        handler.post(ticker);
+        // Recheck freshness before drawing the frame left over from sleep.
+        ticker.run();
         handler.post(poller);
     }
     @Override
     public void onPause() {
         active = false;
-        generation++;
-        busy = false;
+        // Discard old polls, but a successful enrollment uses up a one-time
+        // code. Keep that request alive through a temporary interruption.
+        if (hostMode || connection != null) {
+            generation++;
+            busy = false;
+        }
         handler.removeCallbacks(ticker);
         handler.removeCallbacks(poller);
         handler.removeCallbacks(hideSettings);
         hideSettings.run();
-        stopDiscovery();
+        if (discovery != null || serverList != null) {
+            stopDiscovery();
+            status.setText(R.string.search_stopped);
+        }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         super.onPause();
     }
     @Override
     public void onDestroy() {
+        generation++;
         io.shutdownNow();
         super.onDestroy();
     }
@@ -100,7 +112,7 @@ public class MainActivity extends Activity {
         t.setTypeface(bold ? Typeface.create("sans-serif", Typeface.BOLD)
                            : Typeface.create("sans-serif-medium", Typeface.NORMAL));
         t.setGravity(Gravity.CENTER);
-        t.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        t.setBreakStrategy(LineBreaker.BREAK_STRATEGY_BALANCED);
         return t;
     }
     private GradientDrawable shape(int fill, float radius, int stroke, float strokeWidth) {
@@ -189,6 +201,7 @@ public class MainActivity extends Activity {
         return row;
     }
     private void startLocalHost() {
+        stopDiscovery();
         hostMode = true;
         generation++;
         busy = false;
@@ -209,118 +222,204 @@ public class MainActivity extends Activity {
         connection = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         base();
-        add(label("Connect your TV", 6, KioskColors.TEXT, true));
-        add(label("In the kiosk control panel, open Native TV displays and generate a setup code.",
+        add(label(getString(R.string.connect_tv), 6, KioskColors.TEXT, true));
+        add(label(getString(R.string.setup_instructions),
             3, KioskColors.MUTED, false));
-        address = input("HTTPS server address");
-        pin = input("Server fingerprint (64 characters)");
-        code = input("One-time setup code");
+        address = input(getString(R.string.server_address));
+        pin = input(getString(R.string.fingerprint));
+        code = input(getString(R.string.setup_code));
         add(address);
         add(pin);
         add(code);
         status = label(message, 3, KioskColors.ACCENT, false);
         add(status);
-        add(row(button("Find servers", false, v -> discover()),
-            button("Connect", true, v -> enroll()),
-            button("Use TV as kiosk", false, v -> startLocalHost())));
+        findServers = button(getString(R.string.find_servers), false, v -> discover());
+        add(row(findServers,
+            button(getString(R.string.connect), true, v -> enroll()),
+            button(getString(R.string.use_tv), false, v -> startLocalHost())));
         address.requestFocus();
     }
     private void discover() {
         stopDiscovery();
-        nsd = (NsdManager) getSystemService(Context.NSD_SERVICE);
-        status.setText("Searching the local network…");
-        discovery = new NsdManager.DiscoveryListener() {
-            public void onDiscoveryStarted(String type) {}
-            public void onDiscoveryStopped(String type) {}
-            public void onStartDiscoveryFailed(String type, int error) {
-                runOnUiThread(
-                    () -> status.setText("Discovery unavailable. Enter the address manually."));
-            }
-            public void onStopDiscoveryFailed(String type, int error) {}
-            public void onServiceLost(NsdServiceInfo service) {}
-            public void onServiceFound(NsdServiceInfo service) {
-                if (discovery != this)
-                    return;
-                nsd.resolveService(service, new NsdManager.ResolveListener() {
-                    public void onResolveFailed(NsdServiceInfo info, int error) {}
-                    public void onServiceResolved(NsdServiceInfo info) {
-                        runOnUiThread(() -> {
-                            if (connection == null && discovery != null && info.getHost() != null) {
-                                String host = info.getHost().getHostAddress();
-                                if (host.contains(":"))
-                                    host = "[" + host + "]";
-                                address.setText("https://" + host + ":" + info.getPort());
-                                status.setText("Found " + info.getServiceName()
-                                    + ". Check the fingerprint in the panel.");
-                                stopDiscovery();
-                            }
-                        });
-                    }
-                });
-            }
-        };
+        status.setText(R.string.searching);
         try {
-            nsd.discoverServices("_servicetimer._tcp.", NsdManager.PROTOCOL_DNS_SD, discovery);
+            discovery = new Discovery();
+            handler.postDelayed(discovery.finish, 5000);
+            discovery.nsd.discoverServices("_servicetimer._tcp.", NsdManager.PROTOCOL_DNS_SD, discovery);
         } catch (Exception e) {
-            status.setText("Discovery unavailable. Enter the address manually.");
+            status.setText(getString(R.string.discovery_failed));
             stopDiscovery();
+        }
+    }
+    private final class Discovery implements NsdManager.DiscoveryListener {
+        final NsdManager nsd = getSystemService(NsdManager.class);
+        final ServerSearch<NsdServiceInfo> search = new ServerSearch<>();
+        NsdManager.ResolveListener resolving;
+        final Runnable finish = () -> {
+            if (discovery != this)
+                return;
+            stopDiscovery();
+            var servers = search.results();
+            if (servers.isEmpty()) {
+                status.setText(R.string.no_kiosks);
+                return;
+            }
+            status.setText("");
+            String[] labels = new String[servers.size()];
+            for (int i = 0; i < labels.length; i++)
+                labels[i] = servers.get(i).getKey() + " · " + servers.get(i).getValue();
+            serverList = new AlertDialog.Builder(MainActivity.this)
+                .setTitle(R.string.choose_kiosk)
+                .setItems(labels, (dialog, index) -> {
+                    if (dialog != serverList)
+                        return;
+                    address.setText(servers.get(index).getValue());
+                    status.setText(R.string.check_fingerprint);
+                    pin.requestFocus();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setOnDismissListener(dialog -> {
+                    if (serverList == dialog)
+                        serverList = null;
+                }).show();
+        };
+        public void onDiscoveryStarted(String type) {}
+        public void onDiscoveryStopped(String type) {}
+        public void onStopDiscoveryFailed(String type, int error) {}
+        public void onStartDiscoveryFailed(String type, int error) {
+            runOnUiThread(() -> {
+                if (discovery == this) {
+                    stopDiscovery();
+                    status.setText(R.string.discovery_failed);
+                }
+            });
+        }
+        public void onServiceLost(NsdServiceInfo service) {
+            runOnUiThread(() -> search.lost(service.getServiceName()));
+        }
+        public void onServiceFound(NsdServiceInfo service) {
+            runOnUiThread(() -> {
+                if (discovery == this) {
+                    search.found(service.getServiceName(), service);
+                    resolveNext();
+                }
+            });
+        }
+        private void resolveNext() {
+            NsdServiceInfo service = search.next();
+            if (service == null)
+                return;
+            try {
+                resolving = new NsdManager.ResolveListener() {
+                    public void onResolveFailed(NsdServiceInfo info, int error) {
+                        runOnUiThread(() -> resolved(this, service, null));
+                    }
+                    public void onServiceResolved(NsdServiceInfo info) {
+                        runOnUiThread(() -> resolved(this, service, info));
+                    }
+                };
+                nsd.resolveService(service, resolving);
+            } catch (RuntimeException e) {
+                resolved(resolving, service, null);
+            }
+        }
+        private void resolved(NsdManager.ResolveListener listener, NsdServiceInfo service, NsdServiceInfo result) {
+            if (discovery != this || resolving != listener)
+                return;
+            resolving = null;
+            search.complete(service.getServiceName(), service,
+                result == null || result.getHost() == null ? null : result.getHost().getHostAddress(),
+                result == null ? 0 : result.getPort());
+            resolveNext();
         }
     }
     private void stopDiscovery() {
         if (discovery != null) {
+            Discovery previous = discovery;
+            discovery = null;
+            handler.removeCallbacks(previous.finish);
+            if (android.os.Build.VERSION.SDK_INT >= 34 && previous.resolving != null) {
+                try {
+                    previous.nsd.stopServiceResolution(previous.resolving);
+                } catch (RuntimeException ignored) {}
+            }
             try {
-                nsd.stopServiceDiscovery(discovery);
+                previous.nsd.stopServiceDiscovery(previous);
             } catch (Exception ignored) {
             }
-            discovery = null;
         }
+        if (serverList != null) {
+            serverList.dismiss();
+            serverList = null;
+        }
+    }
+    private void enrolling(boolean value) {
+        busy = value;
+        // Keep focus on Connect so a repeat press cannot switch to host mode.
+        for (View field : new View[] {address, pin, code, findServers})
+            field.setEnabled(!value);
     }
     private void enroll() {
         if (busy)
             return;
-        final String endpoint = address.getText().toString(),
-                     fingerprint = pin.getText().toString(),
-                     setupCode = code.getText().toString().trim();
+        stopDiscovery();
+        final Connection candidate;
+        final String setupCode;
+        try {
+            candidate = new Connection(address.getText().toString(), pin.getText().toString(), null);
+            setupCode = DisplaySetup.code(code.getText().toString());
+        } catch (DisplaySetup.Invalid error) {
+            status.setText(switch (error.field) {
+                case ADDRESS -> R.string.invalid_address;
+                case FINGERPRINT -> R.string.invalid_fingerprint;
+                case CODE -> R.string.invalid_code;
+            });
+            return;
+        }
         final long attempt = ++generation;
-        busy = true;
-        status.setText("Verifying server and enrolling TV…");
+        enrolling(true);
+        status.setText(getString(R.string.verifying));
         io.execute(() -> {
             try {
-                Connection candidate = new Connection(endpoint, fingerprint, null);
                 JSONObject result =
-                    candidate.request("enroll", new JSONObject().put("code", setupCode));
+                    candidate.request("enroll", new JSONObject().put("code", setupCode),
+                        getString(R.string.display_language), () -> generation == attempt);
                 Connection saved =
                     new Connection(candidate.address, candidate.pin, result.getString("token"));
                 runOnUiThread(() -> {
-                    if (generation != attempt || !active)
+                    if (generation != attempt || isFinishing())
                         return;
                     try {
                         saved.save(this);
                     } catch (Exception e) {
-                        busy = false;
-                        status.setText("Could not securely save pairing.");
+                        enrolling(false);
+                        status.setText(getString(R.string.save_failed));
                         return;
                     }
                     busy = false;
-                    stopDiscovery();
                     connection = saved;
                     screen();
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    if (generation == attempt) {
-                        busy = false;
+                    if (generation == attempt && !isFinishing()) {
+                        enrolling(false);
                         status.setText(e instanceof Connection.Unauthorized
-                                ? "Setup code was rejected. Generate a new one."
-                                : "Connection failed. Check address, fingerprint and Wi-Fi.");
+                                ? getString(R.string.code_rejected)
+                                : e instanceof Connection.DisplayLimit
+                                ? getString(R.string.display_limit)
+                                : getString(R.string.connection_failed));
                     }
                 });
             }
         });
     }
     private void screen() {
+        // A restored pairing may never receive its first response. Start timing
+        // when this screen opens, independently of failed attempts and retries.
+        requested = sampledAt = SystemClock.elapsedRealtime();
         base();
-        eyebrow = label("Service Timer", 3, KioskColors.MUTED, false);
+        eyebrow = label(getString(R.string.brand), 3, KioskColors.MUTED, false);
         eyebrow.setSingleLine(true);
         eyebrow.setEllipsize(TextUtils.TruncateAt.END);
         title = label("", 6, KioskColors.TEXT, true);
@@ -338,9 +437,9 @@ public class MainActivity extends Activity {
         next = label("", 3.2f, KioskColors.TEXT, false);
         next.setSingleLine(true);
         next.setEllipsize(TextUtils.TruncateAt.END);
-        symbolsLabel = label("Match on your phone", 3, KioskColors.TEXT, false);
+        symbolsLabel = label(getString(R.string.match_symbols), 3, KioskColors.TEXT, false);
         symbols = label("", 5, KioskColors.TEXT, false);
-        detail = label(hostMode ? "Starting…" : "Connecting…", 2.3f, KioskColors.MUTED, false);
+        detail = label(getString(hostMode ? R.string.starting : R.string.connecting), 2.3f, KioskColors.MUTED, false);
         largeCode = codeView();
         smallCode = codeView();
 
@@ -361,12 +460,13 @@ public class MainActivity extends Activity {
             view.setVisibility(View.GONE);
         root.setFocusableInTouchMode(true);
         root.requestFocus();
-        settingsButton = button("Settings", true, v -> openSettings());
+        settingsButton = button(getString(R.string.settings), true, v -> openSettings());
         FrameLayout.LayoutParams corner =
             new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         corner.setMargins(0, 0, px(9), px(5));
         frame.addView(settingsButton, corner);
         settingsButton.setVisibility(View.GONE);
+        ticker.run();
     }
     private ImageView codeView() {
         ImageView view = new ImageView(this);
@@ -374,7 +474,7 @@ public class MainActivity extends Activity {
         view.setClipToOutline(true);
         // Keeps the code square when the space is smaller than the code.
         view.setAdjustViewBounds(true);
-        view.setContentDescription("Scan in Service Timer");
+        view.setContentDescription(getString(R.string.scan_code));
         view.setVisibility(View.GONE);
         return view;
     }
@@ -412,14 +512,15 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(hideSettings);
         hideSettings.run();
         if (hostMode)
-            sheet("Kiosk settings",
-                "This TV hosts Service Timer on your local network. Use the phone app to manage your service.",
-                "Connect external kiosk", () -> setup(""));
+            sheet(getString(R.string.kiosk_settings),
+                getString(R.string.kiosk_explanation),
+                getString(R.string.connect_external), () -> setup(""));
         else
-            sheet("Display settings", "This TV is paired to " + connection.address, "Forget display", () -> {
-                Connection.forget(this);
-                setup("Display disconnected.");
-            });
+            sheet(getString(R.string.display_settings), getString(R.string.paired, connection.address),
+                getString(R.string.forget_display), () -> {
+                    Connection.forget(this);
+                    setup(getString(R.string.disconnected));
+                });
     }
     private void sheet(String heading, String text, String action, Runnable run) {
         Dialog dialog = new Dialog(this);
@@ -434,7 +535,7 @@ public class MainActivity extends Activity {
         body.setGravity(Gravity.START);
         body.setPadding(0, px(1.2f), 0, px(3));
         // Return has the focus, so a second press never leaves this kiosk by accident.
-        Button back = button("Return", true, v -> dialog.dismiss());
+        Button back = button(getString(R.string.return_to_timer), true, v -> dialog.dismiss());
         LinearLayout actions = row(button(action, false, v -> {
             dialog.dismiss();
             run.run();
@@ -467,18 +568,26 @@ public class MainActivity extends Activity {
         long attempt = generation;
         busy = true;
         io.execute(() -> {
+            // A previous request may have occupied the worker through several resumes.
+            if (attempt != generation)
+                return;
             try {
                 long sent = SystemClock.elapsedRealtime();
-                JSONObject result = local ? HostRuntime.display() : current.request("snapshot", null);
+                JSONObject result = local ? HostRuntime.display() : current.request("snapshot", null,
+                    getString(R.string.display_language),
+                    () -> attempt == generation && !DisplayResponse.expired(sent, SystemClock.elapsedRealtime()));
                 if (result.optJSONObject("view") == null)
                     result.put("view", legacyView(result));
-                long stamp = sent + (SystemClock.elapsedRealtime() - sent) / 2;
+                long stamp = DisplayResponse.sampledAt(local, sent, SystemClock.elapsedRealtime());
                 runOnUiThread(() -> {
                     if (attempt != generation || !active)
                         return;
-                    snapshot = result;
-                    received = stamp;
                     busy = false;
+                    if (!local && DisplayResponse.expired(sent, SystemClock.elapsedRealtime()))
+                        return;
+                    snapshot = result;
+                    requested = sent;
+                    sampledAt = stamp;
                     render();
                 });
             } catch (Exception e) {
@@ -488,70 +597,90 @@ public class MainActivity extends Activity {
                     busy = false;
                     if (e instanceof Connection.Unauthorized) {
                         Connection.forget(this);
-                        setup("Display access expired or was revoked.");
+                        setup(getString(R.string.expired));
                     } else if (snapshot == null)
-                        detail.setText(local ? "Starting…" : "Reconnecting…");
+                        detail.setText(local ? R.string.starting : R.string.reconnecting);
                 });
             }
         });
     }
-    private final Runnable ticker = new Runnable() {
-        public void run() {
-            if (!active)
-                return;
-            if (connection != null || hostMode)
-                render();
-            handler.postDelayed(this, 200);
-        }
+    private final Runnable ticker = () -> {
+        if (active && (connection != null || hostMode))
+            render();
     };
     private void render() {
-        if (snapshot == null || clock == null)
+        handler.removeCallbacks(ticker);
+        long started = SystemClock.uptimeMillis();
+        DisplayTime time = new DisplayTime(hostMode, requested, sampledAt, SystemClock.elapsedRealtime());
+        if (snapshot == null) {
+            if (time.lost) {
+                show(title, getString(R.string.connection_lost));
+                show(message, getString(R.string.reconnecting_kiosk));
+                show(clock, "--:--");
+                show(detail, "");
+            } else if (!hostMode) {
+                // A restored display may never receive a first snapshot.
+                handler.postAtTime(ticker, started + time.untilLoss);
+            }
             return;
-        long age = Math.max(0, SystemClock.elapsedRealtime() - received);
+        }
+        long age = time.age;
         JSONObject view = snapshot.optJSONObject("view");
-        boolean lost = age > 10000 && !hostMode;
-        boolean timing = !lost && "timer".equals(view.optString("screen"));
-        boolean running = !snapshot.isNull("deadline");
-        long remaining = !timing ? 0
-            : running        ? snapshot.optLong("deadline") - snapshot.optLong("now") - age
-                             : snapshot.optLong("remaining");
+        boolean lost = time.lost;
+        boolean service = "timer".equals(view.optString("screen"));
+        boolean timing = !lost && service;
+        Long deadline = snapshot.isNull("deadline") ? null : snapshot.optLong("deadline");
+        long remaining = timing ? time.remaining(deadline, snapshot.optLong("now"), snapshot.optLong("remaining")) : 0;
         boolean over = timing && remaining < 0;
         boolean danger = timing && (over || snapshot.optBoolean("hold"));
         boolean warning = timing && remaining <= snapshot.optLong("warning", 60) * 1000;
-        if (!lost && (timing || hostMode))
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        else
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // A network outage during a service must not send the TV to sleep.
+        int keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        boolean awake = service || hostMode;
+        if (awake != ((getWindow().getAttributes().flags & keepOn) != 0))
+            getWindow().setFlags(awake ? keepOn : 0, keepOn);
 
-        show(eyebrow, lost ? "Service Timer" : view.optString("eyebrow"));
-        show(title, lost ? "Connection lost" : view.optString("title"));
+        show(eyebrow, lost ? getString(R.string.brand) : view.optString("eyebrow"));
+        show(title, lost ? getString(R.string.connection_lost) : view.optString("title"));
         String overtime = over ? view.optString("overtime") : "";
-        show(message, lost ? "Reconnecting to kiosk…" : overtime.isEmpty() ? view.optString("message") : overtime);
-        message.setTextColor(danger ? KioskColors.DANGER : KioskColors.MUTED);
+        show(message, lost ? getString(R.string.reconnecting_kiosk) : overtime.isEmpty() ? view.optString("message") : overtime);
+        color(message, danger ? KioskColors.DANGER : KioskColors.MUTED);
         show(cue, lost ? "" : view.optString("cue"));
         show(next, lost ? "" : view.optString("next"));
         show(detail, lost ? ""
-                : age > 2500 ? (hostMode ? "Local update delayed · " : "Reconnecting · ") + age / 1000 + "s ago"
+                : age > ScreenRefresh.DELAYED_AFTER ? getString(hostMode ? R.string.local_delay : R.string.remote_delay, age / 1000)
                              : view.optString("detail"));
 
-        String value = timing ? countdown(remaining)
+        String value = timing ? CountdownFormat.format(remaining)
             : lost || "ready".equals(view.optString("screen")) ? "--:--" : "";
-        if (!value.contentEquals(clock.getText()))
+        if ((value.length() > 6) != (clock.length() > 6)
+            || clock.getAutoSizeTextType() == TextView.AUTO_SIZE_TEXT_TYPE_NONE)
             // Long countdowns start smaller, and any countdown shrinks when cues need the room.
             clock.setAutoSizeTextTypeUniformWithConfiguration(
                 px(8), px(value.length() > 6 ? 21 : 26), 2, TypedValue.COMPLEX_UNIT_PX);
         show(clock, value);
-        clock.setTextColor(danger ? KioskColors.DANGER : warning ? KioskColors.WARNING
+        color(clock, danger ? KioskColors.DANGER : warning ? KioskColors.WARNING
                 : timing ? KioskColors.ACCENT : KioskColors.STROKE);
 
-        String size = lost ? "" : view.optString("qr"), source = size.isEmpty() ? "" : codeSource(age);
+        String size = lost ? "" : view.optString("qr"), source = size.isEmpty() ? "" : codeSource(time);
         showCode(largeCode, 44, "large".equals(size) ? source : "");
         showCode(smallCode, 14, "small".equals(size) ? source : "");
         JSONObject pairing = snapshot.optJSONObject("pairing");
         String emojis = hostMode ? string(snapshot, "symbols") : pairing == null ? "" : string(pairing, "emojis");
         long ttl = hostMode ? snapshot.optLong("symbolsTtl") : pairing == null ? 0 : pairing.optLong("ttl");
-        show(symbols, !lost && ttl > age ? emojis : "");
+        show(symbols, time.visible(ttl) ? emojis : "");
         symbolsLabel.setVisibility(symbols.getVisibility());
+
+        // A poll replaces any outstanding tick, even if the countdown has just paused.
+        JSONObject qr = hostMode || source.isEmpty() ? null : snapshot.optJSONObject("qr");
+        long delay = ScreenRefresh.delay(time, timing && deadline != null, remaining, ttl,
+            qr == null ? 0 : qr.optLong("ttl"));
+        if (delay > 0)
+            handler.postAtTime(ticker, started + delay);
+    }
+    private static void color(TextView view, int color) {
+        if (view.getCurrentTextColor() != color)
+            view.setTextColor(color);
     }
     private static void show(TextView view, String text) {
         // Setting unchanged text would lay the screen out again on every tick.
@@ -562,37 +691,36 @@ public class MainActivity extends Activity {
     private static String string(JSONObject data, String key) {
         return data.isNull(key) ? "" : data.optString(key);
     }
-    private static String countdown(long remaining) {
-        long seconds = (long) Math.ceil(remaining / 1000.0), n = Math.abs(seconds);
-        return (seconds < 0 ? "+" : "")
-            + (n >= 3600 ? String.format(Locale.ROOT, "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60)
-                         : String.format(Locale.ROOT, "%02d:%02d", n / 60, n % 60));
-    }
     /** The same screen for an external kiosk that predates the shared view. */
-    private static JSONObject legacyView(JSONObject s) throws JSONException {
+    private JSONObject legacyView(JSONObject s) throws JSONException {
         JSONObject view = new JSONObject().put("qr", "small");
         if (!s.optBoolean("active"))
-            return view.put("screen", "ready").put("eyebrow", "Service Timer")
-                .put("title", "Ready for service").put("message", "Choose a service on your phone");
+            return view.put("screen", "ready").put("eyebrow", getString(R.string.brand))
+                .put("title", getString(R.string.ready)).put("message", getString(R.string.choose_service));
         boolean held = s.optBoolean("hold"), paused = s.isNull("deadline");
         String next = string(s, "next");
+        String mode = string(s, "mode");
+        switch (mode) {
+            case "Automatic schedule": mode = getString(R.string.mode_automatic); break;
+            case "End item on time": mode = getString(R.string.mode_on_time); break;
+            case "Full item length": mode = getString(R.string.mode_full); break;
+        }
         return view.put("screen", "timer").put("eyebrow", string(s, "name")).put("title", string(s, "title"))
-            .put("message", held ? "Emergency hold · Stand by" : paused ? "Paused" : string(s, "mode"))
-            .put("overtime", held || paused ? "" : "Overtime").put("cue", string(s, "cue"))
-            .put("next", next.isEmpty() ? "" : "Next · " + next);
+            .put("message", held ? getString(R.string.emergency_hold) : paused ? getString(R.string.paused) : mode)
+            .put("overtime", held || paused ? "" : getString(R.string.overtime)).put("cue", string(s, "cue"))
+            .put("next", next.isEmpty() ? "" : getString(R.string.next, next));
     }
 
     // This TV's own code is text to encode. An external kiosk sends finished rows of 0 and 1.
-    private String codeSource(long age) {
+    private String codeSource(DisplayTime time) {
         if (hostMode)
             return string(snapshot, "locator");
         JSONObject data = snapshot.optJSONObject("qr");
-        JSONArray rows = data == null || data.optLong("ttl") <= age ? null : data.optJSONArray("rows");
+        JSONArray rows = data == null || !time.visible(data.optLong("ttl")) ? null : data.optJSONArray("rows");
         if (rows == null)
             return "";
-        StringBuilder text = new StringBuilder();
-        for (int i = 0; i < rows.length(); i++) text.append(i == 0 ? "" : "\n").append(rows.optString(i));
-        return text.toString();
+        ImageView visible = largeCode.getVisibility() == View.VISIBLE ? largeCode : smallCode;
+        return QrRows.join((String) visible.getTag(), rows.length(), rows::optString);
     }
     private void showCode(ImageView view, float size, String source) {
         if (!source.isEmpty() && !source.equals(view.getTag())) {

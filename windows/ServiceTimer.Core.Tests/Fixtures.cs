@@ -97,7 +97,7 @@ internal sealed class TestKiosk : IAsyncDisposable
         using var client = new HttpClient();
         var state = UrlQuery.Parse(url.Query).Single("state");
         var page = await client.GetStringAsync($"{PlanningCenterSignIn.Callback}?code=synthetic-code&state={state}");
-        Assert.Contains("Signed in", page);
+        Assert.Contains(Strings.SignedIn, WebUtility.HtmlDecode(page));
     });
 
     public async Task SetUpAsync()

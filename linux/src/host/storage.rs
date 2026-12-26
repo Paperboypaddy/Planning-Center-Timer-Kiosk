@@ -36,15 +36,25 @@ fn missing_is_none<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
+/// Older kiosks left some files readable by others. A broken link or an
+/// inaccessible file must never be mistaken for a first start.
+pub fn private_file_exists(path: &Path) -> io::Result<bool> {
+    let Some(metadata) = missing_is_none(fs::symlink_metadata(path))? else { return Ok(false) };
+    if !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Expected a regular file at {}", path.display())));
+    }
+    if metadata.permissions().mode() & 0o777 != 0o600 {
+        fs::File::open(path)?.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(true)
+}
+
 impl Storage {
     pub fn open(dir: &Path) -> io::Result<Self> {
         fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
         let storage = Self { dir: dir.into(), update_state: "/run/service-timer-update/state.json".into() };
-        // Older releases left some of these readable by others.
-        for name in ["host.config", "host.oauth", "host.timer.json"] {
-            if let Some(path) = storage.path(name).filter(|path| path.is_file()) {
-                fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-            }
+        for name in ["host.config", "host.oauth", "host.timer.json", "host.timer.json.tmp"] {
+            private_file_exists(&storage.known(name, false)?)?;
         }
         Ok(storage)
     }
@@ -66,12 +76,18 @@ impl Storage {
             .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "unknown file"))
     }
 
-    /// None when there is no file. A damaged settings file is kept beside the
-    /// new one, so nothing is lost without a trace.
+    /// Only a missing settings file means first setup. A damaged sign-in
+    /// can still be set aside so the operator can sign in again.
     pub fn read(&self, name: &str) -> io::Result<Option<Value>> {
         let path = self.known(name, false)?;
         let Some(bytes) = missing_is_none(fs::read(&path))? else { return Ok(None) };
-        match serde_json::from_slice(&bytes) {
+        let parsed = serde_json::from_slice::<Value>(&bytes);
+        if name == "host.config" && !parsed.as_ref().is_ok_and(|value| value.is_object()) {
+            // The bridge deliberately hides native errors, so log the remedy here.
+            eprintln!("Cannot load config.json. Restore the kiosk settings from a backup.");
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid config.json"));
+        }
+        match parsed {
             Ok(value) => Ok(Some(value)),
             Err(_) => {
                 eprintln!("A saved file could not be read. Service Timer kept a copy and starts without it.");
@@ -133,11 +149,27 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_file_is_set_aside() {
+    fn damaged_settings_stay_in_place_across_restarts() {
         let dir = folder("damaged");
-        fs::write(dir.join("config.json"), "{ half").unwrap();
+        let config = dir.join("config.json");
+        for contents in ["{ half", "null", "[]", "false"] {
+            fs::write(&config, contents).unwrap();
+            for _ in 0..2 {
+                let storage = Storage::open(&dir).unwrap();
+                assert_eq!(storage.read("host.config").unwrap_err().kind(), io::ErrorKind::InvalidData);
+                assert_eq!(fs::read_to_string(&config).unwrap(), contents);
+            }
+        }
+        fs::write(&config, "{}").unwrap();
+        assert_eq!(Storage::open(&dir).unwrap().read("host.config").unwrap(), Some(json!({})));
+    }
+
+    #[test]
+    fn a_damaged_sign_in_is_set_aside() {
+        let dir = folder("damaged-oauth");
+        fs::write(dir.join("config.json.pco-credentials"), "{ half").unwrap();
         let storage = Storage::open(&dir).unwrap();
-        assert_eq!(storage.read("host.config").unwrap(), None);
-        assert_eq!(fs::read_to_string(dir.join("config.json.damaged")).unwrap(), "{ half");
+        assert_eq!(storage.read("host.oauth").unwrap(), None);
+        assert_eq!(fs::read_to_string(dir.join("config.json.pco-credentials.damaged")).unwrap(), "{ half");
     }
 }

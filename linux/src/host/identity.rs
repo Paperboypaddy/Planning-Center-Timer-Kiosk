@@ -1,6 +1,6 @@
 //! The kiosk's certificate. Phones and TVs pin it when they pair, so it is made
 //! once and never replaced.
-use super::{Result, storage::write_private};
+use super::{Result, storage::{private_file_exists, write_private}};
 use ::aws_lc_rs::digest::{SHA256, digest};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use rustls::{
@@ -55,7 +55,10 @@ impl Identity {
     pub fn load(data: &Path) -> Result<Self> {
         let dir = data.join("tls");
         let (certificate_file, key_file) = (dir.join("kiosk-cert.pem"), dir.join("kiosk-key.pem"));
-        match (certificate_file.exists(), key_file.exists()) {
+        if dir.is_symlink() {
+            return Err("The kiosk tls folder must not be a symbolic link.".into());
+        }
+        match (private_file_exists(&certificate_file)?, private_file_exists(&key_file)?) {
             (false, false) => {
                 fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
                 let host = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
@@ -129,6 +132,17 @@ mod tests {
     }
 
     #[test]
+    fn broken_links_do_not_trigger_a_new_identity() {
+        let dir = folder("linked-identity");
+        fs::create_dir(dir.join("tls")).unwrap();
+        let cert = dir.join("tls/kiosk-cert.pem");
+        std::os::unix::fs::symlink("missing", &cert).unwrap();
+        assert!(Identity::load(&dir).is_err());
+        assert!(cert.is_symlink());
+        assert!(!dir.join("tls/kiosk-key.pem").exists());
+    }
+
+    #[test]
     fn a_certificate_from_an_older_kiosk_loads() {
         let dir = folder("older-identity");
         fs::create_dir_all(dir.join("tls")).unwrap();
@@ -137,6 +151,10 @@ mod tests {
         for file in ["cert", "key"] {
             fs::copy(fixtures.join(format!("kiosk1-{file}.pem")), dir.join(format!("tls/kiosk-{file}.pem"))).unwrap();
         }
-        assert_eq!(Identity::load(&dir).unwrap().fingerprint_hex().len(), 64);
+        let key = dir.join("tls/kiosk-key.pem");
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o644)).unwrap();
+        let expected = CertificateDer::from_pem_file(fixtures.join("kiosk1-cert.pem")).unwrap();
+        assert_eq!(Identity::load(&dir).unwrap().fingerprint_hex(), hex(&sha256(&expected)));
+        assert_eq!(fs::metadata(key).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }

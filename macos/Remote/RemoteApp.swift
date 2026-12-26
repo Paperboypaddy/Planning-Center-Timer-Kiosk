@@ -24,15 +24,15 @@ import SwiftUI
     .defaultSize(width: 1040, height: 720)
     .commands {
       CommandGroup(replacing: .newItem) {}
-      CommandMenu("Timer") {
-        Button("Start or Pause") { model.session?.toggle() }.keyboardShortcut(.return)
-        Button("Next Item") { model.session?.step(1) }.keyboardShortcut(.rightArrow, modifiers: [.command, .control])
-        Button("Previous Item") { model.session?.step(-1) }.keyboardShortcut(.leftArrow, modifiers: [.command, .control])
+      CommandMenu(kioskText("Timer")) {
+        Button(kioskText("Start or Pause")) { model.session?.toggle() }.keyboardShortcut(.return)
+        Button(kioskText("Next Item")) { model.session?.step(1) }.keyboardShortcut(.rightArrow, modifiers: [.command, .control])
+        Button(kioskText("Previous Item")) { model.session?.step(-1) }.keyboardShortcut(.leftArrow, modifiers: [.command, .control])
         Divider()
         CompactButton()
       }
     }
-    Window("Compact Timer", id: "compact") { CompactTimer(model: model) }
+    Window(kioskText("Compact Timer"), id: "compact") { CompactTimer(model: model) }
       .windowResizability(.contentSize)
       .defaultSize(CompactTimer.size)
       .defaultPosition(.topTrailing)
@@ -41,19 +41,19 @@ import SwiftUI
 
 private struct CompactButton: View {
   @Environment(\.openWindow) private var openWindow
-  var body: some View { Button("Compact Timer") { openWindow(id: "compact") }.keyboardShortcut("t") }
+  var body: some View { Button(kioskText("Compact Timer")) { openWindow(id: "compact") }.keyboardShortcut("t") }
 }
 
 private struct KioskMenu: View {
   let model: RemoteModel
   var body: some View {
-    Menu(model.current?.name ?? "Kiosk", systemImage: "tv") {
+    Menu(model.current?.name ?? kioskText("Kiosk"), systemImage: "tv") {
       ForEach(model.saved.filter { $0.id != model.current?.id }) { kiosk in
         Button(kiosk.name) { model.leave(); model.open(kiosk) }
       }
       Divider()
-      Button("All Kiosks") { model.leave() }
-      Button("Sign Out") { model.signOut() }
+      Button(kioskText("All Kiosks")) { model.leave() }
+      Button(kioskText("Sign Out")) { model.signOut() }
       Divider()
       CompactButton()
     }.labelStyle(.titleAndIcon)
@@ -67,16 +67,16 @@ struct WelcomeView: View {
   var body: some View {
     VStack(spacing: 14) {
       Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96).accessibilityHidden(true)
-      Text("Control your service timer").font(.largeTitle.bold())
-      Text("Sign in with Planning Center to use every kiosk in your church. Without it, you need the username and password of each kiosk.")
+      Text(kioskText("Control your service timer")).font(.largeTitle.bold())
+      Text(kioskText("Sign in with Planning Center to use every kiosk in your church. Without it, you need the username and password of each kiosk."))
         .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420).padding(.bottom, 10)
-      Button { model.signInToApp() } label: { Text("Sign In with Planning Center").frame(width: 260) }
+      Button { model.signInToApp() } label: { Text(kioskText("Sign In with Planning Center")).frame(width: 260) }
         .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy)
       if model.busy {
-        Text("Continue in your browser.").foregroundStyle(.secondary)
-        Button("Cancel") { model.cancelBrowser() }.keyboardShortcut(.cancelAction)
+        Text(kioskText("Continue in your browser.")).foregroundStyle(.secondary)
+        Button(kioskText("Cancel")) { model.cancelBrowser() }.keyboardShortcut(.cancelAction)
       } else {
-        Button { model.continueLocalOnly() } label: { Text("Continue Local Only").frame(width: 260) }
+        Button { model.continueLocalOnly() } label: { Text(kioskText("Continue Local Only")).frame(width: 260) }
       }
     }
     .controlSize(.large).padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -94,11 +94,11 @@ struct KiosksView: View {
   var body: some View {
     Form {
       if !model.saved.isEmpty {
-        Section("Your kiosks") {
+        Section(kioskText("Your kiosks")) {
           ForEach(model.saved) { kiosk in
             LabeledContent {
-              Button("Open") { model.open(kiosk) }.buttonStyle(.borderedProminent)
-              Button("Forget", systemImage: "trash") { forgetting = kiosk }.labelStyle(.iconOnly)
+              Button(kioskText("Open")) { model.open(kiosk) }.buttonStyle(.borderedProminent)
+              Button(kioskText("Forget"), systemImage: "trash") { forgetting = kiosk }.labelStyle(.iconOnly)
             } label: {
               Text(kiosk.name)
               Text(kiosk.url.host ?? "")
@@ -108,46 +108,46 @@ struct KiosksView: View {
       }
       Section {
         ForEach(model.found) { kiosk in
-          LabeledContent(kiosk.name) { Button("Connect") { model.pair(kiosk) } }
+          LabeledContent(kiosk.name) { Button(kioskText("Connect")) { model.pair(kiosk) } }
         }
         if model.found.isEmpty {
           HStack {
             ProgressView().controlSize(.small)
-            Text("Looking for kiosks…").foregroundStyle(.secondary)
+            Text(kioskText("Looking for kiosks…")).foregroundStyle(.secondary)
           }
         }
-      } header: { Text("On this network") } footer: {
-        Text("Not listed? Check that both devices use the same network, and allow Service Timer Remote under System Settings › Privacy & Security › Local Network.")
+      } header: { Text(kioskText("On this network")) } footer: {
+        Text(kioskText("Not listed? Check that both devices use the same network, and allow Service Timer Remote under System Settings › Privacy & Security › Local Network."))
       }
       Section {
         LabeledContent {
-          Button("Enter Link…") { link = ""; pasting = true }
+          Button(kioskText("Enter Link…")) { link = ""; pasting = true }
         } label: {
-          Text("Pairing link")
-          Text("The link inside a kiosk's code. It starts with servicetimer://pair")
+          Text(kioskText("Pairing link"))
+          Text(kioskText("The link inside a kiosk's code. It starts with servicetimer://pair"))
         }
       }
-      Section("Your account") {
+      Section(kioskText("Your account")) {
         LabeledContent {
-          Button(person == nil ? "Change…" : "Sign Out") { model.changeAccount() }
+          Button(person == nil ? kioskText("Change…") : kioskText("Sign Out")) { model.changeAccount() }
         } label: {
-          Text(person?.name ?? "Local only")
-          Text(person?.organization ?? "Each kiosk asks for its own username and password.")
+          Text(person?.name ?? kioskText("Local only"))
+          Text(person?.organization ?? kioskText("Each kiosk asks for its own username and password."))
         }
       }
     }
     .formStyle(.grouped)
     .disabled(model.busy)
     .overlay { if model.busy { ProgressView().controlSize(.large) } }
-    .navigationTitle("Kiosks")
-    .alert("Pairing link", isPresented: $pasting) {
+    .navigationTitle(kioskText("Kiosks"))
+    .alert(kioskText("Pairing link"), isPresented: $pasting) {
       TextField("servicetimer://pair?…", text: $link)
-      Button("Connect") { model.pair(link: link) }
-      Button("Cancel", role: .cancel) {}
+      Button(kioskText("Connect")) { model.pair(link: link) }
+      Button(kioskText("Cancel"), role: .cancel) {}
     }
-    .confirmationDialog("Forget this kiosk?", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { kiosk in
-      Button("Forget", role: .destructive) { model.forget(kiosk) }
-    } message: { Text("You need to sign in again to control \($0.name).") }
+    .confirmationDialog(kioskText("Forget this kiosk?"), isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), presenting: forgetting) { kiosk in
+      Button(kioskText("Forget"), role: .destructive) { model.forget(kiosk) }
+    } message: { Text(kioskText("You need to sign in again to control %@.", $0.name)) }
   }
 }
 
@@ -163,42 +163,42 @@ struct StepView: View {
     VStack(alignment: .leading, spacing: 16) {
       switch step {
       case .match(let kiosk, let symbols, _):
-        Text("Do these symbols match?").font(.title2.bold())
-        Text("Compare them with the screen of \(kiosk.name). If they differ, another device may be in between.").foregroundStyle(.secondary)
+        Text(kioskText("Do these symbols match?")).font(.title2.bold())
+        Text(kioskText("Compare them with the screen of %@. If they differ, another device may be in between.", kiosk.name)).foregroundStyle(.secondary)
         Text(symbols).font(.system(size: 40)).frame(maxWidth: .infinity).padding(.vertical, 8)
         HStack {
           Spacer()
-          Button("They Differ", role: .cancel) { model.answer(step, matches: false) }.keyboardShortcut(.cancelAction)
-          Button("They Match") { model.answer(step, matches: true) }.buttonStyle(.borderedProminent)
+          Button(kioskText("They Differ"), role: .cancel) { model.answer(step, matches: false) }.keyboardShortcut(.cancelAction)
+          Button(kioskText("They Match")) { model.answer(step, matches: true) }.buttonStyle(.borderedProminent)
         }
       case .signIn(let kiosk, let planningCenter) where planningCenter && !usesKioskAccount:
-        Text("Sign in to \(kiosk.name)").font(.title2.bold())
-        Text(model.busy ? "Continue in your browser." : "Use your Planning Center account. It must belong to this kiosk's church.").foregroundStyle(.secondary)
+        Text(kioskText("Sign in to %@", kiosk.name)).font(.title2.bold())
+        Text(model.busy ? kioskText("Continue in your browser.") : kioskText("Use your Planning Center account. It must belong to this kiosk's church.")).foregroundStyle(.secondary)
         if let message = model.stepMessage { Text(message).foregroundStyle(.red) }
         HStack {
-          Button("Use a Kiosk Account") { model.cancelBrowser(); usesKioskAccount = true }
+          Button(kioskText("Use a Kiosk Account")) { model.cancelBrowser(); usesKioskAccount = true }
           Spacer()
-          Button("Cancel", role: .cancel) { model.cancelBrowser(); model.step = nil }.keyboardShortcut(.cancelAction)
-          Button("Sign In") { model.signInWithPlanningCenter(kiosk) }
+          Button(kioskText("Cancel"), role: .cancel) { model.cancelBrowser(); model.step = nil }.keyboardShortcut(.cancelAction)
+          Button(kioskText("Sign In")) { model.signInWithPlanningCenter(kiosk) }
             .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy)
         }
       case .signIn(let kiosk, _):
-        Text("Sign in to \(kiosk.name)").font(.title2.bold())
-        Text("Use a kiosk account, not your Planning Center account.").foregroundStyle(.secondary)
-        TextField("Username", text: $username).textContentType(.username)
-        SecureField("Password", text: $password).textContentType(.password)
+        Text(kioskText("Sign in to %@", kiosk.name)).font(.title2.bold())
+        Text(kioskText("Use a kiosk account, not your Planning Center account.")).foregroundStyle(.secondary)
+        TextField(kioskText("Username"), text: $username).textContentType(.username)
+        SecureField(kioskText("Password"), text: $password).textContentType(.password)
         if let message = model.stepMessage { Text(message).foregroundStyle(.red) }
         HStack {
           Spacer()
-          Button("Cancel", role: .cancel) { model.step = nil }.keyboardShortcut(.cancelAction)
-          Button("Sign In") { model.signIn(kiosk, username, password) }
+          Button(kioskText("Cancel"), role: .cancel) { model.step = nil }.keyboardShortcut(.cancelAction)
+          Button(kioskText("Sign In")) { model.signIn(kiosk, username, password) }
             .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy || username.isEmpty || password.isEmpty)
         }
       case .setUp(let kiosk, let session, let token):
         SetupView(session: session, setupToken: token) { model.step = nil }
           .errorAlert(Bindable(session).errorMessage)
           .onDisappear { session.cancelSignIn(); model.finishSetup(kiosk, session) }
-        Button("Close") { model.step = nil }.keyboardShortcut(.cancelAction)
+        Button(kioskText("Close")) { model.step = nil }.keyboardShortcut(.cancelAction)
       }
     }
     .textFieldStyle(.roundedBorder).controlSize(.large).padding(28).frame(width: 460)
@@ -214,24 +214,36 @@ struct CompactTimer: View {
   let model: RemoteModel
   var body: some View {
     Group {
-      if let session = model.session, let timer = session.timer, timer.loaded {
-        let locked = !session.canOperate || timer.held
+      if let session = model.session, !session.reachable {
+        Label(kioskText("Reconnecting to the kiosk…"), systemImage: "wifi.exclamationmark")
+      } else if let session = model.session, let timer = session.timer, timer.loaded {
+        let locked = !session.canControl || timer.held
         VStack(spacing: 12) {
           TimerFace(timer: timer, size: 52)
           HStack {
-            Button("Back", systemImage: "backward.fill") { session.step(-1) }.disabled(locked || timer.index <= 0)
-            Button(timer.running ? "Pause" : "Start", systemImage: timer.running ? "pause.fill" : "play.fill") { session.toggle() }
+            Button(kioskText("Back"), systemImage: "backward.fill") { session.step(-1) }.disabled(locked || timer.index <= 0)
+            Button(timer.running ? kioskText("Pause") : kioskText("Start"), systemImage: timer.running ? "pause.fill" : "play.fill") { session.toggle() }
               .buttonStyle(.borderedProminent).disabled(locked)
-            Button("Next", systemImage: "forward.fill") { session.step(1) }.disabled(locked || timer.index >= timer.items.count - 1)
+            Button(kioskText("Next"), systemImage: "forward.fill") { session.step(1) }.disabled(locked || timer.index >= timer.items.count - 1)
+            if session.canOperate, let cues = timer.automation, cues.enabled {
+              Button(kioskText("Turn cues off"), systemImage: "bolt.slash", role: .destructive) {
+                session.setCues(false, revision: cues.revision)
+              }.help(kioskText("Turn automatic cues off"))
+            }
           }.labelStyle(.iconOnly).controlSize(.large)
         }
       } else {
-        Text(model.session == nil ? "Open a kiosk first" : "No service loaded").foregroundStyle(.secondary)
+        Text(model.session == nil ? kioskText("Open a kiosk first") : kioskText("No service loaded")).foregroundStyle(.secondary)
       }
     }
     // Long titles and cues shrink to fit.
     .minimumScaleFactor(0.5).padding(20).frame(width: Self.size.width, height: Self.size.height)
     .background(WindowReader { $0.level = .floating; $0.collectionBehavior.insert(.canJoinAllSpaces) })
+    .task(id: model.session.map { ObjectIdentifier($0) }) {
+      guard let session = model.session else { return }
+      await session.run()
+      if session.signedOut && model.session === session { model.sessionEnded() }
+    }
   }
 }
 

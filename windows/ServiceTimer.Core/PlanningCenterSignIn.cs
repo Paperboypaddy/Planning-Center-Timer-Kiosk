@@ -50,7 +50,7 @@ public static class PlanningCenterSignIn
         // and use the code to enter that kiosk.
         if (start.Text("binding") is not { } binding || !SignInTokens.IsToken(binding) || state != SignInTokens.Challenge($"{binding}.{id}"))
         {
-            throw new KioskException(502, "This sign-in belongs to another kiosk, so it was stopped. Pair the kiosk again.");
+            throw new KioskException(502, Strings.WrongKiosk);
         }
         var code = await AskBrowserAsync(url, state, openBrowser, cancel);
         await kiosk.PostAsync("auth/planning-center/finish", new JsonObject { ["code"] = code, ["state"] = state }, cancel);
@@ -68,7 +68,7 @@ public static class PlanningCenterSignIn
         try { await listener.StartAsync(deadline.Token); }
         catch (Exception error) when (error is IOException or SocketException)
         {
-            throw new KioskException(409, "Another sign-in is open on this computer. Close it and try again.", inner: error);
+            throw new KioskException(409, Strings.AnotherSignIn, inner: error);
         }
 
         string? result;
@@ -81,9 +81,9 @@ public static class PlanningCenterSignIn
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
-            throw new KioskException(408, "Sign-in timed out. Try again.");
+            throw new KioskException(408, Strings.Timeout);
         }
-        return result ?? throw new KioskException(400, "Planning Center sign-in was not completed. Try again.");
+        return result ?? throw new KioskException(400, Strings.SignInIncomplete);
     }
 
     internal static Uri Address(string scope, string state, string nonce, string challenge) => new(
@@ -109,7 +109,7 @@ public static class PlanningCenterSignIn
             url.Host != "api.planningcenteronline.com" || url.Port != 443 || url.AbsolutePath != "/oauth/authorize" ||
             url.UserInfo != "" || url.Fragment != "")
         {
-            throw new KioskException(502, "Invalid Planning Center sign-in URL.");
+            throw new KioskException(502, Strings.InvalidUrl);
         }
         var query = UrlQuery.Parse(url.Query);
         var expected = new Dictionary<string, string>
@@ -124,7 +124,7 @@ public static class PlanningCenterSignIn
         if (query.Count != expected.Count + tokens.Length || expected.Any(item => query.Single(item.Key) != item.Value) ||
             !tokens.All(name => SignInTokens.IsToken(query.Single(name))))
         {
-            throw new KioskException(502, "Invalid Planning Center sign-in parameters.");
+            throw new KioskException(502, Strings.InvalidParameters);
         }
         return (url, query.Single("state")!);
     }
@@ -149,6 +149,10 @@ public static class PlanningCenterSignIn
             options.Listen(IPAddress.Loopback, 3001, listen => listen.Protocols = HttpProtocols.Http1);
         });
         var app = builder.Build();
+        // Kestrel callbacks may run on threads with a different UI culture.
+        var cancelled = BrowserPage(Strings.Cancelled, Strings.CloseAndRetry);
+        var success = BrowserPage(Strings.SignedIn, Strings.CloseAndReturn);
+        var invalid = BrowserPage(Strings.InvalidSignIn, Strings.StartAgain);
         app.Run(async context =>
         {
             var headers = context.Response.Headers;
@@ -158,9 +162,7 @@ public static class PlanningCenterSignIn
             var request = context.Request;
             if (request.Host.Value == "127.0.0.1:3001" && request.Path == DonePath && code.Task.IsCompleted)
             {
-                await PageAsync(context, 200, code.Task.Result == null
-                    ? ("Sign-in was cancelled", "You can close this tab and try again in Service Timer.")
-                    : ("Signed in", "You can close this tab and return to Service Timer."));
+                await PageAsync(context, 200, code.Task.Result == null ? cancelled : success);
                 finished.TrySetResult();
                 return;
             }
@@ -168,7 +170,7 @@ public static class PlanningCenterSignIn
                 ? ReadCallback(request.Method, request.Path.Value ?? "", request.QueryString.Value ?? "", state) : null;
             if (result == null || !code.TrySetResult(result == "" ? null : result))
             {
-                await PageAsync(context, 400, ("This sign-in is not valid", "Start again in Service Timer."));
+                await PageAsync(context, 400, invalid);
                 return;
             }
             // Moves the code out of the address bar and the browser history.
@@ -178,18 +180,20 @@ public static class PlanningCenterSignIn
         return app;
     }
 
-    private static Task PageAsync(HttpContext context, int status, (string Title, string Text) page)
+    private static Task PageAsync(HttpContext context, int status, string page)
     {
         context.Response.StatusCode = status;
         context.Response.ContentType = "text/html; charset=utf-8";
-        return context.Response.WriteAsync(
-            $$"""
-            <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-            <title>{{page.Title}} · Service Timer</title>
-            <style>:root{color-scheme:light dark}body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;display:grid;place-content:center;min-height:90vh;text-align:center}h1{font-size:28px;margin:0}</style>
-            <h1>{{page.Title}}</h1><p>{{page.Text}}</p></html>
-            """, Encoding.UTF8);
+        return context.Response.WriteAsync(page, Encoding.UTF8);
     }
+
+    private static string BrowserPage(string title, string text) =>
+            $$"""
+            <!doctype html><html lang="{{Strings.Language}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+            <title>{{WebUtility.HtmlEncode(title)}} · Service Timer</title>
+            <style>:root{color-scheme:light dark}body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;display:grid;place-content:center;min-height:90vh;text-align:center}h1{font-size:28px;margin:0}</style>
+            <h1>{{WebUtility.HtmlEncode(title)}}</h1><p>{{WebUtility.HtmlEncode(text)}}</p></html>
+            """;
 
     internal static void OpenBrowser(Uri url)
     {

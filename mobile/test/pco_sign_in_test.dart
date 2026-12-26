@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:servicetimer/src/api.dart';
+import 'package:servicetimer/src/pco_account.dart';
 import 'package:servicetimer/src/pco_sign_in.dart';
 
 String get state => List.filled(43, 'a').join();
@@ -38,6 +40,44 @@ Future<(int, String?)> callback(String callbackState, String code) async {
 }
 
 void main() {
+  // Keep tests that bind the fixed callback port in one suite. Flutter
+  // can run separate test files in parallel.
+  test('the app account address passes the shared sign-in check', () {
+    final account = PcoAccount(
+      post: (_, _) async => fail('Unexpected account request'),
+    );
+    return expectLater(
+      account.signIn(PcoSignIn(openSession: (_) async => 'not completed')),
+      throwsA(isA<ApiException>().having((e) => e.status, 'status', 400)),
+    );
+  });
+
+  test('Spanish loopback feedback uses UTF-8 and keeps the redirect', () async {
+    final flow = PcoSignIn(
+      language: () => 'es',
+      openSession: (_) async {
+        final client = HttpClient();
+        try {
+          final request = await client.getUrl(Uri.parse(pcoCallback));
+          final response = await request.close();
+          expect(response.statusCode, 400);
+          expect(
+            await response.transform(utf8.decoder).join(),
+            'La respuesta de inicio de sesión caducó o no es válida.',
+          );
+        } finally {
+          client.close(force: true);
+        }
+        return (await callback(state, 'sample')).$2!;
+      },
+    );
+    final result = await flow.authorize(
+      authorization.toString(),
+      scope: pcoConnectScope,
+    );
+    expect(result['code'], 'sample');
+  });
+
   test(
     'only a matching loopback callback is relayed; app URL carries no code',
     () async {

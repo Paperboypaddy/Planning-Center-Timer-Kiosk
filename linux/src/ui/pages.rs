@@ -1,4 +1,5 @@
 //! The settings pages, with the wording of macos/Controls/ControlView.swift.
+use crate::i18n::{self, tr};
 use super::{
     screen::countdown,
     session::{Outcome, Session, Timer, clock},
@@ -26,13 +27,13 @@ fn view(content: &impl IsA<gtk::Widget>, actions: &[&gtk::Button]) -> adw::Toolb
     view
 }
 
-async fn load(session: Rc<Session>, parent: gtk::Widget, id: String, name: String) -> Outcome {
-    if session.timer().is_some_and(|timer| timer.loaded())
-        && !confirm(&parent, "Replace the current timer?", "The service loads fresh from Planning Center.", &format!("Load {name}"), false).await
+async fn load(session: Rc<Session>, timer: Rc<Timer>, parent: gtk::Widget, id: String, name: String) -> Outcome {
+    if timer.loaded()
+        && !confirm(&parent, tr("Replace the current timer?"), tr("The service loads fresh from Planning Center."), &i18n::load(name), false).await
     {
         return Ok(());
     }
-    session.load(&id).await
+    session.load(&id, &timer).await
 }
 
 /// A choice that also changes by itself when the kiosk does.
@@ -84,20 +85,83 @@ fn switch(title: &str, subtitle: &str, changed: impl Fn(&adw::SwitchRow, bool) +
     (row, set)
 }
 
+// The kiosk's own settings window is an administrator. It can release
+// another device but cannot silently take over its controls.
+fn change_control(session: &Rc<Session>, parent: &impl IsA<gtk::Widget>, setting: bool) {
+    let Some(timer) = session.timer() else { return };
+    let control = timer.control();
+    let Some(body) = control.request(setting) else { return };
+    let confirm_release = control.holder.filter(|_| !control.mine).map(str::to_owned);
+    let (own, widget) = (session.clone(), parent.clone());
+    session.attempt(parent, async move {
+        let confirmed = if setting && body["action"] == "disable" {
+            confirm(&widget, tr("Allow shared control?"), tr("All operators can control the timer again."), tr("Disable"), false).await
+        } else if let Some(name) = confirm_release {
+            confirm(&widget, tr("Release another device?"), &i18n::release_control(name), tr("Release control"), true).await
+        } else {
+            true
+        };
+        if !confirmed {
+            return Ok(());
+        }
+        own.change_control(body).await
+    });
+}
+
+pub fn control_banner(session: &Rc<Session>) -> adw::Banner {
+    let banner = adw::Banner::new("");
+    banner.set_use_markup(false);
+    banner.connect_button_clicked(clone!(#[strong] session, move |banner| change_control(&session, banner, false)));
+    session.watch(&banner, |banner, session| {
+        let Some(timer) = session.timer() else { return };
+        let control = timer.control();
+        banner.set_revealed(control.enabled);
+        if control.enabled {
+            let (title, label) = control.banner();
+            banner.set_title(&title);
+            banner.set_button_label(Some(label));
+            banner.set_sensitive(control.available());
+        }
+    });
+    banner
+}
+
+fn control_setting(session: &Rc<Session>) -> adw::PreferencesGroup {
+    let group = group(tr("Timer control"));
+    let rule = row(tr("One controller at a time"), "");
+    let toggle = button("", "");
+    toggle.connect_clicked(clone!(#[strong] session, move |button| change_control(&session, button, true)));
+    rule.add_suffix(&toggle);
+    group.add(&rule);
+    session.watch(&group, move |group, session| {
+        let timer = session.timer();
+        group.set_visible(timer.as_ref().is_some_and(|timer| timer.control().available()));
+        let enabled = timer.is_some_and(|timer| timer.control().enabled);
+        toggle.set_label(if enabled { tr("Disable…") } else { tr("Enable") });
+        rule.set_subtitle(if enabled {
+            tr("On. Choose Take control on the Timer page before loading or running a service.")
+        } else {
+            tr("Off. Operators can control the timer together.")
+        });
+    });
+    group
+}
+
 // Timer
 
 pub fn timer(session: &Rc<Session>) -> gtk::Widget {
-    let empty = adw::StatusPage::builder().icon_name("alarm-symbolic").title("No service loaded").build();
+    let empty = adw::StatusPage::builder().icon_name("alarm-symbolic").title(tr("No service loaded")).build();
     let choices = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).halign(gtk::Align::Center).build();
     empty.set_child(Some(&choices));
     let shown = RefCell::new(None);
     session.watch(&empty, move |empty, session| {
+        choices.set_sensitive(session.can_load());
         let services = session.services();
         let names: Vec<_> = services.iter().rev().take(5).map(|service| (service.id.clone(), service.name.clone())).collect();
         if shown.borrow().as_ref() == Some(&names) {
             return;
         }
-        empty.set_description(Some(if names.is_empty() { "Add a service from Planning Center first." } else { "Choose a saved service to show it on every screen." }));
+        empty.set_description(Some(if names.is_empty() { tr("Add a service from Planning Center first.") } else { tr("Choose a saved service to show it on every screen.") }));
         while let Some(child) = choices.first_child() {
             choices.remove(&child);
         }
@@ -105,8 +169,8 @@ pub fn timer(session: &Rc<Session>) -> gtk::Widget {
             let choose = button(name, "pill");
             let id = id.clone();
             choose.connect_clicked(clone!(#[strong] session, move |button| {
-                let (own, id) = (session.clone(), id.clone());
-                session.attempt(button, async move { own.load(&id).await });
+                let id = id.clone();
+                session.with_timer(button, |own, timer| async move { own.load(&id, &timer).await });
             }));
             choices.append(&choose);
         }
@@ -123,7 +187,9 @@ pub fn timer(session: &Rc<Session>) -> gtk::Widget {
     session.watch(&stack, |stack, session| {
         stack.set_visible_child_name(if session.timer().is_some_and(|timer| timer.loaded()) { "loaded" } else { "empty" });
     });
-    view(&stack, &[]).upcast()
+    let timer = view(&stack, &[]);
+    timer.add_top_bar(&control_banner(session));
+    timer.upcast()
 }
 
 fn controls(session: &Rc<Session>) -> gtk::Widget {
@@ -165,9 +231,9 @@ fn controls(session: &Rc<Session>) -> gtk::Widget {
 
     let transport = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
     let content = |icon: &str, label: &str| adw::ButtonContent::builder().icon_name(icon).label(label).build();
-    let back = gtk::Button::builder().child(&content("media-skip-backward-symbolic", "Back")).css_classes(["pill"]).build();
-    let play = gtk::Button::builder().child(&content("media-playback-start-symbolic", "Start")).css_classes(["pill", "suggested-action"]).build();
-    let next = gtk::Button::builder().child(&content("media-skip-forward-symbolic", "Next")).css_classes(["pill"]).build();
+    let back = gtk::Button::builder().child(&content("media-skip-backward-symbolic", tr("Back"))).css_classes(["pill"]).build();
+    let play = gtk::Button::builder().child(&content("media-playback-start-symbolic", tr("Start"))).css_classes(["pill", "suggested-action"]).build();
+    let next = gtk::Button::builder().child(&content("media-skip-forward-symbolic", tr("Next"))).css_classes(["pill"]).build();
     for button in [&back, &play, &next] {
         transport.append(button);
     }
@@ -183,82 +249,92 @@ fn controls(session: &Rc<Session>) -> gtk::Widget {
     }));
 
     let safety = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).build();
-    let hold = button("Emergency Hold", "destructive-action");
-    let undo = button("Undo", "");
+    let hold = button(tr("Emergency Hold"), "destructive-action");
+    let undo = button(tr("Undo"), "");
     safety.append(&hold);
     safety.append(&undo);
     hold.connect_clicked(clone!(#[strong] session, move |button| {
-        if !session.timer().is_some_and(|timer| timer.held()) {
-            return session.command(button, "hold", json!({}));
-        }
-        let (session, button) = (session.clone(), button.clone());
-        spawn(async move {
-            if confirm(&button, "Release the emergency hold?", "The timer stays paused.", "Release Hold", false).await {
-                session.command(&button, "releaseHold", json!({}));
+        let parent = button.clone();
+        session.with_timer(button, |own, timer| async move {
+            if timer.held() && !confirm(&parent, tr("Release the emergency hold?"), tr("The timer stays paused."), tr("Release Hold"), false).await {
+                return Ok(());
             }
+            own.send_command(&timer, if timer.held() { "releaseHold" } else { "hold" }, json!({})).await
         });
     }));
     undo.connect_clicked(clone!(#[strong] session, move |button| session.command(button, "undo", json!({}))));
 
     let settings = group("");
-    let adjust = row("Adjust this item", "");
+    settings.add(&super::cues::control(session));
+    let adjust = row(tr("Adjust this item"), "");
     let command = |label: &str, action: &'static str, arguments: Value| {
         let button = button(label, "");
         button.connect_clicked(clone!(#[strong] session, move |button| session.command(button, action, arguments.clone())));
         button
     };
-    let reset = command("Reset", "reset", json!({}));
-    adjust.add_suffix(&command("−1 min", "adjust", json!({ "seconds": -60 })));
-    adjust.add_suffix(&command("+1 min", "adjust", json!({ "seconds": 60 })));
+    let reset = command(tr("Reset"), "reset", json!({}));
+    adjust.add_suffix(&command(tr("−1 min"), "adjust", json!({ "seconds": -60 })));
+    adjust.add_suffix(&command(tr("+1 min"), "adjust", json!({ "seconds": 60 })));
     adjust.add_suffix(&reset);
     settings.add(&adjust);
 
-    let message = adw::EntryRow::builder().title("Stage cue: a message for the screens").build();
-    let send = button("Send", "");
-    let clear = command("Clear", "clearCue", json!({}));
+    let message = adw::EntryRow::builder().title(tr("Stage cue: a message for the screens")).build();
+    let send = button(tr("Send"), "");
+    let clear = command(tr("Clear"), "clearCue", json!({}));
     send.set_sensitive(false);
     message.add_suffix(&send);
     message.add_suffix(&clear);
     message.connect_changed(clone!(#[weak] send, move |message| send.set_sensitive(!message.text().trim().is_empty())));
     message.connect_entry_activated(clone!(#[weak] send, move |_| send.emit_clicked()));
     send.connect_clicked(clone!(#[strong] session, #[weak] message, move |button| {
-        session.command(button, "cue", json!({ "text": message.text().as_str() }));
-        message.set_text("");
+        let text = message.text();
+        session.with_timer(button, |own, timer| async move {
+            own.send_command(&timer, "cue", json!({ "text": text.as_str() })).await?;
+            if message.text() == text {
+                message.set_text("");
+            }
+            Ok(())
+        });
     }));
     settings.add(&message);
 
-    let mode = Choice::new("Countdown", clone!(#[strong] session, move |row, value| match value.split_once('|') {
+    let mode = Choice::new(tr("Countdown"), clone!(#[strong] session, move |row, value| match value.split_once('|') {
         Some(("end", time)) => session.command(row, "timingMode", json!({ "mode": "schedule", "timeId": time })),
         Some((_, time)) => session.command(row, "schedule", json!({ "timeId": time })),
         None => session.command(row, "timingMode", json!({ "mode": "duration" })),
     }));
     settings.add(&mode.row);
-    let warning = Choice::new("Warning color", clone!(#[strong] session, move |row, value| {
+    let warning = Choice::new(tr("Warning color"), clone!(#[strong] session, move |row, value| {
         let show_next = session.timer().is_none_or(|timer| timer.is("showNext"));
         session.command(row, "settings", json!({ "seconds": value.parse::<i64>().unwrap_or(60), "showNext": show_next }));
     }));
     settings.add(&warning.row);
-    let (show_next, set_show_next) = switch("Show the next item", "", clone!(#[strong] session, move |row, on| {
+    let (show_next, set_show_next) = switch(tr("Show the next item"), "", clone!(#[strong] session, move |row, on| {
         let seconds = session.timer().map_or(60, |timer| timer.warning());
         session.command(row, "settings", json!({ "seconds": seconds, "showNext": on }));
     }));
     settings.add(&show_next);
-    let (finish, last) = (row("Finishes about", ""), row("Last change", ""));
+    let (finish, last) = (row(tr("Finishes about"), ""), row(tr("Last change"), ""));
     settings.add(&finish);
     settings.add(&last);
 
-    session.watch(&settings, clone!(#[weak] play, #[weak] back, #[weak] next, #[weak] hold, #[weak] undo, move |_, session| {
+    session.watch(&settings, clone!(#[weak] play, #[weak] back, #[weak] next, #[weak] hold, #[weak] undo, #[weak] message, #[weak] show_next, move |_, session| {
         let Some(timer) = session.timer().filter(|timer| timer.loaded()) else { return };
-        let locked = timer.held();
+        let allowed = timer.control().can_operate();
+        let locked = timer.held() || !allowed;
         back.set_sensitive(!locked && timer.index() > 0);
         next.set_sensitive(!locked && timer.index() < timer.count() - 1);
         play.set_sensitive(!locked);
         if let Some(content) = play.child().and_downcast::<adw::ButtonContent>() {
-            content.set_label(if timer.running() { "Pause" } else { "Start" });
+            content.set_label(if timer.running() { tr("Pause") } else { tr("Start") });
             content.set_icon_name(if timer.running() { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
         }
-        hold.set_label(if locked { "Release Hold…" } else { "Emergency Hold" });
-        undo.set_sensitive(timer.is("canUndo"));
+        hold.set_label(if timer.held() { tr("Release Hold…") } else { tr("Emergency Hold") });
+        hold.set_sensitive(!timer.held() || allowed);
+        undo.set_sensitive(allowed && timer.is("canUndo"));
+        message.set_sensitive(allowed);
+        show_next.set_sensitive(allowed);
+        warning.row.set_sensitive(allowed);
         adjust.set_sensitive(!locked && !timer.anchored());
         reset.set_sensitive(timer.index() >= 0);
         clear.set_sensitive(timer.cue().is_some());
@@ -282,12 +358,12 @@ fn controls(session: &Rc<Session>) -> gtk::Widget {
 }
 
 fn countdown_modes(timer: &Timer) -> (Vec<(String, String)>, String) {
-    let mut modes = vec![("full".to_owned(), "Full item length".to_owned())];
+    let mut modes = vec![("full".to_owned(), tr("Full item length").to_owned())];
     if timer.is("canSchedule") {
         for (id, start) in timer.times() {
             let when = clock(start, true);
-            modes.push((format!("end|{id}"), format!("End items on time · {when}")));
-            modes.push((format!("follow|{id}"), format!("Follow the clock · {when}")));
+            modes.push((format!("end|{id}"), i18n::end_on_time(&when)));
+            modes.push((format!("follow|{id}"), i18n::follow_clock(when)));
         }
     }
     let current = match timer.text("schedule") {
@@ -303,9 +379,10 @@ fn warnings(current: i64) -> Vec<(String, String)> {
     seconds.sort_unstable();
     seconds.dedup();
     seconds.into_iter().map(|seconds| (seconds.to_string(), match seconds {
-        0 => "Off".into(),
-        1..60 => format!("{seconds} seconds left"),
-        _ => format!("{} left", countdown(seconds as f64 * 1000.0)),
+        0 => tr("Off").into(),
+        1 => tr("1 second left").into(),
+        2..60 => i18n::seconds_left(seconds),
+        _ => i18n::time_left(countdown(seconds as f64 * 1000.0)),
     })).collect()
 }
 
@@ -337,7 +414,7 @@ fn order(session: &Rc<Session>) -> gtk::Widget {
                 list.append(&line);
             }
         }
-        list.set_sensitive(!timer.held());
+        list.set_sensitive(!timer.held() && timer.control().can_operate());
         let current = list.row_at_index(timer.index() as i32);
         if list.selected_row() != current {
             list.select_row(current.as_ref());
@@ -352,17 +429,18 @@ fn order(session: &Rc<Session>) -> gtk::Widget {
 
 pub fn services(session: &Rc<Session>) -> gtk::Widget {
     let list = group("");
-    let empty = adw::StatusPage::builder().icon_name("x-office-calendar-symbolic").title("No services yet").description("Add an upcoming plan from Planning Center.").build();
+    let empty = adw::StatusPage::builder().icon_name("x-office-calendar-symbolic").title(tr("No services yet")).description(tr("Add an upcoming plan from Planning Center.")).build();
     let stack = gtk::Stack::new();
     stack.add_named(&page(&[&list]), Some("list"));
     stack.add_named(&empty, Some("empty"));
 
-    let add = button("Add from Planning Center", "suggested-action");
+    let add = button(tr("Add from Planning Center"), "suggested-action");
     add.connect_clicked(clone!(#[strong] session, move |button| plan_dialog(&session, button)));
-    let clear = button("Clear Screens", "");
+    let clear = button(tr("Clear Screens"), "");
     clear.connect_clicked(clone!(#[strong] session, move |button| {
-        let own = session.clone();
-        session.attempt(button, async move { own.change("deselect", json!({})).await.map(drop) });
+        session.with_timer(button, |own, timer| async move {
+            own.change("deselect", json!({ "revision": timer.text("revision") })).await.map(drop)
+        });
     }));
 
     let rows = Rows::new(&list);
@@ -370,25 +448,26 @@ pub fn services(session: &Rc<Session>) -> gtk::Widget {
         let services = session.services();
         let timer = session.timer();
         let active = timer.as_ref().filter(|timer| timer.loaded()).map(|timer| timer.text("id").to_owned());
-        let held = timer.as_ref().is_some_and(|timer| timer.held());
-        add.set_sensitive(session.connected());
-        clear.set_sensitive(active.is_some() && !held);
+        let allowed = session.can_load();
+        add.set_sensitive(session.connected() && allowed);
+        clear.set_sensitive(active.is_some() && allowed);
         stack.set_visible_child_name(if services.is_empty() { "empty" } else { "list" });
-        let key = services.iter().map(|service| format!("{}\n{}\n", service.id, service.name)).collect::<String>() + &format!("{active:?} {held}");
+        let key = services.iter().map(|service| format!("{}\n{}\n", service.id, service.name)).collect::<String>() + &format!("{active:?} {allowed}");
         rows.show(key, || services.iter().map(|service| {
-            let row = row(&service.name, if active.as_deref() == Some(&service.id) { "On the screens now" } else { "" });
-            let open = button("Load", "");
-            open.set_sensitive(!held);
-            let remove = icon_button("user-trash-symbolic", "Remove", "flat");
+            let row = row(&service.name, if active.as_deref() == Some(&service.id) { tr("On the screens now") } else { "" });
+            let open = button(tr("Load"), "");
+            open.set_sensitive(allowed);
+            let remove = icon_button("user-trash-symbolic", tr("Remove"), "flat");
+            remove.set_sensitive(allowed || active.as_deref() != Some(&service.id));
             let own = service.clone();
             open.connect_clicked(clone!(#[strong] session, #[strong] own, move |button| {
-                session.attempt(button, load(session.clone(), button.clone().upcast(), own.id.clone(), own.name.clone()));
+                session.with_timer(button, |session, timer| load(session, timer, button.clone().upcast(), own.id.clone(), own.name.clone()));
             }));
             remove.connect_clicked(clone!(#[strong] session, move |button| {
-                let (own, id, body, parent) = (session.clone(), own.id.clone(), format!("{} stays in Planning Center.", own.name), button.clone());
-                session.attempt(button, async move {
-                    if confirm(&parent, "Remove this service?", &body, "Remove", true).await {
-                        own.change("services/remove", json!({ "id": id })).await?;
+                let (id, body, parent) = (own.id.clone(), i18n::remove_service(&own.name), button.clone());
+                session.with_timer(button, |own, timer| async move {
+                    if confirm(&parent, tr("Remove this service?"), &body, tr("Remove"), true).await {
+                        own.change("services/remove", json!({ "id": id, "revision": timer.text("revision") })).await?;
                     }
                     Ok(())
                 });
@@ -398,13 +477,15 @@ pub fn services(session: &Rc<Session>) -> gtk::Widget {
             row.upcast()
         }).collect());
     }));
-    view(&stack, &[&add, &clear]).upcast()
+    let services = view(&stack, &[&add, &clear]);
+    services.add_top_bar(&control_banner(session));
+    services.upcast()
 }
 
 // Planning Center
 
 fn show_code(session: &Rc<Session>) -> gtk::Button {
-    let show = button("Show Code on Screens", "");
+    let show = button(tr("Show Code on Screens"), "");
     show.connect_clicked(clone!(#[strong] session, move |button| {
         let own = session.clone();
         session.attempt(button, async move { own.post("pairing/showqr", json!({})).await.map(drop) });
@@ -414,13 +495,13 @@ fn show_code(session: &Rc<Session>) -> gtk::Button {
 
 pub fn planning_center(session: &Rc<Session>) -> gtk::Widget {
     let connected = group("");
-    let organization = row("Planning Center", "Connected. The kiosk renews this sign-in by itself.");
-    let disconnect = button("Disconnect…", "");
+    let organization = row("Planning Center", tr("Connected. The kiosk renews this sign-in by itself."));
+    let disconnect = button(tr("Disconnect…"), "");
     disconnect.connect_clicked(clone!(#[strong] session, move |button| {
         let (own, parent) = (session.clone(), button.clone());
         session.attempt(button, async move {
-            let body = "Saved services stay, but no new plans load until someone signs in again.";
-            if confirm(&parent, "Disconnect Planning Center?", body, "Disconnect", true).await {
+            let body = tr("Saved services stay, but no new plans load until someone signs in again.");
+            if confirm(&parent, tr("Disconnect Planning Center?"), body, tr("Disconnect"), true).await {
                 own.change("pco/oauth/disconnect", json!({})).await?;
             }
             Ok(())
@@ -430,9 +511,9 @@ pub fn planning_center(session: &Rc<Session>) -> gtk::Widget {
     connected.add(&organization);
 
     let choices = group("");
-    let here = row("On this computer", "Opens Planning Center in your browser. The kiosk never sees your password.");
+    let here = row(tr("On this computer"), tr("Opens Planning Center in your browser. The kiosk never sees your password."));
     here.add_suffix(&planning_center_button(session));
-    let phone = row("On your phone", "Open Service Timer on your phone and scan the code on the kiosk screen.");
+    let phone = row(tr("On your phone"), tr("Open Service Timer on your phone and scan the code on the kiosk screen."));
     phone.add_suffix(&show_code(session));
     choices.add(&here);
     choices.add(&phone);
@@ -450,19 +531,19 @@ pub fn planning_center(session: &Rc<Session>) -> gtk::Widget {
 // Phones and displays
 
 pub fn displays(session: &Rc<Session>) -> gtk::Widget {
-    let phones = group("Phones");
-    let pair = row("Pair a phone", "Scan the code in the Service Timer app. It shows for one minute.");
+    let phones = group(tr("Phones"));
+    let pair = row(tr("Pair a phone"), tr("Scan the code in the Service Timer app. It shows for one minute."));
     pair.add_suffix(&show_code(session));
     phones.add(&pair);
 
-    let list = group("TV displays");
-    let add_row = row("Follow this kiosk from another TV", "");
-    let add = button("Add…", "");
+    let list = group(tr("TV displays"));
+    let add_row = row(tr("Follow this kiosk from another TV"), "");
+    let add = button(tr("Add…"), "");
     add_row.add_suffix(&add);
     let codes = group("");
-    codes.set_description(Some("On the TV open Settings, choose Connect external kiosk and enter:"));
+    codes.set_description(Some(tr("On the TV open Settings, choose Connect external kiosk and enter:")));
     codes.set_visible(false);
-    let values = ["Address", "Fingerprint", "Setup code"].map(|title| {
+    let values = [tr("Address"), tr("Fingerprint"), tr("Setup code")].map(|title| {
         let row = adw::ActionRow::builder().title(title).subtitle_selectable(true).css_classes(["property", "monospace"]).build();
         codes.add(&row);
         row
@@ -478,8 +559,8 @@ pub fn displays(session: &Rc<Session>) -> gtk::Widget {
             let displays = answer["displays"].as_array().cloned().unwrap_or_default();
             list.set_visible(!displays.is_empty());
             rows.show(answer["displays"].to_string(), || displays.iter().map(|display| {
-                let row = row(display["name"].as_str().unwrap_or_default(), if display["connected"] == true { "Online" } else { "Offline" });
-                let remove = button("Remove", "");
+                let row = row(display["name"].as_str().unwrap_or_default(), if display["connected"] == true { tr("Online") } else { tr("Offline") });
+                let remove = button(tr("Remove"), "");
                 let id = display["id"].clone();
                 remove.connect_clicked(clone!(#[strong] session, move |button| {
                     let (own, id) = (session.clone(), id.clone());
@@ -493,14 +574,14 @@ pub fn displays(session: &Rc<Session>) -> gtk::Widget {
     add.connect_clicked(clone!(#[strong] session, #[weak] codes, move |button| {
         let (own, parent, values) = (session.clone(), button.clone(), values.clone());
         session.attempt(button, async move {
-            let name = adw::EntryRow::builder().title("Name, for example Main auditorium").activates_default(true).build();
+            let name = adw::EntryRow::builder().title(tr("Name, for example Main auditorium")).activates_default(true).build();
             let fields = group("");
             fields.add(&name);
-            if !ask(&parent, "Add a TV display", "", "Create Code", &fields).await {
+            if !ask(&parent, tr("Add a TV display"), "", tr("Create Code"), &fields).await {
                 return Ok(());
             }
             let made = own.post("displays/enroll", json!({ "name": name.text().trim() })).await?;
-            for (row, value) in values.iter().zip([made["address"].as_str().unwrap_or("Connect the kiosk to the network"), made["fingerprint"].as_str().unwrap_or_default(), made["code"].as_str().unwrap_or_default()]) {
+            for (row, value) in values.iter().zip([made["address"].as_str().unwrap_or(tr("Connect the kiosk to the network")), made["fingerprint"].as_str().unwrap_or_default(), made["code"].as_str().unwrap_or_default()]) {
                 row.set_subtitle(value);
             }
             codes.set_visible(true);
@@ -525,8 +606,18 @@ pub fn displays(session: &Rc<Session>) -> gtk::Widget {
 
 // Accounts
 
-const ROLES: [(&str, &str); 3] = [("admin", "Administrator"), ("operator", "Operator"), ("viewer", "Viewer")];
-const ACCESS: [(&str, &str); 4] = [ROLES[0], ROLES[1], ROLES[2], ("none", "No access")];
+const ROLES: [&str; 3] = ["admin", "operator", "viewer"];
+const ACCESS: [&str; 4] = [ROLES[0], ROLES[1], ROLES[2], "none"];
+
+fn role_name(role: &str) -> &str {
+    match role {
+        "admin" => tr("Administrator"),
+        "operator" => tr("Operator"),
+        "viewer" => tr("Viewer"),
+        "none" => tr("No access"),
+        _ => role,
+    }
+}
 
 struct Accounts {
     session: Rc<Session>,
@@ -547,12 +638,12 @@ impl Accounts {
         group.set_visible(answer["people"].is_array());
         let people = answer["people"].as_array().cloned().unwrap_or_default();
         self.people_rows.show(json!([answer["newPeople"], people]).to_string(), || {
-            let new = self.choice("New people", &ACCESS[1..], answer["newPeople"].as_str().unwrap_or_default(), None);
+            let new = self.choice(tr("New people"), &ACCESS[1..], answer["newPeople"].as_str().unwrap_or_default(), None);
             let known = people.iter().map(|person| {
                 let text = |key: &str| person[key].as_str().unwrap_or_default();
                 let row = self.choice(text("name"), &ACCESS, text("role"), Some(text("id").to_owned()));
                 if person["self"] == true {
-                    row.set_subtitle("You");
+                    row.set_subtitle(tr("You"));
                     row.set_sensitive(false);
                 }
                 row.upcast()
@@ -561,12 +652,12 @@ impl Accounts {
         });
     }
     /// What one person, or somebody new, may do. A new choice applies at once.
-    fn choice(self: &Rc<Self>, title: &str, roles: &'static [(&'static str, &'static str)], current: &str, person: Option<String>) -> adw::ComboRow {
-        let names: Vec<_> = roles.iter().map(|(_, name)| *name).collect();
+    fn choice(self: &Rc<Self>, title: &str, roles: &'static [&'static str], current: &str, person: Option<String>) -> adw::ComboRow {
+        let names: Vec<_> = roles.iter().map(|id| role_name(id)).collect();
         let row = adw::ComboRow::builder().use_markup(false).title(title).model(&gtk::StringList::new(&names)).build();
-        row.set_selected(roles.iter().position(|(id, _)| *id == current).unwrap_or(0) as u32);
+        row.set_selected(roles.iter().position(|id| *id == current).unwrap_or(0) as u32);
         row.connect_selected_notify(clone!(#[strong(rename_to = own)] self, move |row| {
-            let Some((role, _)) = roles.get(row.selected() as usize) else { return };
+            let Some(role) = roles.get(row.selected() as usize) else { return };
             let (accounts, person) = (own.clone(), person.clone());
             own.session.attempt(row, async move {
                 let answer = match person {
@@ -587,25 +678,26 @@ impl Accounts {
     fn row(self: &Rc<Self>, account: &Value) -> adw::ActionRow {
         let (username, role) = (account["username"].as_str().unwrap_or_default().to_owned(), account["role"].as_str().unwrap_or_default().to_owned());
         let primary = account["primary"] == true;
-        let name = ROLES.iter().find(|(id, _)| *id == role).map_or(role.as_str(), |(_, name)| name);
-        let row = row(&username, &format!("{name}{}", if primary { " · primary" } else { "" }));
+        let name = role_name(&role);
+        let subtitle = if primary { i18n::primary(name) } else { name.to_owned() };
+        let row = row(&username, &subtitle);
         if primary {
-            let change = button("Change Password…", "");
+            let change = button(tr("Change Password…"), "");
             change.connect_clicked(clone!(#[strong(rename_to = own)] self, move |button| {
                 own.session.attempt(button, own.clone().change_password(button.clone()));
             }));
             row.add_suffix(&change);
             return row;
         }
-        let edit = button("Edit…", "");
-        let remove = button("Remove", "");
+        let edit = button(tr("Edit…"), "");
+        let remove = button(tr("Remove"), "");
         edit.connect_clicked(clone!(#[strong(rename_to = own)] self, #[strong] username, move |button| {
             own.session.attempt(button, own.clone().edit(button.clone(), Some((username.clone(), role.clone()))));
         }));
         remove.connect_clicked(clone!(#[strong(rename_to = own)] self, move |button| {
             let (accounts, username, parent) = (own.clone(), username.clone(), button.clone());
             own.session.attempt(button, async move {
-                if confirm(&parent, "Remove this account?", &format!("{username} is signed out everywhere."), "Remove", true).await {
+                if confirm(&parent, tr("Remove this account?"), &i18n::remove_account(&username), tr("Remove"), true).await {
                     accounts.session.post("operators/remove", json!({ "username": username })).await?;
                     accounts.refresh().await;
                 }
@@ -618,23 +710,23 @@ impl Accounts {
     }
     async fn edit(self: Rc<Self>, parent: gtk::Button, account: Option<(String, String)>) -> Outcome {
         let fields = group("");
-        let username = adw::EntryRow::builder().title("Username").build();
-        let role = adw::ComboRow::builder().title("Role").model(&gtk::StringList::new(&ROLES.map(|(_, name)| name))).build();
+        let username = adw::EntryRow::builder().title(tr("Username")).build();
+        let role = adw::ComboRow::builder().title(tr("Role")).model(&gtk::StringList::new(&ROLES.map(role_name))).build();
         let password = adw::PasswordEntryRow::builder().activates_default(true)
-            .title(if account.is_some() { "New password (leave empty to keep)" } else { "Password (at least 8 characters)" }).build();
+            .title(if account.is_some() { tr("New password (leave empty to keep)") } else { tr("Password (at least 8 characters)") }).build();
         if account.is_none() {
             fields.add(&username);
         }
         fields.add(&role);
         fields.add(&password);
         let current = account.as_ref().map_or("operator", |(_, role)| role);
-        role.set_selected(ROLES.iter().position(|(id, _)| *id == current).unwrap_or(1) as u32);
-        let heading = account.as_ref().map_or("Add an account", |(name, _)| name);
-        if !ask(&parent, heading, "", "Save", &fields).await {
+        role.set_selected(ROLES.iter().position(|id| *id == current).unwrap_or(1) as u32);
+        let heading = account.as_ref().map_or(tr("Add an account"), |(name, _)| name);
+        if !ask(&parent, heading, "", tr("Save"), &fields).await {
             return Ok(());
         }
         let name = account.as_ref().map_or_else(|| username.text().trim().to_owned(), |(name, _)| name.clone());
-        let mut body = json!({ "username": name, "role": ROLES[role.selected().min(2) as usize].0 });
+        let mut body = json!({ "username": name, "role": ROLES[role.selected().min(2) as usize] });
         if account.is_none() || !password.text().is_empty() {
             body["password"] = password.text().as_str().into();
         }
@@ -644,17 +736,17 @@ impl Accounts {
     }
     async fn change_password(self: Rc<Self>, parent: gtk::Button) -> Outcome {
         let fields = group("");
-        let entries = ["Current password", "New password (at least 8 characters)", "Confirm new password"].map(|title| {
+        let entries = [tr("Current password"), tr("New password (at least 8 characters)"), tr("Confirm new password")].map(|title| {
             let entry = adw::PasswordEntryRow::builder().title(title).activates_default(true).build();
             fields.add(&entry);
             entry
         });
-        if !ask(&parent, "Change the administrator password", "Phones that use this account sign in again.", "Change", &fields).await {
+        if !ask(&parent, tr("Change the administrator password"), tr("Phones that use this account sign in again."), tr("Change"), &fields).await {
             return Ok(());
         }
         let [current, new, again] = entries.map(|entry| entry.text());
         if new != again {
-            return Err("The passwords do not match.".into());
+            return Err(tr("The passwords do not match.").into());
         }
         self.session.post("operators/password", json!({ "currentPassword": current.as_str(), "newPassword": new.as_str() })).await.map(drop)
     }
@@ -662,16 +754,16 @@ impl Accounts {
 
 pub fn accounts(session: &Rc<Session>) -> gtk::Widget {
     let list = group("");
-    list.set_description(Some("Administrators change settings, operators run the timer, and viewers only watch."));
-    let people = group("Planning Center people");
-    people.set_description(Some("Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once."));
+    list.set_description(Some(tr("Administrators change settings, operators run the timer, and viewers only watch.")));
+    let people = group(tr("Planning Center people"));
+    people.set_description(Some(tr("Anyone in the kiosk's church can sign in with Planning Center. They appear here after the first time. A change applies at once.")));
     people.set_visible(false);
     let accounts = Rc::new(Accounts { session: session.clone(), rows: Rows::new(&list), people_rows: Rows::new(&people), people: people.downgrade() });
-    let add = button("Add an Account…", "");
+    let add = button(tr("Add an Account…"), "");
     add.connect_clicked(clone!(#[strong] accounts, move |button| {
         accounts.session.attempt(button, accounts.clone().edit(button.clone(), None));
     }));
-    let page = page(&[&list, &people]);
+    let page = page(&[&control_setting(session), &list, &people]);
     page.connect_map(move |_| spawn(accounts.clone().refresh()));
     view(&page, &[&add]).upcast()
 }
@@ -703,9 +795,9 @@ pub fn device(session: &Rc<Session>, extra: &[adw::PreferencesGroup]) -> gtk::Wi
 }
 
 fn television(session: &Rc<Session>) -> adw::PreferencesGroup {
-    let group = group("TV over HDMI");
-    let power = row("Power", "");
-    for (label, path) in [("Turn On", "tv/on"), ("Turn Off", "tv/off")] {
+    let group = group(tr("TV over HDMI"));
+    let power = row(tr("Power"), "");
+    for (label, path) in [(tr("Turn On"), "tv/on"), (tr("Turn Off"), "tv/off")] {
         let change = button(label, "");
         change.connect_clicked(clone!(#[strong] session, move |button| {
             let own = session.clone();
@@ -714,11 +806,11 @@ fn television(session: &Rc<Session>) -> adw::PreferencesGroup {
         power.add_suffix(&change);
     }
     group.add(&power);
-    let (auto, set_auto) = switch("Turn the TV on before a service", "Follows the next service or rehearsal time in Planning Center.",
+    let (auto, set_auto) = switch(tr("Turn the TV on before a service"), tr("Follows the next service or rehearsal time in Planning Center."),
         clone!(#[strong] session, move |row, on| save(&session, row, json!({ "tvAutoOn": on }))));
     group.add(&auto);
     let lead = adw::SpinRow::with_range(0.0, 600.0, 5.0);
-    lead.set_title("Minutes before");
+    lead.set_title(tr("Minutes before"));
     let (updating, changes) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0u32)));
     lead.connect_value_notify(clone!(#[strong] session, #[strong] updating, move |row| {
         if updating.get() {
@@ -756,9 +848,9 @@ fn television(session: &Rc<Session>) -> adw::PreferencesGroup {
             }
             let status = own.get("tv/status").await.unwrap_or_default();
             power.set_subtitle(match status["power"].as_str() {
-                Some("on") => "The TV is on",
-                Some("standby") => "The TV is off",
-                _ => "The TV does not say whether it is on",
+                Some("on") => tr("The TV is on"),
+                Some("standby") => tr("The TV is off"),
+                _ => tr("The TV does not say whether it is on"),
             });
         });
     });
@@ -766,9 +858,9 @@ fn television(session: &Rc<Session>) -> adw::PreferencesGroup {
 }
 
 fn restarts(session: &Rc<Session>) -> adw::PreferencesGroup {
-    let group = group("Restart schedule");
-    group.set_description(Some("A time such as 04:00 restarts every day. A cron expression with five fields works too. Leave it empty for no restarts."));
-    let entry = adw::EntryRow::builder().title("Restart at").show_apply_button(true).build();
+    let group = group(tr("Restart schedule"));
+    group.set_description(Some(tr("A time such as 04:00 restarts every day. A cron expression with five fields works too. Leave it empty for no restarts.")));
+    let entry = adw::EntryRow::builder().title(tr("Restart at")).show_apply_button(true).build();
     entry.connect_apply(clone!(#[strong] session, move |entry| {
         let text = entry.text();
         let text = text.trim();
@@ -793,8 +885,8 @@ fn restarts(session: &Rc<Session>) -> adw::PreferencesGroup {
 
 fn wifi(session: &Rc<Session>) -> adw::PreferencesGroup {
     let list = group("Wi-Fi");
-    let current = row("Not connected", "");
-    let look = button("Look for Networks", "");
+    let current = row(tr("Not connected"), "");
+    let look = button(tr("Look for Networks"), "");
     current.add_suffix(&look);
     list.add(&current);
     let rows = Rc::new(Rows::new(&list));
@@ -803,7 +895,7 @@ fn wifi(session: &Rc<Session>) -> adw::PreferencesGroup {
         let (own, current) = (session.clone(), current.clone());
         async move {
             let answer = own.get("wifi/status").await.unwrap_or_default();
-            current.set_title(answer["connectedSsid"].as_str().unwrap_or("Not connected"));
+            current.set_title(answer["connectedSsid"].as_str().unwrap_or(tr("Not connected")));
         }
     });
     list.connect_map(clone!(#[strong] status, #[strong] session, move |_| {
@@ -815,28 +907,30 @@ fn wifi(session: &Rc<Session>) -> adw::PreferencesGroup {
         let (own, rows, button, status) = (session.clone(), rows.clone(), button.clone(), status.clone());
         session.attempt(&button.clone(), async move {
             button.set_sensitive(false);
-            button.set_label("Looking…");
+            button.set_label(tr("Looking…"));
             let answer = own.get("wifi/networks").await;
             button.set_sensitive(true);
-            button.set_label("Look for Networks");
+            button.set_label(tr("Look for Networks"));
             let networks = answer?["networks"].as_array().cloned().unwrap_or_default();
             rows.show(format!("{:?}", Instant::now()), || networks.iter().map(|network| {
                 let ssid = network["ssid"].as_str().unwrap_or_default().to_owned();
                 let secured = !matches!(network["security"].as_str(), None | Some("--" | ""));
-                let line = row(&ssid, &format!("Signal {}%{}", network["signal"].as_i64().unwrap_or(0), if secured { "" } else { " · open" }));
+                let strength = network["signal"].as_i64().unwrap_or(0);
+                let signal = if secured { i18n::signal(strength) } else { i18n::open_network(strength) };
+                let line = row(&ssid, &signal);
                 if network["inUse"] == true {
                     line.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
                     return line.upcast();
                 }
-                let join = self::button("Connect", "");
+                let join = self::button(tr("Connect"), "");
                 join.connect_clicked(clone!(#[strong] own, #[strong] status, move |button| {
                     let (session, ssid, parent, status) = (own.clone(), ssid.clone(), button.clone(), status.clone());
                     own.attempt(button, async move {
-                        let password = adw::PasswordEntryRow::builder().title("Password").activates_default(true).build();
+                        let password = adw::PasswordEntryRow::builder().title(tr("Password")).activates_default(true).build();
                         if secured {
                             let fields = group("");
                             fields.add(&password);
-                            if !ask(&parent, &format!("Connect to {ssid}"), "", "Connect", &fields).await {
+                            if !ask(&parent, &i18n::connect(&ssid), "", tr("Connect"), &fields).await {
                                 return Ok(());
                             }
                         }
@@ -857,12 +951,12 @@ fn wifi(session: &Rc<Session>) -> adw::PreferencesGroup {
 }
 
 fn updates(session: &Rc<Session>) -> adw::PreferencesGroup {
-    let group = group("Updates");
-    let version = row("Version", crate::options::VERSION);
-    let action = button("Check for Updates", "");
+    let group = group(tr("Updates"));
+    let version = row(tr("Version"), crate::options::VERSION);
+    let action = button(tr("Check for Updates"), "");
     version.add_suffix(&action);
     group.add(&version);
-    let (betas, set_betas) = switch("Offer beta versions", "", clone!(#[strong] session, move |row, on| save(&session, row, json!({ "updatePrereleases": on }))));
+    let (betas, set_betas) = switch(tr("Offer beta versions"), "", clone!(#[strong] session, move |row, on| save(&session, row, json!({ "updatePrereleases": on }))));
     group.add(&betas);
     session.watch(&group, move |_, session| set_betas(session.state()["updatePrereleases"] == true));
 
@@ -875,22 +969,22 @@ fn updates(session: &Rc<Session>) -> adw::PreferencesGroup {
             match found {
                 Some(found) if found["canApplyUpdate"] == true => {
                     let latest = found["latestVersion"].as_str().unwrap_or_default().to_owned();
-                    let body = "The kiosk screen goes away for a moment while the new version starts.";
-                    if !confirm(&button, &format!("Install version {latest}?"), body, "Install", false).await {
+                    let body = tr("The kiosk screen goes away for a moment while the new version starts.");
+                    if !confirm(&button, &i18n::install(&latest), body, tr("Install"), false).await {
                         offer.replace(Some(found));
                         return Ok(());
                     }
                     button.set_sensitive(false);
-                    let done = install(&own, &version).await;
+                    let done = install(&own, &version, &latest).await;
                     button.set_sensitive(true);
-                    button.set_label("Check for Updates");
+                    button.set_label(tr("Check for Updates"));
                     done
                 }
                 Some(found) => {
                     let url = found["releaseUrl"].as_str().unwrap_or_default().to_owned();
                     let opened = gtk::UriLauncher::new(&url).launch_future(super::widgets::window_of(&button).as_ref()).await;
                     offer.replace(Some(found));
-                    opened.map_err(|_| format!("Open {url} on another computer."))
+                    opened.map_err(|_| i18n::open_url(url))
                 }
                 None => {
                     button.set_sensitive(false);
@@ -899,11 +993,11 @@ fn updates(session: &Rc<Session>) -> adw::PreferencesGroup {
                     let found = found?;
                     if found["updateAvailable"] == true {
                         let latest = found["latestVersion"].as_str().unwrap_or_default();
-                        version.set_subtitle(&format!("{} · {latest} is available", crate::options::VERSION));
-                        button.set_label(if found["canApplyUpdate"] == true { "Install…" } else { "Show Release" });
+                        version.set_subtitle(&i18n::update_available(crate::options::VERSION, latest));
+                        button.set_label(if found["canApplyUpdate"] == true { tr("Install…") } else { tr("Show Release") });
                         offer.replace(Some(found));
                     } else {
-                        version.set_subtitle(&format!("{} · up to date", crate::options::VERSION));
+                        version.set_subtitle(&i18n::current(crate::options::VERSION));
                     }
                     Ok(())
                 }
@@ -914,18 +1008,18 @@ fn updates(session: &Rc<Session>) -> adw::PreferencesGroup {
 }
 
 /// Follows the updater, which restarts this app at the end.
-async fn install(session: &Rc<Session>, version: &adw::ActionRow) -> Outcome {
-    session.post("update", json!({})).await?;
+async fn install(session: &Rc<Session>, version: &adw::ActionRow, expected: &str) -> Outcome {
+    session.post("update", json!({ "expectedVersion": expected })).await?;
     let start = Instant::now();
     loop {
         glib::timeout_future(Duration::from_secs(1)).await;
         let progress = session.get("update/progress").await.unwrap_or_default();
         let message = progress["message"].as_str().unwrap_or_default();
         match progress["state"].as_str() {
-            Some("error") => return Err(if message.is_empty() { "The update did not finish.".into() } else { message.to_owned() }),
-            _ if start.elapsed() > Duration::from_secs(900) => return Err("The update did not finish.".into()),
-            _ if !message.is_empty() => version.set_subtitle(message),
-            _ => version.set_subtitle("Starting the update…"),
+            Some("error") => return Err(if message.is_empty() { tr("The update did not finish.").into() } else { i18n::update_message(message) }),
+            _ if start.elapsed() > Duration::from_secs(900) => return Err(tr("The update did not finish.").into()),
+            _ if !message.is_empty() => version.set_subtitle(&i18n::update_message(message)),
+            _ => version.set_subtitle(tr("Starting the update…")),
         }
     }
 }
@@ -944,7 +1038,8 @@ mod tests {
     #[test]
     fn the_current_warning_is_always_a_choice() {
         assert_eq!(warnings(60).len(), 5);
-        assert_eq!(warnings(45)[2], ("45".into(), "45 seconds left".into()));
-        assert_eq!(warnings(120)[3].1, "02:00 left");
+        assert_eq!(warnings(45)[2], ("45".into(), i18n::seconds_left(45)));
+        assert_eq!(warnings(120)[3].1, i18n::time_left("02:00"));
+        assert_eq!(warnings(1)[1].1, tr("1 second left"));
     }
 }

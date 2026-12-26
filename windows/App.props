@@ -31,6 +31,6 @@
 
   <!-- design/icons.js draws the icons of every app. "remote" selects its own color. -->
   <Target Name="DrawIcon" BeforeTargets="PrepareForBuild;AssignTargetPaths" Condition="!Exists('..\assets\$(IconKind)\icon.ico')">
-    <Exec Command="node ../../design/icons.js ../assets/$(IconKind) $(IconKind)" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Exec Command="node ../../design/icons.js ../assets/$(IconKind) $(IconKind) --ico-only" WorkingDirectory="$(MSBuildProjectDirectory)" />
   </Target>
 </Project>

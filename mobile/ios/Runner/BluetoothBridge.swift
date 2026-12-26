@@ -108,21 +108,22 @@ final class BluetoothBridge: NSObject, FlutterStreamHandler, CBCentralManagerDel
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral == kiosk else { return }
-        guard let match = peripheral.services?.first(where: { $0.uuid == service }) else { lost(); return }
+        guard error == nil, let match = peripheral.services?.first(where: { $0.uuid == service }) else { lost(); return }
         peripheral.discoverCharacteristics([toKiosk, toPhone], for: match)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard peripheral == kiosk else { return }
-        guard let output = service.characteristics?.first(where: { $0.uuid == toPhone }),
+        guard error == nil, let output = service.characteristics?.first(where: { $0.uuid == toPhone }),
               let input = service.characteristics?.first(where: { $0.uuid == toKiosk }) else { lost(); return }
         self.input = input
         peripheral.setNotifyValue(true, for: output)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard peripheral == kiosk, let connecting else { return }
+        guard peripheral == kiosk else { return }
         guard error == nil, characteristic.isNotifying else { lost(); return }
+        guard let connecting else { return }
         self.connecting = nil
         timeout?.cancel()
         // For writes with a response iOS reports 512 and splits them. This is the size of one packet.
@@ -131,12 +132,15 @@ final class BluetoothBridge: NSObject, FlutterStreamHandler, CBCentralManagerDel
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral == kiosk, let writing else { return }
+        // A missing frame breaks the byte stream. drop() also answers the pending write.
+        guard error == nil else { lost(); return }
         self.writing = nil
-        writing(error == nil ? nil : self.error("lost"))
+        writing(nil)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard peripheral == kiosk, error == nil, let value = characteristic.value else { return }
+        guard peripheral == kiosk else { return }
+        guard error == nil, let value = characteristic.value else { lost(); return }
         sink?(["data": FlutterStandardTypedData(bytes: value)])
     }
 

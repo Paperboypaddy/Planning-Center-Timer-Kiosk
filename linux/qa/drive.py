@@ -83,6 +83,15 @@ def press(name, exact=True):
     click(look(name, BUTTONS, exact=exact))
 
 
+def activate(name):
+    """Activate the button even while a dialog or banner is moving into place."""
+    button = look(name, BUTTONS)
+    action = button.get_action_iface()
+    if action and action.get_n_actions() and action.do_action(0):
+        return
+    click(button)
+
+
 BUTTONS = ("button", "push button", "toggle button")
 
 
@@ -104,7 +113,7 @@ def picture(name):
 
 
 def start(*args, folder=data, **extra):
-    env = {**os.environ, "SERVICE_TIMER_QA_DATA": folder, "SERVICE_TIMER_QA_SYNTHETIC_PCO": "1", "SERVICE_TIMER_PORTS": "18443", **extra}
+    env = {**os.environ, "LANGUAGE": "en", "SERVICE_TIMER_QA_DATA": folder, "SERVICE_TIMER_QA_SYNTHETIC_PCO": "1", "SERVICE_TIMER_PORTS": "18443", **extra}
     return subprocess.Popen([app, *args], env=env)
 
 
@@ -156,6 +165,8 @@ try:
     keys("Escape")
     look("Settings", BUTTONS)
     picture("06-kiosk-buttons")
+    # Encoding the picture can use up the six seconds the buttons stay visible.
+    keys("Escape")
     press("Settings")
     look("Emergency Hold", BUTTONS)
     picture("07-timer")
@@ -176,11 +187,30 @@ try:
         look(expect)
         picture(f"{number:02}-{name.lower().replace(' ', '-')}")
 
+    # Save a cue without configuring a connection or sending anything.
+    page("ProPresenter")
+    look("No cues saved for this service.")
+    press("Add cue…")
+    macro = look("Macro ID", ("text", "entry"))
+    macro.get_editable_text_iface().set_text_contents("Welcome")
+    activate("Save")
+    look("Item starts · Run macro · Welcome")
+    picture("13a-propresenter")
+
     page("Services")
     press("Add from Planning Center")
     look("Choose a service")
     picture("14-add-service")
+    click(look("Synthetic service", exact=False))
+    look("Replace the current timer?", exact=False)
+    picture("14b-confirm-replacement")
     keys("Escape")
+    # Wait for the alert to close before dismissing the picker beneath it.
+    time.sleep(0.6)
+    keys("Escape")
+    time.sleep(0.6)
+    page("Timer")
+    look("Pause", BUTTONS)
     page("Phones and displays")
     press("Add…")
     look("Create Code", BUTTONS)
@@ -191,7 +221,14 @@ try:
     time.sleep(7)
     picture("16-kiosk-running")
     settings("windowactivate")
+    # Giving up control must leave Emergency Hold available.
+    page("Accounts")
+    press("Enable")
+    look("Disable…", BUTTONS)
     page("Timer")
+    activate("Take control")
+    activate("Release control")
+    look("Take control", BUTTONS)
     press("Emergency Hold")
     look("Release Hold…", BUTTONS)
     settings("windowminimize")
@@ -200,6 +237,22 @@ try:
 
     # The running app: only /api, only TLS, post-quantum when offered.
     subprocess.run(["node", os.path.join(os.path.dirname(__file__), "listener.js"), "18443"], check=True)
+    stop(kiosk)
+
+    # The same saved timer in a Spanish locale. The host draws the hold
+    # message, GTK names the controls and the imported item keeps its title.
+    kiosk = start(LANGUAGE="es_MX:en")
+    look("Pausa de emergencia · Espera", exact=False)
+    look("Welcome", exact=False)
+    keys("Escape")
+    press("Ajustes")
+    look("Quitar pausa…", BUTTONS)
+    look("Tomar el control", BUTTONS)
+    picture("17-es-timer")
+    page("ProPresenter")
+    look("Al iniciar el elemento · Ejecutar macro · Welcome")
+    page("Teléfonos y pantallas")
+    look("Mostrar código en las pantallas", BUTTONS)
     stop(kiosk)
 
     # A restart keeps the sign-in, the service and the hold.
@@ -219,12 +272,16 @@ try:
     look("Restart at", exact=False)
     picture("18-dedicated-computer")
 
-    # The network goes away while a service runs.
+    # The rule survives a restart. Reclaim control before resuming playback.
     page("Timer")
+    activate("Take control")
+    look("Release control", BUTTONS)
     press("Release Hold…")
-    press("Release Hold")
+    activate("Release Hold")
+    look("Emergency Hold", BUTTONS)
     press("Start")
     look("Pause", BUTTONS)
+    # The network goes away while a service runs.
     settings("windowminimize")
     network("bluetooth")
     look("No network", exact=False, seconds=90)

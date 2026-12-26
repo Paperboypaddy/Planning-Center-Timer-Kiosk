@@ -47,9 +47,9 @@ public sealed class KioskException(int status, string message, string? code = nu
     {
         if (error is KioskException known) return known;
         AppLog.WriteCrash(error);
-        return new KioskException(500, "That did not work. Details are in the log of this app.", inner: error);
+        return new KioskException(500, Strings.ErrorDetails, inner: error);
     }
 
     internal static KioskException From(int status, JsonObject? body) =>
-        new(status, body.Text("error") ?? "The kiosk could not complete this request.", body.Text("code"));
+        new(status, (Strings.Language == "es" ? body.Text("localizedError") : null) ?? body.Text("error") ?? Strings.RequestFailed, body.Text("code"));
 }

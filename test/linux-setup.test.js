@@ -155,7 +155,10 @@ test('setup codes and pairing symbols stay on the kiosk screen', async () => {
   const kiosk = createKiosk().boot();
   const phone = kiosk.phone();
   await phone('auth/setup', { ...owner, setupToken: setupToken(kiosk) });
-  await phone('pairing/start', {});
+  const nonce = Buffer.alloc(32, 3).toString('base64');
+  const commit = require('node:crypto').createHash('sha256').update(nonce).digest('base64url');
+  const { data } = await phone('pairing/start', { commit });
+  await phone('pairing/reveal', { id: data.id, nonce });
   assert.equal(kiosk.display().symbols.split(' ').length, 5);
   for (const route of ['state', 'health', 'timer', 'pco/status']) {
     const { status, data } = await phone(route);

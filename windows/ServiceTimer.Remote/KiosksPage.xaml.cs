@@ -23,17 +23,17 @@ public sealed partial class KiosksPage : UserControl
         this.finder = finder;
         this.open = open;
         InitializeComponent();
-        AccountCard.Header = account.Person?.Name ?? "Local only";
-        AccountCard.Description = account.Person?.Church ?? "Each kiosk asks for its own username and password.";
-        AccountButton.Content = account.Person != null ? "Sign out" : "Sign in…";
-        AutomationProperties.SetName(AccountButton, account.Person != null ? "Sign out of Planning Center" : "Sign in with Planning Center");
+        AccountCard.Header = account.Person?.Name ?? Strings.LocalOnly;
+        AccountCard.Description = account.Person?.Church ?? Strings.LocalDescription;
+        AccountButton.Content = account.Person != null ? Strings.SignOut : Strings.SignInButton;
+        AutomationProperties.SetName(AccountButton, account.Person != null ? Strings.SignOutPlanningCenter : Strings.SignInPlanningCenter);
         AccountButton.Click += (_, _) => change();
         AddressButton.Click += (_, _) => Attempt(ByAddressAsync);
         LinkButton.Click += (_, _) => Attempt(ByLinkAsync);
         check.Tick += (_, _) => CheckSaved();
         Loaded += (_, _) => { finder.Changed += OnFound; check.Start(); CheckSaved(); Draw(); };
         Unloaded += (_, _) => { finder.Changed -= OnFound; check.Stop(); };
-        if (saved.ReadFailed) Fail("Saved kiosks could not be read on this Windows account. Pair them again.");
+        if (saved.ReadFailed) Fail(Strings.UnreadableKiosks);
     }
 
     public void Open(SavedKiosk kiosk) => Attempt(() => open(kiosk, null));
@@ -59,18 +59,18 @@ public sealed partial class KiosksPage : UserControl
         foreach (var kiosk in saved.Items.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var online = finder.Addresses(kiosk.Id).Any();
-            SavedList.Children.Add(Card(kiosk.Name, online ? "On this network" : "Not found yet · " + kiosk.Address.Authority,
-                Button("Remove", kiosk.Name, () => RemoveAsync(kiosk)), Button("Open", kiosk.Name, () => open(kiosk, null), accent: true)));
+            SavedList.Children.Add(Card(kiosk.Name, online ? Strings.OnNetwork : Strings.NotFoundYet(kiosk.Address.Authority),
+                Button(Strings.Remove, kiosk.Name, () => RemoveAsync(kiosk)), Button(Strings.Open, kiosk.Name, () => open(kiosk, null), accent: true)));
         }
 
         FoundList.Children.Clear();
         foreach (var kiosk in finder.Kiosks.Where(item => saved.Find(item.Id) == null).OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            FoundList.Children.Add(Card(kiosk.Name, kiosk.Address.Authority, Button("Pair", kiosk.Name, () => PairAsync(kiosk), accent: true)));
+            FoundList.Children.Add(Card(kiosk.Name, kiosk.Address.Authority, Button(Strings.Pair, kiosk.Name, () => PairAsync(kiosk), accent: true)));
         }
         if (FoundList.Children.Count == 0)
         {
-            FoundList.Children.Add(Card(saved.Items.Count > 0 ? "No other kiosks found" : "Looking for kiosks…", "Kiosks appear here when they are on and use the same network."));
+            FoundList.Children.Add(Card(saved.Items.Count > 0 ? Strings.NoOtherKiosks : Strings.Looking, Strings.Discovery));
         }
     }
 
@@ -92,16 +92,16 @@ public sealed partial class KiosksPage : UserControl
 
     private async Task RemoveAsync(SavedKiosk kiosk)
     {
-        if (!await Dialogs.ConfirmAsync(this, "Remove this kiosk?", kiosk.Name + " must be paired again before you can control it from this computer.", "Remove")) return;
+        if (!await Dialogs.ConfirmAsync(this, Strings.RemoveKiosk, Strings.PairAgain(kiosk.Name), Strings.Remove)) return;
         saved.Remove(kiosk.Id);
         Draw();
     }
 
     private async Task ByAddressAsync()
     {
-        var address = Dialogs.Text("Kiosk name or IP address", placeholder: "192.168.1.20", max: 260);
+        var address = Dialogs.Text(Strings.KioskAddress, placeholder: "192.168.1.20", max: 260);
         KioskEndpoint? kiosk = null;
-        if (await Dialogs.FormAsync(this, "Connect by address", "", "Connect", [address], async () =>
+        if (await Dialogs.FormAsync(this, Strings.ConnectByAddress, "", Strings.Connect, [address], async () =>
         {
             var url = Read(() => KioskAddress.Parse(address.Text));
             kiosk = await finder.CheckAsync(url, url.Host);
@@ -110,10 +110,10 @@ public sealed partial class KiosksPage : UserControl
 
     private async Task ByLinkAsync()
     {
-        var text = Dialogs.Text("Pairing link", placeholder: "servicetimer://pair?…", max: 2048);
+        var text = Dialogs.Text(Strings.PairingLink, placeholder: "servicetimer://pair?…", max: 2048);
         PairLink? link = null;
         KioskEndpoint? kiosk = null;
-        if (await Dialogs.FormAsync(this, "Connect with a pairing link", "", "Connect", [text], async () =>
+        if (await Dialogs.FormAsync(this, Strings.ConnectByLink, "", Strings.Connect, [text], async () =>
         {
             link = Read(() => PairLink.Parse(text.Text));
             kiosk = await Pairing.VerifyAsync(link);

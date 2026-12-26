@@ -14,6 +14,8 @@ public sealed record KioskState(IReadOnlyList<SavedService> Services, string? Ac
     bool NativeHost, bool PlanningCenterSignIn, bool Demo)
 {
     public static readonly KioskState Empty = new([], null, false, true, true, false);
+    public bool SupportsCues { get; init; }
+    public string? TimerRevision { get; init; }
 
     public static async Task<KioskState> LoadAsync(IKioskConnection kiosk, CancellationToken cancel = default)
     {
@@ -22,7 +24,18 @@ public sealed record KioskState(IReadOnlyList<SavedService> Services, string? Ac
         return new KioskState(
             [.. data.List("services").Select(item => new SavedService(item.Text("id") ?? "", item.Text("name") ?? "", item.Text("serviceId") ?? ""))],
             data.Text("activeServiceId"), data.Flag("adminConfigured"),
-            able.Number("nativeHost") == 1, able.Number("pcoOAuth") == 1, able.Number("demoHost") == 1);
+            able.Number("nativeHost") == 1, able.Number("pcoOAuth") == 1, able.Number("demoHost") == 1)
+            { SupportsCues = able.Number("cues") == 1, TimerRevision = data.Text("timerRevision") };
+    }
+
+    // Built from the state on screen before opening a confirmation dialog.
+    // Older kiosks omit the revision.
+    public JsonObject ServiceCommand(SavedService? remove = null)
+    {
+        var body = new JsonObject();
+        if (remove != null) body["id"] = remove.Id;
+        if (TimerRevision != null) body["revision"] = TimerRevision;
+        return body;
     }
 
     public bool SameAs(KioskState other) => 
@@ -59,13 +72,15 @@ public static class Plans
     public static async Task LoadAsync(IKioskConnection kiosk, UpcomingPlan plan)
     {
         SavedService? Find(KioskState state) => state.Services.FirstOrDefault(service => service.PlanId == plan.Id);
+        // Keep the revision from the selection, even if importing takes long
+        // enough for another operator to start or change the service.
+        var timer = new TimerState(await kiosk.GetAsync("timer"));
         var service = Find(await KioskState.LoadAsync(kiosk));
         if (service == null)
         {
             await ImportAsync(kiosk, [plan.Id]);
-            service = Find(await KioskState.LoadAsync(kiosk)) ?? throw new KioskException(404, "This plan is no longer available.");
+            service = Find(await KioskState.LoadAsync(kiosk)) ?? throw new KioskException(404, Strings.PlanUnavailable);
         }
-        var timer = new TimerState(await kiosk.GetAsync("timer"));
         await kiosk.PostAsync("timer", timer.Command("load", new JsonObject { ["id"] = service.Id }));
     }
 }

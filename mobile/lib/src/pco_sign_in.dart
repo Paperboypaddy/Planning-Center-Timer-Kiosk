@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
+import '../ui/localization.dart';
 import 'api.dart';
 import 'models.dart';
 
@@ -30,8 +31,10 @@ typedef OpenAuthenticationSession = Future<String> Function(Uri url);
 /// kiosk the phone only relays that code. PKCE and the token exchange belong to
 /// the kiosk, and the browser callback never contains a token or verifier.
 class PcoSignIn {
-  PcoSignIn({OpenAuthenticationSession? openSession})
+  PcoSignIn({OpenAuthenticationSession? openSession, this._language})
     : _openSession = openSession ?? _nativeSession;
+
+  final String Function()? _language;
 
   final OpenAuthenticationSession _openSession;
   static final _token = RegExp(r'^[A-Za-z0-9_-]{43}$');
@@ -123,7 +126,9 @@ class PcoSignIn {
                     code.single.length > 2048) &&
                 error?.length != 1)) {
           response.statusCode = HttpStatus.badRequest;
-          response.write('Invalid or expired sign-in callback.');
+          response.headers.contentType = ContentType.text;
+          final strings = ServiceTimerStrings(_language?.call() ?? 'en');
+          response.write(strings.tr('Invalid or expired sign-in callback.'));
           return;
         }
         if (error != null) {

@@ -1,125 +1,123 @@
-# Plan: MIDI and ProPresenter cues
+# ProPresenter cues and MIDI plans
 
-Not built yet. This plan says what cues will do and where they fit, so that
-later work does not need to change the timer.
+Linux, Windows, Mac and Apple TV kiosks can run a ProPresenter macro,
+start or stop a ProPresenter timer, or show or clear a stage message.
+This is separate from **Stage cue**,
+which puts text on Service Timer's own screens. The kiosk sends the commands
+even with no remote connected. On Apple TV keep the hosting app open.
+A TV following another kiosk only displays its timer. Android TV does not
+send unencrypted HTTP commands.
 
-## What it does
+## Setting it up
 
-A cue is one action that runs when something happens on the timer.
+1. In ProPresenter turn on the HTTP interface under **Settings › Network**.
+   Use a trusted private network. Anyone who can read traffic there can see
+   the commands and stage text.
+2. Load a service. If it was loaded before this feature was installed, reload
+   it to get Planning Center item IDs.
+3. As an administrator, save the ProPresenter computer's private IPv4 address
+   and port on the kiosk. Add a cue for an item. A macro ID identifies the macro
+   in ProPresenter. For timer actions, enter the ProPresenter timer ID.
+   A stage message can have up to 180 characters.
+4. **Send now** performs the saved action immediately, even while automation is
+   switched off. Try this in rehearsal. It does not count as the automatic send.
+5. An administrator or operator switches cues on for this run. Saving edits,
+   changing the connection or loading a service switches cues off. Switching
+   back on starts from the current position. Commands already sent cannot be
+   recalled. Viewers can inspect the loaded service's cues and results.
 
-| When | Examples |
+Cues stay with the saved service and match Planning Center item IDs, even if
+the order changes. A removed item leaves an unmatched cue. Removing the saved
+service deletes its cues. A new load starts a fresh run.
+
+If the saved delivery history is damaged, playback can resume but cues stay off.
+Check the current item and any previous sends before switching cues on again.
+
+## When a cue runs
+
+| Trigger | Behavior |
 | --- | --- |
-| An item starts | Trigger a ProPresenter macro when "Message" starts |
-| Time left reaches a value | Send a MIDI note one minute before the end |
-| An item goes over time | Show a stage message |
-| Hold starts or ends | Turn a lighting scene on or off |
+| Item starts | Starting playback or advancing while running. Selecting a paused item waits for Start. |
+| Time left | Cross a threshold from 1 to 86,400 seconds, including by shortening a running countdown. |
+| Overtime | Reach zero. In automatic playback only the final timed item goes into overtime. |
+| Hold starts or ends | The active item's hold or release cue. Hold suppresses normal cues and test sends. Release leaves playback paused. |
 
-The first version only sends cues. A later version can also receive them, for
-example a MIDI foot pedal that goes to the next item.
+In **Full item length**, cues follow the countdown through sleep and clock
+corrections. Changing the computer clock cannot shorten or extend the two
+seconds allowed for a queued send.
 
-## Rules
+A saved cue runs at most once per item per run, including after undo, reset, going back
+or restarting the kiosk. A backward jump or undo never triggers the destination's
+start cue. Joining a schedule considers only the current timed item. Automatic
+playback skips excluded and untimed items. Pausing stops clock triggers.
 
-1. **The kiosk sends cues, never a phone or remote.** Losing a controller must
-   not lose a cue, and two controllers must not send it twice.
-2. **The timer never waits.** A cue that fails is reported and dropped. It must
-   not delay the countdown.
-3. **A cue runs once.** Restarting the kiosk, reconnecting or loading the same
-   state again must not repeat it. Undo and going back do not send the cues of
-   the items they pass.
-4. **A late cue is dropped.** After sleep or a restart, a cue more than two
-   seconds late is recorded as missed.
-5. **Cues can be switched off at once** with one control on every remote.
-   Emergency hold pauses all cues except those set for hold.
-
-## Where it fits
-
-```mermaid
-flowchart LR
-  Timer["server/timer.js<br/>commit()"] --> Cues["server/cues.js<br/>decides what is due"]
-  Clock["Clock check<br/>4 times a second"] --> Cues
-  Cues --> Pro["ProPresenter<br/>HTTP"]
-  Cues --> Midi["MIDI<br/>native output"]
-```
-
-`server/cues.js` is a new shared module, like `server/timer.js`. Every kiosk
-runs it, inside the native host bundle.
-
-- **Manual changes** all pass through `commit()` in `server/timer.js`. It gets
-  one `onCommit(state, action)` callback.
-- **Changes caused by time** do not pass through `commit()`. A countdown
-  reaching one minute, or the next item starting in *Follow the clock*, is only
-  worked out when someone reads the timer. So `cues.js` also compares the
-  timer's position with the previous check four times a second.
-- Both paths go into one pure function, `due(before, after)`, which returns the
-  cues to send. It holds all the rules above and can be tested without a clock.
-- The keys of cues already sent (`run id`, `item`, `cue id`) are saved with the
-  timer, so a restart does not repeat them.
-
-Cues belong to a saved service and match items by Planning Center item ID.
-They survive a reload when the order changes. If an item is gone, its cues stay
-listed as unmatched instead of moving to another item.
+The timer reports the next predictable cue and the ten most recent results,
+newest first. A paused timer has no predicted time. **Sent** means the HTTP
+request succeeded. **Missed** means more than two seconds late, for instance
+after sleep, or canceled before sending by a hold, a stop or a settings
+change. **Failed** includes interrupted requests with no confirmed reply.
+Check ProPresenter before sending again. There are no automatic retries.
 
 ## ProPresenter
 
-ProPresenter has an HTTP interface that is switched on under **Settings ›
-Network**. The kiosk needs the computer's address and port. See the
-[official reference](https://openapi.propresenter.com/).
-
-| Cue | Request |
+| Action | Request |
 | --- | --- |
 | Run a macro | `GET /v1/macro/{id}/trigger` |
-| Show a message | `POST /v1/message/{id}/trigger` |
-| Stage message on or off | `PUT` or `DELETE /v1/stage/message` |
-| Start or stop a timer | `GET /v1/timer/{id}/start` or `/stop` |
+| Start or stop a timer | `GET /v1/timer/{id}/start` or `GET /v1/timer/{id}/stop` |
+| Show stage message | `PUT /v1/stage/message` with plain UTF-8 text |
+| Clear stage message | `DELETE /v1/stage/message` |
 
-Macros are the main choice. One macro can change looks, clear layers and
-trigger slides, and the ProPresenter operator keeps control of what it does.
+Each [native bridge](DEVELOPMENT.md) accepts only these actions. A macro
+or timer ID uses 1–80 ASCII letters, digits, hyphens or underscores. See the
+[ProPresenter reference](https://openapi.propresenter.com/).
 
-This interface has no encryption, so the native hosts need a second, narrow
-network path. Today they may only reach Planning Center over HTTPS, and on Linux
-GitHub for updates. The new
-`cueHttp` bridge method allows one saved private network address and only the
-paths above. It never carries kiosk or Planning Center credentials.
+## Remote API
 
-## MIDI
+Check for `capabilities.cues === 1` on the timer. Its `automation` contains
+`revision`, `configured`, `enabled`, `next` (null or `{cue, at}`) and `recent`
+(entries with `cue`, `at` in epoch milliseconds and `status`). The cue revision
+is separate from the playback revision. It changes on a new run, on edits and
+on every stop request during a run, even when cues are already off. This
+prevents a delayed request from turning them back on.
 
-MIDI goes through the kiosk's own system. The shared code only decides which
-message to send.
+| Route | Body |
+| --- | --- |
+| GET /api/cues | Returns automation fields plus `serviceId` (local timer ID), `items`, `cues` and, for administrators, `connection` |
+| POST /api/cues/enabled | `enabled` boolean and, when enabling, the current cue `revision` |
+| POST /api/cues/connections | `revision` and `connection` with `address` and integer `port` (1–65535), or null to disconnect |
+| POST /api/cues | `revision`, `serviceId` and the full `cues` list, at most 50 |
+| POST /api/cues/test | `revision`, `serviceId` and saved cue `id` |
 
-| Kiosk | Output |
+Every successful write returns the GET response. A stale edit returns 409.
+Keep each cue's `id`, omitting it for a new cue. Set `itemId`, `when` (start,
+remaining, overtime, hold or release), `seconds` for remaining, `action`
+(macro, timerStart, timerStop, stage or clear) and `value` for the macro ID,
+timer ID or stage text.
+
+## How it runs
+
+`server/cue-controller.js` checks timer commits and the native host clock
+(four times per second) with `due()` in `server/cues.js`. It reserves each cue
+in the timer file before starting any output. Undo does not restore that
+ledger. If writing fails, nothing is sent. Automatic sends run in order, with
+up to eight outstanding. The kiosk drops excess sends as failed instead of
+delaying playback. Timing, restart and access tests use a fake clock and output.
+The Linux transport tests use a local HTTP server.
+
+## Future work
+
+ProPresenter message triggers, native output on other kiosks and MIDI are
+still planned. The proposed MIDI bridge lists devices with
+`midiOutputs()` and sends one message with `midiSend(output, bytes)`. Start with
+Note On and Off, Control Change, Program Change and MIDI Show Control "GO".
+
+| Kiosk | Proposed output |
 | --- | --- |
 | macOS, Apple TV | Core MIDI, including network sessions |
 | Windows | Windows MIDI (`Windows.Devices.Midi`) |
 | Android TV | `android.media.midi`, USB |
 | Linux | ALSA sequencer through `aseqsend` or `amidi` |
 
-The bridge gets two methods: `midiOutputs()` lists devices, and
-`midiSend(output, bytes)` sends one message. The first version sends Note On and
-Off, Control Change, Program Change and MIDI Show Control "GO".
-
-ProPresenter also accepts MIDI, so a church can start with either path.
-
-## Setting it up
-
-Administrators edit cues, operators switch them on or off, viewers see them.
-
-- **Connections**: add ProPresenter or a MIDI output, with a **Test** button.
-- **Cues** on each service item: when, what and a **Send now** button.
-- The timer page lists the next cue and any that failed.
-
-New routes stay behind the normal sign-in: `cues`, `cues/connections`,
-`cues/test` and `cues/enabled`.
-
-## Order of work
-
-1. `cues.js` with `due()` and tests for every rule, using a fake output.
-2. ProPresenter macros and stage messages, tested against a fake server.
-3. Setup pages on the phone and in the Linux, Mac and Windows apps.
-4. MIDI output on macOS and Windows, then Linux and the TVs.
-5. MIDI input, only after the outputs have been used in real services.
-
-## Open questions
-
-- Which ProPresenter version do the pilot churches use?
-- Which MIDI devices or lighting consoles must work first?
-- Should cues also be read from Planning Center item notes?
+Try outputs in real services before considering MIDI input such as a foot
+pedal. Pilot sites still need to identify their ProPresenter versions, lighting
+consoles and any need to import cues from Planning Center notes.

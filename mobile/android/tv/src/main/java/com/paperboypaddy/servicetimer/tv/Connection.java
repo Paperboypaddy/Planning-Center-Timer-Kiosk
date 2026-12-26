@@ -6,12 +6,12 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import java.io.InputStream;
 import java.net.Proxy;
-import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.cert.X509Certificate;
+import java.util.function.BooleanSupplier;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -24,21 +24,12 @@ import org.json.JSONObject;
 final class Connection {
     final String address, pin, token;
     private static final String KEY = "service-timer-display";
-    Connection(String address, String pin, String token) throws Exception {
-        URI uri = URI.create(address.trim());
-        if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
-            || uri.getQuery() != null || uri.getFragment() != null
-            || !(uri.getPath().isEmpty() || uri.getPath().equals("/"))) {
-            throw new IllegalArgumentException("Enter an HTTPS server address without a path.");
-        }
-        this.address =
-            new URI("https", null, uri.getHost(), uri.getPort(), null, null, null).toString();
-        this.pin = pin.replaceAll("[ :|-]", "").toLowerCase(java.util.Locale.ROOT);
-        if (!this.pin.matches("[a-f0-9]{64}"))
-            throw new IllegalArgumentException("Enter the 64-character server fingerprint.");
+    Connection(String address, String pin, String token) {
+        this.address = DisplaySetup.address(address);
+        this.pin = DisplaySetup.fingerprint(pin);
         this.token = token;
     }
-    JSONObject request(String path, JSONObject body) throws Exception {
+    JSONObject request(String path, JSONObject body, String language, BooleanSupplier current) throws Exception {
         X509TrustManager trust = new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() {
                 return new X509Certificate[0];
@@ -55,10 +46,7 @@ final class Connection {
                     chain[0].checkValidity();
                     byte[] digest =
                         MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
-                    StringBuilder hex = new StringBuilder();
-                    for (byte b : digest)
-                        hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
-                    if (!pin.equals(hex.toString()))
+                    if (!pin.equals(Hex.encode(digest)))
                         throw new SecurityException();
                 } catch (Exception error) {
                     throw new java.security.cert.CertificateException(
@@ -77,6 +65,7 @@ final class Connection {
         connection.setConnectTimeout(3500);
         connection.setReadTimeout(4000);
         connection.setRequestProperty("Cache-Control", "no-store");
+        connection.setRequestProperty("Accept-Language", language);
         if (token != null)
             connection.setRequestProperty("Authorization", "Bearer " + token);
         try {
@@ -91,24 +80,19 @@ final class Connection {
             int status = connection.getResponseCode();
             if (status == 401)
                 throw new Unauthorized();
+            if (status == 409 && body != null)
+                throw new DisplayLimit();
             if (status != 200)
                 throw new IllegalStateException("Server returned HTTP " + status);
             try (InputStream input = connection.getInputStream()) {
-                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-                byte[] buffer = new byte[4096];
-                int size;
-                while ((size = input.read(buffer)) != -1) {
-                    if (out.size() + size > 128000)
-                        throw new IllegalStateException("Response too large");
-                    out.write(buffer, 0, size);
-                }
-                return new JSONObject(out.toString("UTF-8"));
+                return new JSONObject(DisplayResponse.read(input, current));
             }
         } finally {
             connection.disconnect();
         }
     }
     static final class Unauthorized extends Exception {}
+    static final class DisplayLimit extends Exception {}
     private static SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);

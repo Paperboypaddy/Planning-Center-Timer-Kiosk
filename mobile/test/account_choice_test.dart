@@ -140,6 +140,20 @@ void main() {
 
   group('kiosk sign-in', () {
     scenario(
+      'scanning a saved kiosk waits for an explicit sign-in',
+      api: church,
+      account: sam.toJson(),
+      (phone) async {
+        await phone.scan(phone.api.code());
+        expect(phone.signIn.urls, isEmpty);
+        expect(phone.controller.page, Page.login);
+        await phone.tap('Continue with Planning Center');
+        expect(phone.signIn.scopes, [pcoIdentityScope]);
+        expect(phone.controller.page, Page.timer);
+      },
+    );
+
+    scenario(
       'opening a kiosk of the church uses the Planning Center account',
       api: church,
       account: sam.toJson(),

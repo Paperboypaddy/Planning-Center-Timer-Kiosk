@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -10,17 +9,17 @@ public sealed partial class ServicesPage : CardPage
     private readonly StackPanel saved = Group();
     private readonly StackPanel upcoming = Group();
 
-    public ServicesPage(ControlSession session) : base(session, "Services")
+    public ServicesPage(ControlSession session) : base(session, Strings.Services)
     {
-        Body.Children.Add(Section("Saved"));
+        Body.Children.Add(Section(Strings.Saved));
         Body.Children.Add(saved);
-        Body.Children.Add(Section("Add"));
-        Body.Children.Add(Action("From Planning Center", "Upcoming plans from every service type.", "Browse plans", BrowseAsync, accent: true));
+        Body.Children.Add(Section(Strings.Add));
+        Body.Children.Add(Action(Strings.FromPlanningCenter, Strings.UpcomingDescription, Strings.BrowsePlans, BrowseAsync, accent: true));
         Body.Children.Add(upcoming);
-        Body.Children.Add(Section("Screens"));
-        Body.Children.Add(Action("Clear the screens", "Unloads the current service.", "Clear", async () =>
+        Body.Children.Add(Section(Strings.Screens));
+        Body.Children.Add(Action(Strings.ClearScreens, Strings.UnloadService, Strings.Clear, async () =>
         {
-            await session.Kiosk.PostAsync("deselect");
+            await session.Kiosk.PostAsync("deselect", session.State.ServiceCommand());
             await session.RefreshStateAsync();
         }));
     }
@@ -28,20 +27,21 @@ public sealed partial class ServicesPage : CardPage
     public override void Update()
     {
         var services = Session.State.Services;
-        saved.Show(services.Count == 0 ? [Ui.Card("No services yet", "Add one from Planning Center below.")] : services.Select(service =>
-            Ui.Card(service.Name, "Plan " + service.PlanId + (service.Id == Session.State.ActiveServiceId ? " · loaded" : ""),
-                Ui.Button("Remove", service.Name, Session.Click(() => RemoveAsync(service))))));
+        saved.Show(services.Count == 0 ? [Ui.Card(Strings.NoServices, Strings.AddFromPlanningCenter)] : services.Select(service =>
+            Ui.Card(service.Name, service.Id == Session.State.ActiveServiceId ? Strings.PlanLoaded(service.PlanId) : Strings.Plan(service.PlanId),
+                Ui.Button(Strings.Remove, service.Name, Session.Click(() => RemoveAsync(service))))));
     }
 
     private async Task RemoveAsync(SavedService service)
     {
-        if (await Dialogs.ConfirmAsync(this, "Remove this service?", service.Name + " stays in Planning Center.", "Remove",
-            () => Session.Kiosk.PostAsync("services/remove", new JsonObject { ["id"] = service.Id }))) await Session.RefreshStateAsync();
+        var command = Session.State.ServiceCommand(service);
+        if (await Dialogs.ConfirmAsync(this, Strings.RemoveService, Strings.ServiceKept(service.Name), Strings.Remove,
+            () => Session.Kiosk.PostAsync("services/remove", command))) await Session.RefreshStateAsync();
     }
 
     private async Task BrowseAsync()
     {
-        upcoming.Show(Ui.Card("Loading upcoming plans…", "", new ProgressRing { IsActive = true, Width = 20, Height = 20 }));
+        upcoming.Show(Ui.Card(Strings.LoadingPlans, "", new ProgressRing { IsActive = true, Width = 20, Height = 20 }));
         IReadOnlyList<UpcomingPlan> plans;
         try { plans = await Plans.UpcomingAsync(Session.Kiosk); }
         catch
@@ -51,7 +51,7 @@ public sealed partial class ServicesPage : CardPage
         }
         if (plans.Count == 0)
         {
-            upcoming.Show(Ui.Card("No upcoming plans", "Planning Center has no plans ahead."));
+            upcoming.Show(Ui.Card(Strings.NoPlans, Strings.NoPlansDescription));
             return;
         }
 
@@ -61,17 +61,17 @@ public sealed partial class ServicesPage : CardPage
             AutomationProperties.SetName(box, plan.Name);
             return box;
         }).ToList();
-        var add = new Button { Content = "Add selected", Style = Ui.Resource<Style>("AccentButtonStyle"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+        var add = new Button { Content = Strings.AddSelected, Style = Ui.Resource<Style>("AccentButtonStyle"), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         add.Click += Session.Click(async () =>
         {
             var ids = boxes.Where(box => box.IsEnabled && box.IsChecked == true).Select(box => (string)box.Tag).ToList();
-            if (ids.Count == 0) throw new KioskException(400, "Choose at least one plan.");
+            if (ids.Count == 0) throw new KioskException(400, Strings.SelectPlan);
             var added = await Plans.ImportAsync(Session.Kiosk, ids);
-            Session.Notify(added == 1 ? "1 service added." : $"{added} services added.");
+            Session.Notify(added == 1 ? Strings.ServiceAdded : Strings.ServicesAdded(added));
             upcoming.Children.Clear();
             await Session.RefreshStateAsync();
         });
         add.Visibility = Ui.Visible(plans.Any(plan => !plan.Added));
-        upcoming.Show([.. plans.Select((plan, at) => Ui.Card(plan.Name, plan.When + (plan.Added ? " · already added" : ""), boxes[at])), add]);
+        upcoming.Show([.. plans.Select((plan, at) => Ui.Card(plan.Name, plan.Added ? Strings.AlreadyAdded(plan.When) : plan.When, boxes[at])), add]);
     }
 }

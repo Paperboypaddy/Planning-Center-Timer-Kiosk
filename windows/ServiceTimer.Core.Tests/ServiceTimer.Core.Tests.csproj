@@ -14,6 +14,8 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <ProjectReference Include="..\ServiceTimer.Core\ServiceTimer.Core.csproj" />
+    <!-- Exercise the shared polling and command logic without starting WinUI. -->
+    <Compile Include="../ServiceTimer.Controls/TimerSession.cs" Link="TimerSession.cs" />
     <Using Include="Xunit" />
   </ItemGroup>
 

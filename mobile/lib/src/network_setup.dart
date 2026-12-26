@@ -104,8 +104,11 @@ extension NetworkSetup on TimerController {
         try {
           final kiosk = await api.inspect(address, address.host);
           final status = await api.request(kiosk, 'auth/status');
+          // Setup without a code is only for the kiosk's own Wi-Fi. A device on
+          // the building network must not offer itself as a new kiosk.
           final open =
-              status.json['nearbySetup'] == true ||
+              status.json['nearbySetup'] == true &&
+                  address == _hotspotAddress ||
               status.json['networkSetup'] == true &&
                   saved.containsKey(kiosk.id);
           if (stamp == _generation && open) {

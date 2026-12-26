@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { connection, rules } = require('../../server/propresenter');
 const { cronFromTime } = require('./cron');
 
 const text = value => typeof value === 'string' && value ? value : null;
@@ -21,12 +22,16 @@ function church(from) {
     ...(['viewer', 'none'].includes(from.newPeople) && { newPeople: from.newPeople }) };
 }
 
-// Reads a config file from any older kiosk. Anything malformed or retired is
-// dropped, so a hand-edited file can never stop the kiosk.
+// Older kiosks kept empty administrator fields until setup. If an account
+// was partly saved, require repair instead of offering first setup again.
 function normalize(data) {
   const from = data && typeof data === 'object' ? data : {};
   const admin = text(from.admin?.username) && text(from.admin.passwordHash)
     ? { username: from.admin.username, role: 'admin', passwordHash: from.admin.passwordHash } : null;
+  if (!admin && from.admin != null && (typeof from.admin !== 'object' || Array.isArray(from.admin) ||
+      from.admin.username != null || from.admin.passwordHash != null)) {
+    throw new Error('Restore the administrator in config.json before starting Service Timer.');
+  }
   const names = new Set([admin?.username]);
   const operators = [];
   for (const account of Array.isArray(from.operators) ? from.operators : []) {
@@ -41,6 +46,7 @@ function normalize(data) {
   return {
     admin,
     operators,
+    ...(from.singleController === true && { singleController: true }),
     services: (Array.isArray(from.services) ? from.services : [])
       .filter(service => typeof service?.serviceId === 'string' && service.serviceId.trim())
       .map(service => ({
@@ -48,7 +54,10 @@ function normalize(data) {
         name: (typeof service.name === 'string' && service.name.trim()) || service.serviceId.trim(),
         serviceId: service.serviceId.trim(),
         serviceTypeId: text(service.serviceTypeId),
+        ...(service.cues && { cues: rules(service.cues) || [] }),
       })),
+    ...(connection(from.proPresenter) && { proPresenter: connection(from.proPresenter) }),
+    ...(text(from.cuesRevision) && { cuesRevision: from.cuesRevision }),
     nativeDisplays: (Array.isArray(from.nativeDisplays) ? from.nativeDisplays : [])
       .filter(d => typeof d?.id === 'string' && typeof d.name === 'string' && typeof d.tokenHash === 'string' && /^[a-f0-9]{64}$/.test(d.tokenHash))
       .slice(0, 20).map(({ id, name, tokenHash }) => ({ id, name, tokenHash })),

@@ -136,6 +136,11 @@ try
     remote.Named("Emergency hold", ControlType.Button);
     remote.Picture($"{theme}-24-remote-timer", Remote);
 
+    // The controller and automation cards share this page with the cue editor.
+    // Keep all three in view for the mouse and keyboard walkthrough.
+    remote.Window(Remote).Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Maximized);
+    remote.Named("Stage cue", ControlType.Edit);
+
     // --- Keyboard shortcuts ---
     bool Running() => remote.Has("Pause");
     remote.Click("Timer", ControlType.ListItem);
@@ -170,7 +175,14 @@ try
     Check("the full window has its size back", remote.Window(Remote).BoundingRectangle.Width > 1000);
 
     // --- Narrow window ---
+    // Leaving compact mode restores the maximized window. Windows only
+    // allows the transform pattern to resize a normal, resizable window.
+    remote.Window(Remote).Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Normal);
+    remote.Until("the remote to allow resizing", () =>
+        remote.Window(Remote).Patterns.Window.Pattern.WindowVisualState.Value == WindowVisualState.Normal &&
+        remote.Window(Remote).Patterns.Transform.Pattern.CanResize.Value);
     remote.Window(Remote).Patterns.Transform.Pattern.Resize(560, 820);
+    remote.Until("the narrow layout", () => remote.Window(Remote).BoundingRectangle.Width < 700);
     remote.Picture($"{theme}-28-remote-narrow", Remote);
 
     // --- Restart: the session is remembered ---

@@ -92,7 +92,11 @@ class HttpsKioskApi implements KioskApi {
     String? networkToken,
   }) async {
     if (!_routes.hasMatch(path)) throw ArgumentError.value(path);
-    final pairing = path == 'pairing/start' || path == 'pairing/finish';
+    // Showing the QR code is a signed-in operator action.
+    final pairing =
+        path == 'pairing/start' ||
+        path == 'pairing/reveal' ||
+        path == 'pairing/finish';
     final client = HttpClient(
       context: SecurityContext(withTrustedRoots: false),
     );

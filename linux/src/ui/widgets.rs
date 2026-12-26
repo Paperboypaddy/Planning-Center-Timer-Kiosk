@@ -1,4 +1,5 @@
 //! Small pieces that every page uses.
+use crate::i18n::tr;
 use adw::prelude::*;
 use gtk::glib;
 use std::cell::RefCell;
@@ -53,7 +54,7 @@ pub fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
 /// Asks before something that is hard to undo. True for the named action.
 pub async fn confirm(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str, action: &str, destructive: bool) -> bool {
     let dialog = adw::AlertDialog::new(Some(heading), Some(body));
-    dialog.add_responses(&[("cancel", "Cancel"), ("go", action)]);
+    dialog.add_responses(&[("cancel", tr("Cancel")), ("go", action)]);
     dialog.set_response_appearance("go", if destructive { adw::ResponseAppearance::Destructive } else { adw::ResponseAppearance::Suggested });
     dialog.set_close_response("cancel");
     dialog.choose_future(Some(parent)).await == "go"
@@ -63,7 +64,7 @@ pub async fn confirm(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str, 
 pub async fn ask(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str, action: &str, fields: &adw::PreferencesGroup) -> bool {
     let dialog = adw::AlertDialog::new(Some(heading), Some(body).filter(|body| !body.is_empty()));
     dialog.set_extra_child(Some(fields));
-    dialog.add_responses(&[("cancel", "Cancel"), ("go", action)]);
+    dialog.add_responses(&[("cancel", tr("Cancel")), ("go", action)]);
     dialog.set_response_appearance("go", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("go"));
     dialog.set_close_response("cancel");

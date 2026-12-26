@@ -22,8 +22,10 @@ const REFRESH_WINDOW = 5 * 60 * 1000;
 const MAX_REFRESH_AGE = 90 * 24 * 60 * 60 * 1000;
 
 function validPassword(password) {
-  if (typeof password !== 'string' || password.length < 8) return false;
-  const utf8Length = Array.from(password).reduce((count, char) => {
+  if (typeof password !== 'string' || password.length > 72) return false;
+  const characters = Array.from(password);
+  if (characters.length < 8) return false;
+  const utf8Length = characters.reduce((count, char) => {
     const value = char.codePointAt(0);
     return count + (value < 0x80 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4);
   }, 0);
@@ -72,6 +74,9 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
   let pending;
   let claiming;
   let oauthOperation;
+  // A refresh keeps the same connection. Replacing or disconnecting it
+  // invalidates service reads even if we reconnect to the same church.
+  let connectionVersion = 0;
   const members = new Map(); // state -> attempt, oldest first
 
   function setupQr(addresses, fingerprint, code) {
@@ -115,13 +120,19 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     if (actor?.role !== 'admin' || !actor.username) throw new SetupError(403, 'Administrator access is required.');
   }
 
+  // Display names can change or coincide, including with a kiosk username.
+  function accountId(actor) {
+    if (actor.local) return 'local';
+    return actor.person ? `person:${actor.person}` : `kiosk:${actor.username}`;
+  }
+
   // The account that starts a sign-in finishes it.
   async function start(actor) {
     requireAdmin(actor);
     if (oauthOperation) throw new SetupError(409, 'A Planning Center operation is already running.');
     const verifier = randomToken();
     const state = randomToken();
-    const attempt = { verifier, state, username: actor.username, expiresAt: now() + SIGN_IN_TTL };
+    const attempt = { verifier, state, account: accountId(actor), expiresAt: now() + SIGN_IN_TTL };
     pending = attempt;
     const codeChallenge = await challenge(verifier);
     if (pending !== attempt) throw new SetupError(409, 'This sign-in was replaced. Start again.');
@@ -163,7 +174,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
   async function finish(actor, { code, state } = {}) {
     requireAdmin(actor);
     const attempt = pending;
-    if (!attempt || now() >= attempt.expiresAt || actor.username !== attempt.username ||
+    if (!attempt || now() >= attempt.expiresAt || accountId(actor) !== attempt.account ||
         typeof state !== 'string' || state.length !== attempt.state.length || !equal(attempt.state, state) ||
         typeof code !== 'string' || !code || code.length > 2048) {
       throw new SetupError(400, 'This Planning Center sign-in has expired or is invalid. Start again.');
@@ -171,6 +182,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     if (oauthOperation) throw new SetupError(409, 'A Planning Center operation is already running.');
     pending = undefined;
     oauthOperation = 'exchange';
+    connectionVersion++;
     try {
       const { result, person } = await redeem(code, attempt.verifier);
       const saved = record(result);
@@ -245,6 +257,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
         updated = record(await tokens.refresh({ client_id: CLIENT_ID, grant_type: 'refresh_token', refresh_token: saved.refreshToken }));
       } catch (error) {
         if (error.code !== 'invalid_grant') throw error;
+        connectionVersion++;
         await storage.clear();
         return null;
       }
@@ -261,6 +274,7 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     requireAdmin(actor);
     if (oauthOperation) throw new SetupError(409, 'A Planning Center operation is already running.');
     oauthOperation = 'disconnect';
+    connectionVersion++;
     pending = undefined;
     try {
       const saved = await storage.load();
@@ -284,7 +298,8 @@ function createSetup({ now = Date.now, randomToken, challenge, equal, storage, t
     return { configured: connected, connected, oauthSupported: true, signInRequired: !connected };
   }
 
-  return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, memberStart, memberFinish, credential, disconnect, status };
+  return { isCurrent, setupQr, createAdmin, createLocalAdmin, start, finish, memberStart, memberFinish, credential, disconnect, status,
+    connectionVersion: () => connectionVersion };
 }
 
 module.exports = { createSetup, personRole, pairLocator, SetupError, validPassword, CLIENT_ID, CALLBACK, OAUTH_BASE };

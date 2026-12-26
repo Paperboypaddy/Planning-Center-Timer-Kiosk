@@ -1,5 +1,12 @@
 part of '../main.dart';
 
+String _actorName(BuildContext context, Json event) {
+  final actor = event['actor'] as Map?;
+  return actor?['local'] == true
+      ? context.tr('This kiosk')
+      : actor?['username']?.toString() ?? '';
+}
+
 void _feedbackNotice(BuildContext context, String text) {
   ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(context.tr(text))));
@@ -323,7 +330,7 @@ class _DashboardCard extends StatelessWidget {
                 Text(group, style: _type(13, color: context.muted)),
               if (t != null) ...[
                 const SizedBox(height: 8),
-                Text(t.title),
+                Text(t.hasTitleLabel ? context.tr(t.title) : t.title),
                 Text(
                   formatDuration((t.remaining() / 1000).ceil()),
                   style: _type(
@@ -380,14 +387,19 @@ class _PreflightState extends State<_Preflight> {
             )
             .firstOrNull;
         final start = scheduled ?? times.firstOrNull;
-        Widget row(String name, bool ok, String detail) => ListTile(
+        Widget row(
+          String name,
+          bool ok,
+          String detail, {
+          bool literal = false,
+        }) => ListTile(
           contentPadding: EdgeInsets.zero,
           leading: Icon(
             ok ? Icons.check_circle_outline : Icons.warning_amber_rounded,
             color: ok ? context.mint : context.amber,
           ),
           title: Text(context.tr(name)),
-          subtitle: Text(context.tr(detail)),
+          subtitle: Text(literal ? detail : context.tr(detail)),
         );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -410,6 +422,7 @@ class _PreflightState extends State<_Preflight> {
               'Service plan',
               t?.items.isNotEmpty == true,
               t?.items.isNotEmpty == true ? t!.name : 'Load a service first.',
+              literal: t?.items.isNotEmpty == true,
             ),
             row(
               'Scheduled start',
@@ -519,8 +532,14 @@ Future<void> _planningCenterSignIn(
   BuildContext context,
   app.TimerController c,
 ) async {
-  if (await c.connectPlanningCenter() && context.mounted) {
-    await _services(context, c);
+  // Unlocking recreates the navigator and disposes the original button.
+  final owner = context.findAncestorStateOfType<_ServiceTimerAppState>();
+  if (owner == null || !await c.connectPlanningCenter()) return;
+  await WidgetsBinding.instance.endOfFrame;
+  if (!owner.mounted || owner.controller != c || owner.settings.locked) return;
+  final current = owner._navigator.currentContext;
+  if (current != null && current.mounted && c.page == app.Page.timer) {
+    await _services(current, c);
   }
 }
 
@@ -539,13 +558,39 @@ Future<void> _scanPairingQr(BuildContext context, app.TimerController c) async {
     return;
   }
   try {
-    final locator = await c.openScan(PairingLocator.parse(value));
+    final scanned = PairingLocator.parse(value);
+    if (!await _confirmScanned(context, c, scanned)) return;
+    final locator = await c.openScan(scanned);
     if (locator != null && context.mounted) {
       await _followLocator(context, c, locator);
     }
   } on FormatException catch (_) {
     if (context.mounted) _feedbackNotice(context, 'Invalid kiosk QR code.');
   }
+}
+
+/// Anyone can make a code. Before the app contacts a kiosk that the code would
+/// set up, the person sees where it is and agrees.
+Future<bool> _confirmScanned(
+  BuildContext context,
+  app.TimerController c,
+  PairingLocator code,
+) async {
+  final setsUp =
+      code.setupToken != null ||
+      !c.saved.containsKey(code.id) &&
+          (code.networkToken != null || code.bluetooth);
+  if (!setsUp) return true;
+  final where = [
+    for (final address in code.addresses) '${address.host}:${address.port}',
+    if (code.bluetooth) 'Bluetooth',
+  ].join('\n');
+  return _confirm(
+    context,
+    'Set up this kiosk?',
+    '${context.tr('Continue only if this kiosk is yours and it is next to you.')}\n\n$where',
+    action: 'Continue',
+  );
 }
 
 /// Continues with a kiosk that can be reached: its administrator, or signing in.
@@ -560,7 +605,7 @@ Future<void> _followLocator(
     final result = await c.verifyPairingLocator(locator);
     if (context.mounted && result != null) {
       if (c.saved.containsKey(result.id)) {
-        await c.select(result, scanned: true);
+        await c.select(result, automatic: true);
       } else {
         await _pair(context, c, result, scanned: true);
       }
@@ -592,9 +637,7 @@ class _QrReaderState extends State<_QrReader> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       Text(
-        context.tr(
-          'Scan the code on the kiosk screen. If this kiosk still needs Planning Center, sign-in opens next.',
-        ),
+        context.tr('Scan the code on the kiosk screen.'),
         style: _type(15, color: context.muted),
       ),
       const SizedBox(height: 14),
@@ -671,6 +714,41 @@ Future<String?> _reviewPlan(BuildContext context, PlanPreview plan) =>
       ),
     );
 
+class _EmergencyHold extends StatelessWidget {
+  const _EmergencyHold(this.c, this.t);
+  final app.TimerController c;
+  final TimerSnapshot t;
+
+  @override
+  Widget build(BuildContext context) {
+    final allowed = t.held
+        ? c.canSendProductionCommand
+        : c.canUseOperatorControls;
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(foregroundColor: context.rose),
+      onPressed: !allowed
+          ? null
+          : () async {
+              if (!t.held ||
+                  await _confirm(
+                    context,
+                    'Release emergency hold?',
+                    'Playback will remain paused until you start it.',
+                    action: 'Release',
+                  )) {
+                await c.command(t.held ? 'releaseHold' : 'hold');
+              }
+            },
+      icon: Icon(
+        t.held ? Icons.play_circle_outline : Icons.pause_circle_outline,
+      ),
+      label: Text(
+        context.tr(t.held ? 'Release emergency hold' : 'Emergency hold'),
+      ),
+    );
+  }
+}
+
 class _ProductionControls extends StatelessWidget {
   const _ProductionControls(this.c, this.t);
   final app.TimerController c;
@@ -735,33 +813,12 @@ class _ProductionControls extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              '${(event['actor'] as Map?)?['username'] ?? ''} · ${context.tr(event['action']?.toString() ?? '')}',
+              '${_actorName(context, event)} · ${context.tr(event['action']?.toString() ?? '')}',
               style: _type(13, color: context.muted),
             ),
           ),
         if (c.canOperate) ...[
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(foregroundColor: context.rose),
-            onPressed: !allowed
-                ? null
-                : () async {
-                    if (!t.held ||
-                        await _confirm(
-                          context,
-                          'Release emergency hold?',
-                          'Playback will remain paused until you start it.',
-                          action: 'Release',
-                        )) {
-                      await c.command(t.held ? 'releaseHold' : 'hold');
-                    }
-                  },
-            icon: Icon(
-              t.held ? Icons.play_circle_outline : Icons.pause_circle_outline,
-            ),
-            label: Text(
-              context.tr(t.held ? 'Release emergency hold' : 'Emergency hold'),
-            ),
-          ),
+          if (t.control?.enabled != true) _EmergencyHold(c, t),
           Wrap(
             spacing: 8,
             runSpacing: 4,
@@ -956,7 +1013,7 @@ Future<void> _events(BuildContext context, app.TimerController c) async {
             leading: const Icon(Icons.history),
             title: Text(context.tr(event['action']?.toString() ?? '')),
             subtitle: Text(
-              '${(event['actor'] as Map?)?['username'] ?? ''} · ${_displayTimestamp(context, event['at'])}',
+              '${_actorName(context, event)} · ${_displayTimestamp(context, event['at'])}',
             ),
           ),
         if (jsonList(data['events']).isEmpty)
@@ -1443,7 +1500,7 @@ class _ShortcutGuide extends StatelessWidget {
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(context.tr(action)),
-          subtitle: Text(key),
+          subtitle: Text(context.tr(key)),
         ),
     ],
   );

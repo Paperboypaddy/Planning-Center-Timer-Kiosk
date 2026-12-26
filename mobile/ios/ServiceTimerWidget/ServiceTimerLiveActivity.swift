@@ -20,10 +20,15 @@ struct ServiceTimerLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.trailing) { LiveCountdown(state:context.state).font(.headline.monospacedDigit()) }
                 DynamicIslandExpandedRegion(.center) { Text(context.state.held ? "Emergency hold" : context.state.title).lineLimit(1) }
                 DynamicIslandExpandedRegion(.bottom) { Text(context.state.cue ?? context.state.next ?? "Open app to refresh").font(.caption).lineLimit(1) }
-            } compactLeading: { Image(systemName:context.state.held ? "pause.circle.fill" : "clock") }
+            } compactLeading: { statusIcon(context.state) }
             compactTrailing: { LiveCountdown(state:context.state).monospacedDigit().frame(maxWidth:60) }
-            minimal: { Image(systemName:context.state.held ? "pause.circle.fill" : "clock") }
+            minimal: { statusIcon(context.state) }
         }
+    }
+
+    private func statusIcon(_ state: ServiceTimerActivityAttributes.ContentState) -> some View {
+        Image(systemName: state.held ? "pause.circle.fill" : "clock")
+            .accessibilityLabel(state.held ? "Emergency hold" : state.running ? "Running" : "Paused")
     }
 }
 @available(iOSApplicationExtension 16.1, *)
@@ -32,11 +37,17 @@ private struct LiveCountdown: View {
     var body: some View {
         Group {
             if state.running, let deadline=state.deadline {
-                if deadline>Date() { Text(timerInterval:Date()...deadline,countsDown:true) }
-                else { HStack(spacing:0){Text("+");Text(deadline,style:.timer)} }
+                let now = Date()
+                if deadline > now {
+                    Text(timerInterval: now...deadline, countsDown: true)
+                } else {
+                    HStack(spacing: 0) {
+                        Text("+").accessibilityLabel("Overtime")
+                        Text(deadline, style: .timer)
+                    }.accessibilityElement(children: .combine)
+                }
             } else {
-                let seconds=Int(abs(state.remainingMs)/1000)
-                Text(String(format:"%@%02d:%02d",state.remainingMs<0 ? "+" : "",seconds/60,seconds%60))
+                Text(formattedCountdown(state.remainingMs))
             }
         }.foregroundStyle(state.held ? Color.red : Color(red:0.44,green:0.88,blue:0.77)).lineLimit(1).minimumScaleFactor(0.5)
     }

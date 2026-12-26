@@ -24,14 +24,14 @@ final class LocalConnection: KioskConnection {
 @MainActor @Observable final class KioskModel {
   let session = KioskSession(connection: LocalConnection(host: .shared), isLocal: true)
   private(set) var snapshot: DisplaySnapshot?
-  private(set) var received = ProcessInfo.processInfo.systemUptime
+  private(set) var received = SnapshotTime()
   private(set) var failed = false
 
   func run() async {
     TVHostRuntime.shared.start()
     while !Task.isCancelled {
       if let next = await TVHostRuntime.shared.display() {
-        received = ProcessInfo.processInfo.systemUptime
+        received = SnapshotTime()
         snapshot = next
       } else { failed = await TVHostRuntime.shared.couldNotStart() }
       try? await Task.sleep(for: .milliseconds(750))
@@ -88,7 +88,7 @@ final class LocalConnection: KioskConnection {
     NSApp.activate()
     updatePresentation()
     if awake == nil {
-      awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Showing the service timer")
+      awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: kioskText("Showing the service timer"))
     }
   }
   @objc func hideKiosk() {
@@ -137,7 +137,7 @@ final class LocalConnection: KioskConnection {
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
     let visible = kiosk?.isVisible == true
-    menu.addItem(item(visible ? "Hide Kiosk Screen" : "Show Kiosk Screen", visible ? #selector(hideKiosk) : #selector(showKiosk)))
+    menu.addItem(item(visible ? kioskText("Hide Kiosk Screen") : kioskText("Show Kiosk Screen"), visible ? #selector(hideKiosk) : #selector(showKiosk)))
     if NSScreen.screens.count > 1 && !windowed {
       let displays = NSMenu()
       for screen in NSScreen.screens {
@@ -145,11 +145,11 @@ final class LocalConnection: KioskConnection {
         entry.state = screen == self.screen ? .on : .off
         displays.addItem(entry)
       }
-      menu.addItem(withTitle: "Display", action: nil, keyEquivalent: "").submenu = displays
+      menu.addItem(withTitle: kioskText("Display"), action: nil, keyEquivalent: "").submenu = displays
     }
-    menu.addItem(item("Settings…", #selector(showSettings)))
+    menu.addItem(item(kioskText("Settings…"), #selector(showSettings)))
     menu.addItem(.separator())
-    menu.addItem(withTitle: "Quit Service Timer", action: #selector(NSApplication.terminate), keyEquivalent: "")
+    menu.addItem(withTitle: kioskText("Quit Service Timer"), action: #selector(NSApplication.terminate), keyEquivalent: "")
   }
   @objc private func chooseDisplay(_ sender: NSMenuItem) {
     UserDefaults.standard.set(sender.title, forKey: "display")
@@ -163,18 +163,18 @@ final class LocalConnection: KioskConnection {
   private func mainMenu() -> NSMenu {
     let main = NSMenu()
     let app = NSMenu()
-    app.addItem(withTitle: "About Service Timer", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-    app.addItem(item("Settings…", #selector(showSettings), ","))
+    app.addItem(withTitle: kioskText("About Service Timer"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    app.addItem(item(kioskText("Settings…"), #selector(showSettings), ","))
     app.addItem(.separator())
-    app.addItem(withTitle: "Hide Service Timer", action: #selector(NSApplication.hide), keyEquivalent: "h")
-    app.addItem(withTitle: "Quit Service Timer", action: #selector(NSApplication.terminate), keyEquivalent: "q")
-    let edit = NSMenu(title: "Edit")
-    for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+    app.addItem(withTitle: kioskText("Hide Service Timer"), action: #selector(NSApplication.hide), keyEquivalent: "h")
+    app.addItem(withTitle: kioskText("Quit Service Timer"), action: #selector(NSApplication.terminate), keyEquivalent: "q")
+    let edit = NSMenu(title: kioskText("Edit"))
+    for (title, action, key) in [(kioskText("Undo"), "undo:", "z"), (kioskText("Cut"), "cut:", "x"), (kioskText("Copy"), "copy:", "c"), (kioskText("Paste"), "paste:", "v"), (kioskText("Select All"), "selectAll:", "a")] {
       edit.addItem(withTitle: title, action: Selector((action)), keyEquivalent: key)
     }
-    let window = NSMenu(title: "Window")
-    window.addItem(item("Show Kiosk Screen", #selector(showKiosk), "1"))
-    window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+    let window = NSMenu(title: kioskText("Window"))
+    window.addItem(item(kioskText("Show Kiosk Screen"), #selector(showKiosk), "1"))
+    window.addItem(withTitle: kioskText("Close"), action: #selector(NSWindow.performClose), keyEquivalent: "w")
     for menu in [app, edit, window] { main.addItem(withTitle: menu.title, action: nil, keyEquivalent: "").submenu = menu }
     NSApp.windowsMenu = window
     return main
@@ -199,16 +199,16 @@ struct KioskView: View {
     let screen = model.snapshot?.content.screen
     ZStack(alignment: .bottomTrailing) {
       KioskScreen(snapshot: model.snapshot, received: model.received,
-        startingMessage: model.failed ? "Could not open the keychain. Unlock it and open Service Timer again." : "Starting…")
+        startingMessage: model.failed ? kioskText("Could not open the keychain. Unlock it and open Service Timer again.") : kioskText("Starting…"))
       // One column beside the text. Sign In stays last, so it never moves away
       // from the pointer when the other two appear.
       VStack(spacing: 12) {
         if revealed {
-          Button(action: openSettings) { Text("Settings").frame(maxWidth: .infinity) }
-          Button(action: close) { Text("Close Screen").frame(maxWidth: .infinity) }
+          Button(action: openSettings) { Text(kioskText("Settings")).frame(maxWidth: .infinity) }
+          Button(action: close) { Text(kioskText("Close Screen")).frame(maxWidth: .infinity) }
         }
         if screen == "setup" || screen == "signin" {
-          Button("Sign In on This Mac") { setup = true }.buttonStyle(.borderedProminent).tint(KioskColors.accent).foregroundStyle(KioskColors.onAccent)
+          Button(kioskText("Sign In on This Mac")) { setup = true }.buttonStyle(.borderedProminent).tint(KioskColors.accent).foregroundStyle(KioskColors.onAccent)
         }
       }
       .fixedSize()
@@ -221,7 +221,7 @@ struct KioskView: View {
     .sheet(isPresented: $setup) {
       SetupView(session: model.session) { setup = false }.frame(width: 460).padding(28)
         .overlay(alignment: .topTrailing) {
-          Button("Close", systemImage: "xmark") { setup = false }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(14).keyboardShortcut(.cancelAction)
+          Button(kioskText("Close"), systemImage: "xmark") { setup = false }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(14).keyboardShortcut(.cancelAction)
         }
         .task { await model.session.refresh() }
         .onDisappear { model.session.cancelSignIn() }
@@ -246,13 +246,13 @@ struct DevicePage: View {
     Form {
       Section {
         Toggle(isOn: Binding(get: { openAtLogin }, set: change)) {
-          Text("Open at login")
-          Text(message.isEmpty ? "The kiosk screen appears by itself after this Mac restarts." : message)
+          Text(kioskText("Open at login"))
+          Text(message.isEmpty ? kioskText("The kiosk screen appears by itself after this Mac restarts.") : message)
         }
       }
       Section {
-        LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-        Link("Check for updates on GitHub", destination: URL(string: "https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk/releases")!)
+        LabeledContent(kioskText("Version"), value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+        Link(kioskText("Check for updates on GitHub"), destination: URL(string: "https://github.com/Paperboypaddy/Planning-Center-Timer-Kiosk/releases")!)
       }
     }.formStyle(.grouped)
   }
@@ -260,7 +260,7 @@ struct DevicePage: View {
     do {
       if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
       message = ""
-    } catch { message = "macOS did not allow this: \(error.localizedDescription)" }
+    } catch { message = kioskText("macOS did not allow this: %@", error.localizedDescription) }
     openAtLogin = SMAppService.mainApp.status == .enabled
   }
 }

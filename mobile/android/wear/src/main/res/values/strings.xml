@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Service Timer</string>
+    <string name="open_phone">Open Service Timer on your phone</string>
+    <string name="synced">Synced from phone</string>
+    <string name="confirmed">Command confirmed</string>
+    <string name="refresh">Refresh on phone</string>
+    <string name="sending">Sending…</string>
+    <string name="unavailable">Phone unavailable</string>
+    <string name="empty">No shared countdown</string>
+    <string name="start">Start</string>
+    <string name="pause">Pause</string>
+    <string name="back">Back</string>
+    <string name="next">Next</string>
+    <string name="up_next">Next: %1$s</string>
+    <string name="hold">Emergency hold</string>
+    <string name="stale">Last synced · Open phone</string>
+    <string name="controls_disabled">Open phone to control</string>
+    <string name="mode_automatic">Automatic schedule</string>
+    <string name="mode_on_time">End item on time</string>
+    <string name="mode_full">Full item length</string>
+    <string name="timer_pre">Pre-service starts in</string>
+    <string name="timer_start">Service starts in</string>
+    <string name="timer_complete">Service complete</string>
+    <string name="timer_untitled">Untitled item</string>
+</resources>

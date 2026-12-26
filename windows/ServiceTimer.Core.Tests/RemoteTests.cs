@@ -84,7 +84,7 @@ public class RemoteTests
         using var remote = new RemoteConnection(PinnedHttps.Identity(other.RawData), kiosk.Address, "kiosk_session=secret");
         var error = await Assert.ThrowsAsync<KioskException>(() => remote.GetAsync("timer"));
         Assert.Equal(0, error.Status);
-        Assert.Contains("different certificate", error.Message);
+        Assert.Equal(Strings.NewCertificate, error.Message);
         // The session was kept: only the real kiosk may end it.
         Assert.Equal("kiosk_session=secret", remote.Cookie);
     }

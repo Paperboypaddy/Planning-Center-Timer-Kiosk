@@ -1,4 +1,9 @@
 <resources>
     <string name="service_timer_widget_name">Service Timer</string>
     <string name="service_timer_widget_description">View the latest synced countdown and next service item.</string>
+    <string name="widget_open">Open Service Timer</string>
+    <string name="widget_enable">Enable home-screen widgets in settings</string>
+    <string name="widget_empty">No shared countdown</string>
+    <string name="widget_next">Up next: %1$s</string>
+    <string name="widget_sync">Last synced %1$s · Tap to refresh</string>
 </resources>

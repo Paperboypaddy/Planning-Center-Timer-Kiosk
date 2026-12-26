@@ -107,7 +107,7 @@ public class RemoteAccountTests
         var opened = false;
         var error = await Assert.ThrowsAsync<KioskException>(() => PlanningCenterSignIn.SignInAsync(
             remote, PinnedHttps.Identity(other.RawData), _ => opened = true, CancellationToken.None));
-        Assert.Contains("another kiosk", error.Message);
+        Assert.Equal(Strings.WrongKiosk, error.Message);
         Assert.False(opened);
     }
 

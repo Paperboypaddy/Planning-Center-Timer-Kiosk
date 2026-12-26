@@ -7,7 +7,7 @@
 //   48x48/apps/*.png      Linux icon theme, with "linux"
 // The remote control apps use the same mark on a violet plate.
 //
-// Usage: node design/icons.js <outputFolder> [remote | linux]
+// Usage: node design/icons.js <outputFolder> [kiosk | remote | linux] [--ico-only]
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -27,16 +27,17 @@ function ring(x, y, extra) {
   const cap = angle => Math.hypot(dx - 281.5 * Math.sin(angle), dy + 281.5 * Math.cos(angle)) - 36 - extra;
   return Math.min(cap(0), cap(end));
 }
+const points = [[468, 414], [468, 610], [630, 512]];
 function play(x, y, extra) {
-  const points = [[468, 414], [468, 610], [630, 512]];
   let inside = true, distance = Infinity;
-  points.forEach(([ax, ay], i) => {
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = points[i];
     const [bx, by] = points[(i + 1) % 3];
     const ex = bx - ax, ey = by - ay;
     const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)));
     distance = Math.min(distance, Math.hypot(x - ax - ex * t, y - ay - ey * t));
     if (ex * (y - ay) - ey * (x - ax) > 0) inside = false;
-  });
+  }
   return (inside ? -distance : distance) - 22 - extra;
 }
 const dot = (x, y, extra) => Math.hypot(x - 328, y - 302) - 39.5 - extra;
@@ -53,15 +54,26 @@ function render(size, { margin = 0, radius = 200, back = BACK } = {}) {
   const zoom = 1024 / (1024 - margin * 2);
   // Thin lines vanish at tray sizes, so small marks are drawn heavier.
   const extra = size <= 36 ? 16 : size <= 64 ? 8 : 0;
+  // Skip distance calculations outside the shapes. Include the entire
+  // half-pixel antialiasing fringe, in the mark's coordinate system.
+  const pad = extra + unit * zoom / 2;
+  const inner = (281.5 - 36 - pad) ** 2, outer = (281.5 + 36 + pad) ** 2;
   for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
     const x = (px + 0.5) * unit, y = (py + 0.5) * unit;
     const mx = 512 + (x - 512) * zoom, my = 512 + (y - 512) * zoom;
     const at = (py * size + px) * 4;
-    const mark = [[ring(mx, my, extra), RING], [play(mx, my, extra), PLAY], [dot(mx, my, extra), DOT]]
-      .map(([distance, color]) => [cover(distance / zoom), color]);
-    let color = back;
-    for (const [alpha, paint] of mark) color = color.map((value, i) => value + (paint[i] - value) * alpha);
-    color.forEach((value, i) => { rgba[at + i] = Math.round(value); });
+    const r2 = (mx - 512) ** 2 + (my - 512) ** 2;
+    const arc = r2 >= inner && r2 <= outer ? cover(ring(mx, my, extra) / zoom) : 0;
+    const triangle = mx >= 446 - pad && mx <= 652 + pad && Math.abs(my - 512) <= 120 + pad
+      ? cover(play(mx, my, extra) / zoom) : 0;
+    const circle = Math.abs(mx - 328) <= 39.5 + pad && Math.abs(my - 302) <= 39.5 + pad
+      ? cover(dot(mx, my, extra) / zoom) : 0;
+    for (let i = 0; i < 3; i++) {
+      let value = back[i] + (RING[i] - back[i]) * arc;
+      value += (PLAY[i] - value) * triangle;
+      value += (DOT[i] - value) * circle;
+      rgba[at + i] = Math.round(value);
+    }
     rgba[at + 3] = Math.round(255 * cover(plate(x, y, margin, radius)));
   }
   return rgba;
@@ -82,7 +94,7 @@ function png(size, rgba) {
   header.set([8, 6, 0, 0, 0], 8);
   const rows = Buffer.alloc(size * (size * 4 + 1));
   for (let y = 0; y < size; y++) rgba.copy(rows, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', zlib.deflateSync(rows, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 function crc(data) {
   let value = ~0;
@@ -134,8 +146,8 @@ function icns(back) {
   return block('icns', Buffer.concat(Object.entries(sizes).map(([type, size]) => block(type, images[size]))));
 }
 
-function main(out, kind) {
-  if (!out) throw new Error('Usage: node design/icons.js <outputFolder> [remote | linux]');
+function main(out, kind, option) {
+  if (!out) throw new Error('Usage: node design/icons.js <outputFolder> [kiosk | remote | linux] [--ico-only]');
   const back = kind === 'remote' ? REMOTE_BACK : BACK;
   fs.mkdirSync(out, { recursive: true });
   if (kind === 'linux') {
@@ -147,8 +159,8 @@ function main(out, kind) {
     return;
   }
   fs.writeFileSync(path.join(out, 'icon.ico'), ico([256, 64, 48, 32, 24, 16], back));
-  fs.writeFileSync(path.join(out, 'AppIcon.icns'), icns(back));
+  if (option !== '--ico-only') fs.writeFileSync(path.join(out, 'AppIcon.icns'), icns(back));
 }
 
 module.exports = { main };
-if (require.main === module) main(process.argv[2], process.argv[3]);
+if (require.main === module) main(...process.argv.slice(2));

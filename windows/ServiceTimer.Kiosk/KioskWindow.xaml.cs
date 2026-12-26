@@ -42,7 +42,7 @@ public sealed partial class KioskWindow : Window
             args.Cancel = true;
             Hide();
         };
-        Screen.Draw(new DisplaySnapshot { View = new DisplayView { Screen = "start", Eyebrow = "Service Timer", Title = "Starting…" } });
+        Screen.Draw(new DisplaySnapshot { View = new DisplayView { Screen = "start", Eyebrow = "Service Timer", Title = Strings.Starting } });
 
         Activated += (_, args) => active = args.WindowActivationState != WindowActivationState.Deactivated;
         poll.Tick += async (_, _) => await PollAsync();
@@ -69,7 +69,7 @@ public sealed partial class KioskWindow : Window
     public void Fail(string message)
     {
         failure = message;
-        Screen.Draw(new DisplaySnapshot { View = new DisplayView { Screen = "error", Eyebrow = "Service Timer", Title = "Something went wrong", Message = message } });
+        Screen.Draw(new DisplaySnapshot { View = new DisplayView { Screen = "error", Eyebrow = "Service Timer", Title = Strings.ErrorHeading, Message = message } });
     }
 
     public void Show()
@@ -170,7 +170,7 @@ public sealed partial class KioskWindow : Window
         if (Menu.Visibility != Visibility.Visible) return;
         // New buttons only when something changed, or a click could hit one that is being replaced.
         var state = timer?.Timer;
-        var key = $"{failure},{host != null},{snapshot?.SetupRequired},{snapshot?.PcoConnected},{state?.Loaded},{state?.Held},{state?.Running},{state?.Rules(false).Next}";
+        var key = $"{failure},{host != null},{snapshot?.SetupRequired},{snapshot?.PcoConnected},{state?.Loaded},{state?.Held},{state?.Running},{state?.Rules(false).Next},{state?.Control?.Revision}";
         if (key == drawnMenu) return;
         drawnMenu = key;
         var focused = (FocusManager.GetFocusedElement(Root.XamlRoot) as FrameworkElement)?.Tag as string;
@@ -180,21 +180,21 @@ public sealed partial class KioskWindow : Window
             if (timer != null && state is { Loaded: true })
             {
                 var rules = state.Rules(false);
-                if (state.Held) Add("Release hold", "\uE72E", () => timer.SendAsync("releaseHold"), stay: true);
+                if (state.Held) Add(Strings.ReleaseHold, "\uE72E", () => timer.SendAsync("releaseHold"), rules.Hold, stay: true);
                 else
                 {
-                    Add(state.Running ? "Pause" : "Start", state.Running ? "\uE769" : "\uE768", timer.ToggleAsync, stay: true);
-                    Add("Next item", "\uE893", () => timer.MoveAsync(1), rules.Next, stay: true);
-                    Add("Emergency hold", "\uE7BA", () => timer.SendAsync("hold"), stay: true);
+                    Add(state.Running ? Strings.Pause : Strings.Start, state.Running ? "\uE769" : "\uE768", timer.ToggleAsync, rules.Play, stay: true);
+                    Add(Strings.NextItem, "\uE893", () => timer.MoveAsync(1), rules.Next, stay: true);
+                    Add(Strings.EmergencyHold, "\uE7BA", () => timer.SendAsync("hold"), stay: true);
                 }
                 MenuItems.Children.Add(new MenuFlyoutSeparator());
             }
-            if (now.SetupRequired || !now.PcoConnected) Add("Sign in on this computer", "\uE77B", SetUpAsync);
-            else Add("Choose service", "\uE787", SetUpAsync, state?.Held != true);
-            if (!now.SetupRequired) Add("Show phone QR", "\uED14", () => host.Local.PostAsync("pairing/showqr"));
-            Add("All settings", "\uE713", () => { openSettings(); return Task.CompletedTask; });
+            if (now.SetupRequired || !now.PcoConnected) Add(Strings.SignInHere, "\uE77B", SetUpAsync);
+            else Add(Strings.ChooseService, "\uE787", SetUpAsync, state?.Rules(false).Load == true);
+            if (!now.SetupRequired) Add(Strings.ShowPhoneQr, "\uED14", () => host.Local.PostAsync("pairing/showqr"));
+            Add(Strings.AllSettings, "\uE713", () => { openSettings(); return Task.CompletedTask; });
         }
-        Add("Close kiosk screen", "\uE711", () => { Hide(); return Task.CompletedTask; });
+        Add(Strings.CloseScreen, "\uE711", () => { Hide(); return Task.CompletedTask; });
         if (focused != null) (MenuItems.Children.OfType<Button>().FirstOrDefault(item => item.Tag as string == focused))?.Focus(FocusState.Keyboard);
     }
 
@@ -249,7 +249,7 @@ public sealed partial class KioskWindow : Window
         }
         catch (Exception error)
         {
-            await WithDialog(() => Dialogs.ShowAsync(new ContentDialog { Title = "Something went wrong", Content = KioskException.Explain(error).Message, CloseButtonText = "Close" }, Root));
+            await WithDialog(() => Dialogs.ShowAsync(new ContentDialog { Title = Strings.ErrorHeading, Content = KioskException.Explain(error).Message, CloseButtonText = Strings.Close }, Root));
         }
     }
 }
