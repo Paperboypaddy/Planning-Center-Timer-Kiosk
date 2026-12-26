@@ -3,6 +3,10 @@
 For people who change the code. Start with [AGENTS.md](../AGENTS.md), which has the
 rules, the folder list and the workflows.
 
+The [Apple CI workflow](../.github/workflows/apple.yml) uses GitHub-hosted
+macOS 26 Intel runners for the Mac tests and Apple TV simulator checks.
+This uses a separate runner pool from the capacity-constrained macOS ARM64 pool.
+
 ## One bundle, five kiosks
 
 `tv-host/` puts the shared JavaScript of `server/` into one file. Every kiosk runs
