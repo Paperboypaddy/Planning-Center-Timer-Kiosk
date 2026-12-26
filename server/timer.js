@@ -24,6 +24,8 @@ function planClock(state, timeId) {
   return { items, itemSlots: slots.map(({ index }) => index), starts };
 }
 
+const withoutIds = items => items.map(({ id, excluded, ...item }) => ({ ...item, ...(excluded && { excluded: [...excluded].sort() }) }));
+
 // Automatic following remains available independently of manually advancing
 // with planned item deadlines.
 function scheduled(state, now, clock = state.schedule && planClock(state, state.schedule)) {
@@ -249,6 +251,9 @@ function undoPoint(state, view, next, action, now) {
   return point;
 }
 
+// How long after a restart the clock may still be waiting for a time server.
+const SLOW_CLOCK = 10 * 60 * 1000;
+
 class PlanError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -298,6 +303,10 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
   // the wall clock, but never give time back before the last saved command.
   const sampleClock = playbackClock(elapsedMs);
   const boot = Date.now();
+  // A computer without a clock battery starts behind until it reaches a time
+  // server. That first correction shows how long the kiosk was really off, so
+  // it applies to the saved times, not to those adjusted for the slow clock.
+  let restored = state.items && { state, until: elapsedMs() + SLOW_CLOCK };
   if (!state.schedule && state.run?.checkpointAt > boot) {
     const corrected = shiftTimer(state, boot - state.run.checkpointAt);
     if (corrected !== state) {
@@ -329,13 +338,22 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
     next.revision = randomUUID();
     persist(next);
   }
+  function correct(delta, ticks) {
+    const start = restored;
+    restored = null;
+    if (!start || delta < 0 || ticks > start.until || state.revision !== start.state.revision) return shiftTimer(state, delta);
+    if (state.deadline === start.state.deadline) return state;
+    // Cues may have been recorded since. Keep them, on the same countdown.
+    const at = state.automation?.at + start.state.deadline - state.deadline;
+    return { ...start.state, ...(state.automation && { automation: { ...state.automation, at } }) };
+  }
   function sampleTime() {
     const { now, ticks, delta } = sampleClock();
-    const corrected = delta ? shiftTimer(state, delta) : state;
+    const corrected = delta ? correct(delta, ticks) : state;
     if (corrected !== state || (retryAt != null && ticks >= retryAt)) {
       // Keep the same revision and event log. A failed background write
       // must not blank the display. Commands still require a successful save.
-      if (corrected.deadline !== state.deadline) cues?.shiftCheck(delta);
+      if (corrected.deadline !== state.deadline) cues?.shiftCheck(corrected.deadline - state.deadline);
       state = corrected;
       try { persist(state); }
       catch { retryAt = ticks + 5000; }
@@ -416,9 +434,13 @@ module.exports = function mountTimer(app, { configPath, findService, pcoApiKey, 
     const id = req.query.id || req.body?.id || state.id;
     try {
       const plan = await readPlan(id);
-      const previousHash = state.id === id && state.order ? state.planHash || journal.fingerprint(state.order, state.times || []) : null;
+      const loaded = state.id === id && state.order;
+      const previousHash = loaded ? state.planHash || journal.fingerprint(state.order, state.times || []) : null;
+      // Older kiosks saved a plan without item ids, so its hash always differs.
+      const same = loaded && (previousHash === plan.planHash || (!state.order.some(item => item.id) &&
+        journal.fingerprint(withoutIds(state.order), state.times || []) === journal.fingerprint(withoutIds(plan.items), plan.times)));
       res.set('Cache-Control', 'no-store').json({ ...plan, loaded: previousHash != null, previousHash,
-        changed: previousHash != null && previousHash !== plan.planHash });
+        changed: previousHash != null && !same });
     } catch (err) { planError(err, res); }
   }
   app.get('/api/timer', (req, res) => send(res, req.actor));

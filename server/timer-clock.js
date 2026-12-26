@@ -4,7 +4,13 @@
 // Translate interval anchors into the new wall clock after a correction. Leave
 // published deadlines, historical event times and frozen countdowns alone.
 function shiftItem(fields, delta) {
-  if (!fields || fields.schedule || fields.deadline == null) return fields;
+  if (!fields) return fields;
+  if (fields.schedule) {
+    // Following the published times, only the item we joined counts time.
+    return Number.isFinite(fields.itemRunStartedAt)
+      ? { ...fields, itemRunStartedAt: fields.itemRunStartedAt + delta } : fields;
+  }
+  if (fields.deadline == null) return fields;
   const next = { ...fields };
   if (fields.timingMode !== 'schedule') next.deadline += delta;
   if (Number.isFinite(fields.itemRunStartedAt)) next.itemRunStartedAt += delta;

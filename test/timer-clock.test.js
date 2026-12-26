@@ -172,3 +172,45 @@ test('a backward correction to a paused timer applies to undo only once', async 
   r.reboot();
   assert.equal(remaining(await r.command('undo')), 58000);
 });
+
+test('the first correction after a restart with a slow clock counts the whole time away', async () => {
+  for (const behind of [15000, 3600000]) {
+    const r = rehearsal();
+    await r.command('start');
+    r.advance(5000);
+    r.advance(20000, -behind);
+    r.reboot();
+    r.display();
+    r.advance(2000, behind);
+    assert.equal(remaining(r.display()), 33000);
+    // Later corrections must not count any of that time again.
+    r.advance(1000, 3600000);
+    assert.equal(remaining(r.display()), 32000);
+    r.reboot();
+    assert.equal(remaining(r.display()), 32000);
+    assert.equal((await r.read('timer/history')).active.actualMs, 28000);
+  }
+});
+
+test('a change to the timer after a restart ends the wait for the first correction', async () => {
+  const r = rehearsal();
+  await r.command('start');
+  r.advance(5000, -3600000);
+  r.reboot();
+  await r.command('duration', { seconds: 40 });
+  r.advance(1000, 3600000);
+  assert.equal(remaining(r.display()), 39000);
+});
+
+test('a correction while following the published times is not counted as time played', async () => {
+  for (const correction of [15000, -15000]) {
+    const r = rehearsal();
+    await r.command('start');
+    r.advance(5000);
+    await r.command('schedule', { timeId: 'early' });
+    r.advance(16000, correction);
+    assert.equal(r.display().title, 'Welcome');
+    const { index } = await r.read();
+    assert.equal(remaining(await r.command('timingMode', { mode: 'duration', indexAtClick: index })), 39000);
+  }
+});

@@ -213,3 +213,12 @@ test('a wildcard step must still match the other day field in a Linux restart sc
     assert.deepEqual(dates.filter(date => matches(new Date(2026, 7, date, 6))), expected, days);
   }
 });
+
+test('a failed read keeps a start that is already known', async () => {
+  let fail = false;
+  const kiosk = clock({ 1: () => { if (fail) throw new Error('Unavailable'); return [at(20)]; } });
+  await kiosk.tick(0);
+  fail = true;
+  for (let minutes = 1; minutes <= 20; minutes++) await kiosk.tick(minutes);
+  assert.deepEqual(kiosk.power, [start + 20 * minute]);
+});

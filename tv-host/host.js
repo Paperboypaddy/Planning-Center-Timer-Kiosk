@@ -21,7 +21,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
   let config = store.load() || { admin: null, operators: [], services: [] };
   if (demo) config = { ...config, services: [sampleSunday] };
   const routes = new Map();
-  const scope = {};
+  const scope = { elapsedMs };
   let pcoConnected = demo;
   const capabilities = { productionSuite: 1, timingModes: 1, pcoOAuth: demo ? 0 : 1, nativeHost: 1, ...(demo && { demoHost: 1 }) };
   function save(next) { store.save(next); config = next; }
@@ -72,7 +72,7 @@ function createHost({ store, credentials, tokens, randomToken, challenge, equal,
     signal: () => AbortSignal.timeout(20000),
     newId: randomToken,
   };
-  const pairing = createPairing({ now, newId: randomToken, challenge, symbols });
+  const pairing = createPairing({ now: elapsedMs, newId: randomToken, challenge, symbols });
   const localActor = { username: 'This kiosk', role: 'admin', local: true };
   const control = demo ? null : mountControl(api, {
     now: elapsedMs, newId: randomToken, scope, enabled: () => config.singleController === true,

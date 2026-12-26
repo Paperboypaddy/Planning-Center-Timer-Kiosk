@@ -74,7 +74,10 @@ changing the revision. A headless Linux kiosk also checks its clock on each
 scheduler tick while all screens are offline. If storage is unavailable it keeps
 counting in memory and retries on the next timer update after five seconds. After a restart only
 the saved clock times are available. The kiosk counts time away using the wall
-clock, treating a restart before the last saved command as zero time away.
+clock, treating a restart before the last saved command as zero time away. A computer
+without a clock battery starts with a slow clock. If a time server corrects it
+within ten minutes, before anyone changes the timer, the kiosk counts the whole
+time away again from the saved times.
 
 ## After a restart
 

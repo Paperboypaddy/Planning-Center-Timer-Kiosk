@@ -7,8 +7,10 @@
 const crypto = require('crypto');
 
 const SESSION_COOKIE = 'kiosk_session';
-const sessions = new Map(); // token -> { username, role, scope, person, createdAt }
+const sessions = new Map(); // token -> { username, role, scope, person, createdAt }. A scope may bring its own clock.
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+// Sign-ins count elapsed time, so correcting a slow clock ends none of them.
+const clock = scope => (scope?.elapsedMs || Date.now)();
 const ROLES = Object.freeze(['admin', 'operator', 'viewer']);
 
 // Login-attempt limiting. Failures are tracked per client IP so a brute-force
@@ -71,14 +73,14 @@ function sessionToken(req) {
 function createSession(username, { role = 'admin', scope = null, person = null } = {}) {
   if (!ROLES.includes(role)) throw new TypeError('Unknown account role');
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { username, role, scope, person, createdAt: Date.now() });
+  sessions.set(token, { username, role, scope, person, createdAt: clock(scope) });
   return token;
 }
 
 function getSession(token, scope) {
   const session = token ? sessions.get(token) : null;
   if (!session) return null;
-  if (Date.now() - session.createdAt >= SESSION_TTL_MS) {
+  if (clock(session.scope) - session.createdAt >= SESSION_TTL_MS) {
     sessions.delete(token);
     return null;
   }

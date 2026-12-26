@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const restoreTimer = require('../server/timer-restore');
 const { createKiosk } = require('./helpers/kiosk');
 const { startMockPco } = require('./helpers/mock-pco');
@@ -262,4 +263,27 @@ test('a saved boolean hold remains a hold for screens and controls', async () =>
   assert.equal(kiosk.display().hold, true);
   assert.deepEqual((await kiosk.local('timer')).data.hold, {});
   assert.equal((await kiosk.local('timer', { action: 'start', revision: 'saved' })).status, 409);
+});
+
+test('a plan saved by an older kiosk counts as changed only when the plan is', async () => {
+  const pco = await startMockPco({ requiredAuth: 'synthetic-access' });
+  try {
+    const kiosk = createKiosk({ pcoBase: `http://127.0.0.1:${pco.port}/services/v2` });
+    let host = kiosk.boot();
+    await host.local('auth/setup', { username: 'owner', password: 'synthetic-password' });
+    const { url } = (await host.local('pco/oauth/start', {})).data;
+    await host.local('pco/oauth/finish', { code: 'synthetic', state: new URL(url).searchParams.get('state') });
+    const { id } = (await host.local('pco/import', { planIds: ['90197325'] })).data.created[0];
+    const { revision } = (await host.local('timer')).data;
+    assert.equal((await host.local('timer', { action: 'load', id, revision })).status, 200);
+    const saved = JSON.parse(kiosk.timerFile());
+    for (const edit of [items => items, items => [{ ...items[0], seconds: items[0].seconds + 1 }, ...items.slice(1)]]) {
+      const order = edit(saved.order.map(({ id: itemId, ...item }) => item));
+      const planHash = createHash('sha256').update(JSON.stringify({ items: order, times: saved.times })).digest('hex');
+      kiosk.storage.set('host.timer.json', JSON.stringify({ ...saved, order, items: order, planHash, run: undefined }));
+      host = kiosk.boot();
+      const { loaded, changed } = (await host.local('timer/plan/check?id=' + id)).data;
+      assert.deepEqual({ loaded, changed }, { loaded: true, changed: order[0].seconds !== saved.order[0].seconds });
+    }
+  } finally { await pco.close(); }
 });

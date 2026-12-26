@@ -141,3 +141,14 @@ test('the symbols exist only after the phone reveals the number it committed to'
   assert.equal((await phone('pairing/reveal', { id: last.id, nonce: third.nonce })).status, 409);
   assert.equal(kiosk.display().symbols, shown);
 });
+
+test('moving the kiosk clock back does not block the next phone', async () => {
+  let now = 7200000, ticks = 0;
+  const kiosk = createKiosk({ now: () => now, elapsedMs: () => ticks }).boot();
+  await kiosk.local('auth/setup', { username: 'owner', password: 'synthetic-password' });
+  const start = () => kiosk.phone()('pairing/start', { commit: commitment().commit });
+  assert.equal((await start()).status, 200);
+  now -= 3600000;
+  ticks += 30000;
+  assert.equal((await start()).status, 200);
+});

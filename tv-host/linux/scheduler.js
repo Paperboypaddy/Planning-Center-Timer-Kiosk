@@ -26,7 +26,8 @@ function createScheduler({ config, saveServices, pco, powerOn, credential, reboo
   async function refresh(service, apiKey) {
     const age = now() - schedules.get(service)?.at;
     if (age >= 0 && age < cache) return;
-    const starts = [];
+    const known = schedules.get(service)?.starts || [];
+    let starts = [];
     try {
       if (!service.serviceTypeId) {
         const type = await pco.resolveServiceTypeId(service.serviceId, { apiKey });
@@ -41,7 +42,7 @@ function createScheduler({ config, saveServices, pco, powerOn, credential, reboo
         const start = Date.parse(startsAt);
         if (['service', 'rehearsal'].includes(timeType) && start >= time - 60000 && start < time + HORIZON) starts.push(start);
       }
-    } catch { /* One unreadable plan must not hide the others. */ }
+    } catch { starts = known; /* One unreadable plan must not hide the others, or a start already known. */ }
     finally { schedules.set(service, { at: now(), starts }); }
   }
 

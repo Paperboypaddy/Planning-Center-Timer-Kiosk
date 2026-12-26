@@ -135,3 +135,15 @@ test('the last of 100 extra accounts can be edited and removed, ending all its s
   assert.equal(fixture.config().operators.length, 100);
   assert.equal((await fixture.boot().phone()('auth/login', changed)).status, 401);
 });
+
+test('correcting the kiosk clock neither signs a phone out nor extends its session', async () => {
+  let now = Date.now(), ticks = 0;
+  const kiosk = createKiosk({ now: () => now, elapsedMs: () => ticks }).boot();
+  const phone = kiosk.phone();
+  assert.equal((await phone('auth/setup', { ...owner, setupToken: setupToken(kiosk) })).status, 200);
+  now += 3 * 86_400_000;
+  assert.equal((await phone('timer')).status, 200);
+  now -= 9 * 86_400_000;
+  ticks = 86_400_000;
+  assert.equal((await phone('timer')).status, 401);
+});
